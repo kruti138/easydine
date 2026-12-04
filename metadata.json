@@ -1,0 +1,6 @@
+{
+  "name": "RestaurantOS by Nirvaan Tech",
+  "description": "Multi-tenant Restaurant Management, QR Ordering, Real-Time Kitchen Display, Billing, and Wait & Play Gamification SaaS platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

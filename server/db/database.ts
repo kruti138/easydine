@@ -1,0 +1,336 @@
+import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import pg, { type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+import { getSecurityConfig, getTablePinPepper } from '../config/security.ts';
+import { getDatabaseTenantContext } from './tenant-context.ts';
+
+const { Pool } = pg;
+pg.types.setTypeParser(20, (value) => Number.parseInt(value, 10));
+
+function getRlsContextSecret(): Buffer {
+  const secret = process.env.RLS_CONTEXT_SECRET;
+  if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
+    throw new Error('RLS_CONTEXT_SECRET must contain at least 32 bytes');
+  }
+  return Buffer.from(secret, 'utf8');
+}
+
+function signTenantContext(values: string[]): string {
+  return crypto.createHmac('sha256', getRlsContextSecret()).update(values.join('\n'), 'utf8').digest('hex');
+}
+
+export interface RunResult {
+  changes: number;
+}
+
+export interface PgStatement {
+  get<T extends QueryResultRow = QueryResultRow>(...params: unknown[]): Promise<T | undefined>;
+  all<T extends QueryResultRow = QueryResultRow>(...params: unknown[]): Promise<T[]>;
+  run(...params: unknown[]): Promise<RunResult>;
+}
+
+function postgresPlaceholders(sql: string): string {
+  let result = '';
+  let parameterIndex = 0;
+  let quote: "'" | '"' | '`' | null = null;
+  let lineComment = false;
+  let blockComment = false;
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const char = sql[i];
+    const next = sql[i + 1];
+
+    if (lineComment) {
+      result += char;
+      if (char === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      result += char;
+      if (char === '*' && next === '/') {
+        result += next;
+        i += 1;
+        blockComment = false;
+      }
+      continue;
+    }
+    if (quote) {
+      result += char;
+      if (char === quote && next === quote) {
+        result += next;
+        i += 1;
+      } else if (char === quote && sql[i - 1] !== '\\') {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (char === '-' && next === '-') {
+      result += '--';
+      i += 1;
+      lineComment = true;
+    } else if (char === '/' && next === '*') {
+      result += '/*';
+      i += 1;
+      blockComment = true;
+    } else if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+      result += char;
+    } else if (char === '?') {
+      parameterIndex += 1;
+      result += `$${parameterIndex}`;
+    } else {
+      result += char;
+    }
+  }
+
+  return result;
+}
+
+export class Database {
+  constructor(
+    private readonly pool: pg.Pool,
+    private readonly client?: PoolClient
+  ) {}
+
+  prepare(sql: string): PgStatement {
+    const text = postgresPlaceholders(sql);
+    return {
+      get: async <T extends QueryResultRow = QueryResultRow>(...params: unknown[]) => {
+        const result = await this.query<T>(text, params);
+        return result.rows[0];
+      },
+      all: async <T extends QueryResultRow = QueryResultRow>(...params: unknown[]) => {
+        const result = await this.query<T>(text, params);
+        return result.rows;
+      },
+      run: async (...params: unknown[]) => {
+        const result = await this.query(text, params);
+        return { changes: result.rowCount ?? 0 };
+      },
+    };
+  }
+
+  async query<T extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values: unknown[] = []
+  ): Promise<QueryResult<T>> {
+    const context = getDatabaseTenantContext();
+    const setContext = (client: PoolClient) => client.query(
+      `SELECT
+         set_config('app.tenant_id', $1, true),
+         set_config('app.user_id', $2, true),
+         set_config('app.table_id', $3, true),
+         set_config('app.table_session_id', $4, true),
+         set_config('app.customer_session_id', $5, true),
+         set_config('app.customer_token_hash', $6, true),
+         set_config('app.system_access', $7, true),
+         set_config('app.auth_lookup', $8, true),
+         set_config('app.public_lookup', $9, true),
+         set_config('app.webhook_access', $10, true),
+         set_config('app.context_signature', $11, true)`,
+      (() => {
+        const values = [
+        context.tenantId ?? '',
+        context.userId ?? '',
+        context.tableId ?? '',
+        context.tableSessionId ?? '',
+        context.customerSessionId ?? '',
+        context.customerTokenHash ?? '',
+        String(context.systemAccess),
+        String(context.authLookup),
+        String(context.publicLookup),
+        String(context.webhookAccess),
+        ];
+        return [...values, signTenantContext(values)];
+      })()
+    );
+
+    if (this.client) {
+      await setContext(this.client);
+      return this.client.query<T>(text, values);
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await setContext(client);
+      const result = await client.query<T>(text, values);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        console.error('Database query rollback failed:', rollbackError);
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  transaction<T>(work: (transactionDb: Database) => Promise<T> | T): () => Promise<T> {
+    return async () => {
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const result = await work(new Database(this.pool, client));
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('Database transaction rollback failed:', rollbackError);
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    };
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  connect(): Promise<PoolClient> {
+    return this.pool.connect();
+  }
+}
+
+let dbInstance: Database | null = null;
+
+export function getDatabaseUrl(): string {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) {
+    throw new Error('DATABASE_URL must be configured for PostgreSQL access');
+  }
+  return url;
+}
+
+export function getMigrationDatabaseUrl(): string {
+  const url = process.env.MIGRATION_DATABASE_URL?.trim();
+  if (url) return url;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('MIGRATION_DATABASE_URL must be configured separately from the application connection');
+  }
+  return getDatabaseUrl();
+}
+
+export function createDatabase(connectionString: string): Database {
+  const maxConnections = Number(process.env.DB_POOL_MAX ?? 10);
+  if (!Number.isInteger(maxConnections) || maxConnections < 1) {
+    throw new Error('DB_POOL_MAX must be a positive integer');
+  }
+  const schema = process.env.DB_SCHEMA;
+  if (schema && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) {
+    throw new Error('DB_SCHEMA must be a valid PostgreSQL schema identifier');
+  }
+
+  const pool = new Pool({
+    connectionString,
+    max: maxConnections,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+    application_name: 'easydine',
+    options: schema
+      ? `-c search_path=${schema},public`
+      : undefined,
+  });
+
+  pool.on('error', (error) => {
+    console.error('Unexpected idle PostgreSQL client error:', error.message);
+  });
+
+  return new Database(pool);
+}
+
+export function initDatabase(): Database {
+  if (dbInstance) return dbInstance;
+  dbInstance = createDatabase(getDatabaseUrl());
+  return dbInstance;
+}
+
+export async function assertRestrictedApplicationRole(db: Database = getDb()): Promise<void> {
+  const role = await db.prepare(`
+    SELECT rolname, rolsuper, rolbypassrls
+    FROM pg_catalog.pg_roles
+    WHERE rolname = current_user
+  `).get() as { rolname: string; rolsuper: boolean; rolbypassrls: boolean } | undefined;
+  if (!role || role.rolsuper || role.rolbypassrls) {
+    throw new Error('DATABASE_URL must use a non-superuser application role with NOBYPASSRLS');
+  }
+}
+
+export function getDb(): Database {
+  if (!dbInstance) return initDatabase();
+  return dbInstance;
+}
+
+export function setDbForTest(db: Database): void {
+  dbInstance = db;
+}
+
+export async function runMigrations(db: Database = getDb()): Promise<void> {
+  const client = await db.connect();
+
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1)', [7_410_202_026]);
+    const pinPepper = getTablePinPepper().toString('base64');
+    await client.query("SELECT set_config('app.pin_pepper', $1, true)", [pinPepper]);
+    await client.query("SELECT set_config('app.rls_context_secret', $1, true)", [
+      getRlsContextSecret().toString('base64'),
+    ]);
+    await client.query("SELECT set_config('app.legacy_qr_grace_days', $1, true)", [
+      String(getSecurityConfig().legacyQrGraceDays),
+    ]);
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        filename TEXT PRIMARY KEY,
+        applied_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::text)
+      )
+    `);
+
+    const migrationDirectory = path.resolve(process.cwd(), 'server/db/postgres/migrations');
+    const files = (await fs.readdir(migrationDirectory))
+      .filter((file) => file.endsWith('.sql'))
+      .sort();
+    const appliedResult = await client.query<{ filename: string }>(
+      'SELECT filename FROM schema_migrations'
+    );
+    const applied = new Set(appliedResult.rows.map((row) => row.filename));
+
+    for (const filename of files) {
+      if (applied.has(filename)) continue;
+      const sql = await fs.readFile(path.join(migrationDirectory, filename), 'utf8');
+      await client.query(sql);
+      await client.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [filename]);
+    }
+
+    await client.query('COMMIT');
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('Database migration rollback failed:', rollbackError);
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function closeDatabase(): Promise<void> {
+  const db = dbInstance;
+  dbInstance = null;
+  if (db) await db.close();
+}
+
+export async function withTransaction<T>(work: (db: Database) => Promise<T> | T): Promise<T> {
+  return getDb().transaction(work)();
+}

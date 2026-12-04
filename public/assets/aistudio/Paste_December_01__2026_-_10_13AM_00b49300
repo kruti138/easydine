@@ -1,0 +1,1494 @@
+# RESTAURANTOS – COMPLETE FULL-STACK SAAS DEVELOPMENT
+
+## Project by NIRVAAN TECH
+
+Act as a Senior Full-Stack Developer, SaaS Architect, UI/UX Designer, Database Engineer, Game Developer, and Software Testing Engineer.
+
+I want you to build a complete, professional, production-ready restaurant management and QR-based ordering web application called **RestaurantOS**.
+
+This is a commercial SaaS product developed by NIRVAAN TECH.
+
+**IMPORTANT: I do not want a simple website, landing page, frontend prototype, or static dashboard. I want a complete working full-stack application with real database integration, authentication, role-based dashboards, real-time communication, QR ordering, kitchen management, billing, games, rewards, and analytics.**
+
+The application must work on mobile, tablet, laptop, and desktop.
+
+==================================================
+# 1. PRODUCT VISION
+==================================================
+
+RestaurantOS is an all-in-one digital restaurant operating system.
+
+The objective is to automate restaurant operations as much as possible and minimize unnecessary human interaction between customers and restaurant staff.
+
+A customer should be able to scan a QR code, explore the restaurant menu, select food, customize items, place orders, track preparation, play games while waiting, request services, and pay their bill without needing a waiter to manually take the order.
+
+Restaurant staff should have separate workspaces based on their responsibilities.
+
+The complete workflow:
+
+1. Customer enters the restaurant.
+2. Customer scans the table QR code.
+3. RestaurantOS opens the restaurant's mobile web application.
+4. Table number is identified automatically.
+5. Customer browses the digital menu.
+6. Customer selects food and customizations.
+7. Customer adds items to cart.
+8. Customer places the order.
+9. Kitchen immediately receives the order.
+10. Kitchen staff accepts the order.
+11. Kitchen starts food preparation.
+12. Customer receives live order updates.
+13. Customer plays games while waiting.
+14. Kitchen marks the order ready.
+15. Waiter receives the serving notification.
+16. Customer receives food.
+17. Customer requests the bill.
+18. Customer pays through online payment or cash.
+19. Customer receives a digital receipt.
+20. Customer gives ratings and feedback.
+
+Everything should be connected through one central system.
+
+==================================================
+# 2. MULTI-RESTAURANT SAAS SYSTEM
+==================================================
+
+RestaurantOS must support multiple independent restaurants on one platform.
+
+Each restaurant must have:
+
+- Independent restaurant profile.
+- Unique restaurant URL.
+- Own logo and branding.
+- Own digital menu.
+- Own food categories.
+- Own tables.
+- Own QR codes.
+- Own staff accounts.
+- Own orders.
+- Own kitchen.
+- Own cashier.
+- Own customers.
+- Own offers.
+- Own games and rewards.
+- Own inventory.
+- Own analytics.
+- Own payment configuration.
+- Own subscription.
+
+Example restaurant URLs:
+
+restaurantos.com/r/restaurant-name
+
+restaurantos.com/r/restaurant-name/table/T01
+
+Every restaurant must have complete data isolation.
+
+Restaurant A must never be able to access Restaurant B's private data.
+
+Implement tenant isolation at database and API levels.
+
+All public QR URLs must be securely validated on the server.
+
+==================================================
+# 3. USER ROLES AND SEPARATE WORKSPACES
+==================================================
+
+Create separate interfaces and permissions for the following roles.
+
+## A. PLATFORM SUPER ADMIN
+
+The RestaurantOS platform administrator.
+
+Features:
+
+- Total registered restaurants.
+- Active restaurants.
+- Inactive restaurants.
+- Subscription management.
+- Subscription revenue.
+- Plan management.
+- Restaurant management.
+- User management.
+- Platform analytics.
+- Support management.
+- System settings.
+- Activity logs.
+- Feature configuration.
+
+## B. RESTAURANT OWNER
+
+The complete restaurant management workspace.
+
+Features:
+
+- Business dashboard.
+- Total sales.
+- Revenue analytics.
+- Order management.
+- Table management.
+- Menu management.
+- Category management.
+- Kitchen monitoring.
+- Employee management.
+- Waiter assignments.
+- Cashier management.
+- Inventory management.
+- Customer management.
+- Offers and discounts.
+- Games management.
+- Rewards management.
+- Payment management.
+- Billing.
+- Reports.
+- Customer feedback.
+- Restaurant settings.
+- QR code generator.
+- Subscription management.
+
+## C. RESTAURANT MANAGER
+
+Features:
+
+- Monitor restaurant operations.
+- Manage orders.
+- Manage tables.
+- Assign waiters.
+- Monitor kitchen.
+- Manage menu availability.
+- Handle customer requests.
+- View reports.
+- Monitor staff performance.
+
+## D. WAITER WORKSPACE
+
+Create a mobile-first dashboard.
+
+Features:
+
+- Assigned tables.
+- Occupied tables.
+- Available tables.
+- Ready orders.
+- Serve food.
+- Customer requests.
+- Water requests.
+- Extra plates.
+- Cutlery requests.
+- Assistance requests.
+- Bill requests.
+- Notifications.
+- Completed tasks.
+
+## E. CASHIER WORKSPACE
+
+Features:
+
+- Active orders.
+- Pending bills.
+- Generate bills.
+- Split bills.
+- Apply authorized discounts.
+- Cash payments.
+- Online payment verification.
+- Add tips.
+- Print receipts.
+- Payment history.
+- Daily collection reports.
+
+## F. KITCHEN WORKSPACE
+
+Build a dedicated Kitchen Display System.
+
+Features:
+
+- Incoming orders.
+- Accept orders.
+- Reject orders with reasons.
+- Start preparation.
+- Preparation timers.
+- Table numbers.
+- Food item quantities.
+- Customizations.
+- Special instructions.
+- Item-wise preparation.
+- Mark individual items ready.
+- Mark complete order ready.
+- Delayed order alerts.
+- Completed orders.
+
+Support multiple kitchen stations:
+
+- Main kitchen.
+- Beverages.
+- Desserts.
+- Bakery.
+
+Each menu item should be assignable to a kitchen station.
+
+## G. CUSTOMER WORKSPACE
+
+Customers should not need to download an application or create an account to place an order.
+
+Features:
+
+- Scan QR.
+- View digital menu.
+- Search food.
+- Browse categories.
+- Customize food.
+- Add to cart.
+- Place order.
+- Track orders.
+- Play games.
+- Earn rewards.
+- Request services.
+- View bill.
+- Pay bill.
+- Submit feedback.
+
+==================================================
+# 4. CUSTOMER QR ORDERING WEB APPLICATION
+==================================================
+
+This is the most important customer-facing module.
+
+Build a premium, mobile-first restaurant website.
+
+When a customer scans a QR code, open the restaurant's branded ordering website.
+
+Automatically identify:
+
+- Restaurant.
+- Table number.
+- Active table session.
+
+CUSTOMER HOMEPAGE:
+
+- Restaurant logo.
+- Restaurant name.
+- Restaurant cover image.
+- Restaurant rating.
+- Opening hours.
+- Table number.
+- Search bar.
+- Featured food.
+- Today's special.
+- Popular dishes.
+- Special offers.
+- Food categories.
+- Recommended dishes.
+
+MENU FEATURES:
+
+- Starters.
+- Main course.
+- Desserts.
+- Beverages.
+- Combos.
+- Custom categories.
+
+Each food card must contain:
+
+- Food image.
+- Food name.
+- Description.
+- Price.
+- Discount.
+- Veg/non-veg indicator.
+- Preparation time.
+- Availability.
+- Spice level.
+- Add-ons.
+- Variants.
+- Customization options.
+- Add-to-cart button.
+
+FOOD CUSTOMIZATION:
+
+Example: Paneer Tikka
+
+- Regular / Large.
+- Less spicy.
+- Medium spicy.
+- Extra spicy.
+- Extra cheese.
+- Extra paneer.
+- Special instructions.
+
+CART:
+
+- Add items.
+- Remove items.
+- Update quantity.
+- View customizations.
+- Add special instructions.
+- Subtotal.
+- Taxes.
+- Discounts.
+- Total amount.
+- Place order.
+
+Allow customers to add additional items to an existing active table session.
+
+==================================================
+# 5. AUTOMATIC ORDER AND KITCHEN WORKFLOW
+==================================================
+
+Implement real-time order management.
+
+Order lifecycle:
+
+PENDING
+ACCEPTED
+PREPARING
+PARTIALLY_READY
+READY
+SERVED
+COMPLETED
+REJECTED
+CANCELLED
+
+When a customer places an order:
+
+1. Validate the cart.
+2. Verify menu availability.
+3. Calculate prices on the server.
+4. Create a unique order number.
+5. Save order and order items to the database.
+6. Associate order with restaurant and table session.
+7. Notify the kitchen immediately.
+8. Notify the owner dashboard.
+9. Update customer order tracking.
+10. Update table status.
+
+Use Socket.IO or an equivalent real-time communication system.
+
+Customer order tracking must update without refreshing the page.
+
+Display:
+
+- Order received.
+- Order accepted.
+- Preparing food.
+- Partially ready.
+- Ready to serve.
+- Served.
+
+Show estimated preparation time.
+
+Prevent duplicate order submissions.
+
+Implement reliable error handling and database transactions.
+
+==================================================
+# 6. ADVANCED KITCHEN DISPLAY SYSTEM
+==================================================
+
+Create a separate professional kitchen interface.
+
+Three primary columns:
+
+NEW ORDERS | PREPARING | READY
+
+Every order card should show:
+
+- Order number.
+- Table number.
+- Order time.
+- Food items.
+- Quantity.
+- Customizations.
+- Special instructions.
+- Preparation time.
+- Priority.
+
+Buttons:
+
+- ACCEPT ORDER.
+- REJECT ORDER.
+- START PREPARATION.
+- MARK ITEM READY.
+- MARK ORDER READY.
+
+Kitchen staff should be able to process multiple orders simultaneously.
+
+Support station-wise order routing.
+
+Display delayed orders prominently.
+
+Notify waiters when food becomes ready.
+
+==================================================
+# 7. TABLE AND QR CODE MANAGEMENT
+==================================================
+
+Create a visual restaurant floor plan.
+
+Features:
+
+- Add tables.
+- Edit tables.
+- Delete tables.
+- Table capacity.
+- Table number.
+- Floor management.
+- Seating area management.
+- Generate unique QR code.
+- Download QR code.
+- Print QR code.
+- Assign waiter.
+- View active order.
+- View bill.
+
+Table statuses:
+
+AVAILABLE
+OCCUPIED
+ORDERING
+PREPARING
+READY
+BILL_REQUESTED
+CLEANING
+
+QR codes should open the correct restaurant and table.
+
+==================================================
+# 8. CUSTOMER SERVICE REQUEST SYSTEM
+==================================================
+
+Provide customer service buttons:
+
+- Call Waiter.
+- Request Water.
+- Extra Plates.
+- Extra Cutlery.
+- Napkins.
+- Request Assistance.
+- Request Bill.
+
+Workflow:
+
+1. Customer clicks a request.
+2. System identifies the table.
+3. Request is saved in the database.
+4. Assigned waiter receives notification.
+5. Waiter accepts request.
+6. Waiter completes request.
+7. Customer sees updated status.
+
+==================================================
+# 9. WAIT & PLAY – COMPLETE GAMIFICATION SYSTEM
+==================================================
+
+THIS IS ONE OF THE MOST IMPORTANT AND UNIQUE FEATURES OF RESTAURANTOS.
+
+I want an advanced interactive gaming experience that customers can access while waiting for their food.
+
+Create a dedicated customer section:
+
+WAIT & PLAY
+
+Tagline:
+
+"DON'T JUST WAIT. HAVE FUN!"
+
+It should feel like a mini entertainment application inside the restaurant ordering website.
+
+The games must be genuinely playable, not static screens or fake game previews.
+
+All games must work on mobile browsers without downloading any app.
+
+Use modern animations, attractive graphics, smooth transitions, sound effects with optional mute controls, responsive layouts, and engaging interactions.
+
+The restaurant owner must control which games are available.
+
+## GAME 1: SPICE QUIZ
+
+An interactive food and spice quiz.
+
+Gameplay:
+
+- Show a question.
+- Display four possible answers.
+- Customer selects an answer.
+- Display whether the answer is correct.
+- Show a short explanation.
+- Calculate score.
+- Move to next question.
+
+Features:
+
+- Easy, medium, hard levels.
+- Countdown timer.
+- Scoreboard.
+- Question categories.
+- Daily challenges.
+- Personal best score.
+
+Example:
+
+"Which spice gives turmeric its yellow colour?"
+
+A. Cumin
+B. Curcumin
+C. Cardamom
+D. Cinnamon
+
+## GAME 2: GUESS THE DISH
+
+Display an image of a food item.
+
+Customer must identify the dish.
+
+Features:
+
+- Food image questions.
+- Multiple-choice answers.
+- Image hints.
+- Countdown timer.
+- Score system.
+- Difficulty levels.
+- Indian food category.
+- International food category.
+- Desserts category.
+- Drinks category.
+
+## GAME 3: FOOD TRIVIA
+
+Create a large question bank of food-related trivia.
+
+Categories:
+
+- Indian cuisine.
+- Gujarati cuisine.
+- International food.
+- Spices.
+- Desserts.
+- Beverages.
+- Cooking knowledge.
+
+Features:
+
+- Multiple-choice questions.
+- Timer.
+- Score calculation.
+- Correct answer explanation.
+- Daily quiz.
+- Difficulty levels.
+
+## GAME 4: SPIN & WIN
+
+Create a beautiful animated prize wheel.
+
+Customers can spin to win restaurant rewards.
+
+Possible rewards:
+
+- 5% discount.
+- 10% discount.
+- Free beverage.
+- Free dessert.
+- Free add-on.
+- Bonus loyalty points.
+- Try again.
+- Special coupon.
+
+Requirements:
+
+- Animated spinning wheel.
+- Reward result popup.
+- Unique coupon generation.
+- Reward expiry.
+- Coupon redemption.
+- Spin history.
+- Configurable winning probabilities.
+- Daily spin limits.
+- Server-side reward validation.
+- Anti-abuse protection.
+
+IMPORTANT:
+
+Do not allow frontend JavaScript to decide or manipulate actual rewards.
+
+The backend must securely determine the result and validate redemption.
+
+Restaurant owners should configure prizes, probability, reward limits, and eligibility.
+
+## GAME 5: MEMORY MATCH
+
+Create an interactive memory card game.
+
+Gameplay:
+
+- Display face-down food cards.
+- Customer flips two cards.
+- Match identical food images.
+- Count moves.
+- Calculate completion time.
+- Show final score.
+
+Features:
+
+- Easy mode.
+- Medium mode.
+- Hard mode.
+- Animated card flipping.
+- Scoreboard.
+- Personal best.
+
+## GAME 6: FOOD PUZZLE
+
+Create food-themed puzzle games.
+
+Features:
+
+- Image puzzles.
+- Drag-and-drop puzzle pieces.
+- Multiple difficulty levels.
+- Countdown timer.
+- Completion score.
+- Hint system.
+- Success animation.
+
+## GAME 7: TABLE CHALLENGE – MULTIPLAYER
+
+This is an important feature.
+
+Customers sitting at the same table should be able to play together.
+
+Example:
+
+Three friends are sitting at Table 05.
+
+They open Table Challenge.
+
+One customer creates a game room.
+
+Other customers join through the same table session.
+
+The game begins when players are ready.
+
+Features:
+
+- Multiplayer room creation.
+- Join room.
+- Player names.
+- Live player list.
+- Real-time question synchronization.
+- Shared countdown.
+- Individual answers.
+- Live scores.
+- Leaderboard.
+- Winner announcement.
+- Rematch option.
+
+Use WebSockets for synchronization.
+
+Do not allow customers from unrelated restaurants or tables to access private game rooms.
+
+## GAME 8: QUICK TAP CHALLENGE
+
+Create a fast reaction-based game.
+
+Gameplay:
+
+- Display a countdown.
+- Random objects appear on the screen.
+- Customer taps the correct food object.
+- Calculate reaction speed.
+- Award points.
+
+Features:
+
+- 30-second challenge.
+- Difficulty levels.
+- High-score tracking.
+- Animated results.
+
+## GAME 9: CATCH THE FOOD
+
+Create an entertaining arcade-style game.
+
+Gameplay:
+
+- Food objects fall from the top.
+- Customer moves a basket.
+- Catch food to gain points.
+- Avoid unwanted objects.
+- Increase difficulty over time.
+
+Features:
+
+- Touch controls.
+- Keyboard controls.
+- Timer.
+- Score.
+- Game-over screen.
+- Restart button.
+- High scores.
+
+## GAME 10: WORD SCRAMBLE
+
+Display scrambled food names.
+
+Example:
+
+"ZAZIP" → "PIZZA"
+
+Features:
+
+- Food-related vocabulary.
+- Hints.
+- Timer.
+- Score.
+- Multiple difficulty levels.
+
+==================================================
+# 10. GAMIFICATION, POINTS AND REWARDS
+==================================================
+
+Build a complete gamification backend.
+
+Customers should earn points through:
+
+- Playing games.
+- Completing daily challenges.
+- Winning multiplayer games.
+- Participating in restaurant events.
+- Completing eligible purchases.
+
+Reward features:
+
+- Loyalty points.
+- Achievement badges.
+- Daily streaks.
+- Leaderboards.
+- Customer levels.
+- Reward history.
+- Redeemable coupons.
+- Discount vouchers.
+- Free food rewards.
+
+Example:
+
+Customer earns 50 points after completing eligible challenges.
+
+Customer can redeem points for a restaurant-approved reward.
+
+Create:
+
+- Customer game profile.
+- Game history.
+- Points history.
+- Reward wallet.
+- Coupon wallet.
+- Leaderboard.
+- Achievement collection.
+
+All point calculations and reward redemption must be handled securely on the server.
+
+Prevent:
+
+- Duplicate reward claims.
+- Fake score submissions.
+- Repeated coupon redemption.
+- Manipulated game results.
+- Unauthorized point changes.
+
+==================================================
+# 11. RESTAURANT OWNER GAME MANAGEMENT DASHBOARD
+==================================================
+
+The restaurant owner must have a dedicated Game Management section.
+
+Create these pages:
+
+A. Games Overview
+
+- Total games played.
+- Active players.
+- Most popular games.
+- Total points awarded.
+- Rewards redeemed.
+- Game engagement analytics.
+
+B. Game Configuration
+
+- Enable/disable each game.
+- Configure game availability.
+- Configure game duration.
+- Configure difficulty.
+- Configure daily limits.
+- Configure points.
+- Manage questions.
+- Upload food images.
+- Manage game categories.
+
+C. Reward Management
+
+- Create rewards.
+- Edit rewards.
+- Delete rewards.
+- Discount percentage.
+- Free food rewards.
+- Free beverages.
+- Reward expiry.
+- Redemption limits.
+- Minimum purchase requirements.
+- Reward eligibility.
+
+D. Leaderboard Management
+
+- Daily leaderboard.
+- Weekly leaderboard.
+- Monthly leaderboard.
+- Game-wise leaderboard.
+
+E. Game Analytics
+
+- Most played games.
+- Average play duration.
+- Total players.
+- Reward conversion.
+- Popular challenges.
+- Customer engagement.
+
+F. Game Campaigns
+
+Allow restaurants to create special campaigns.
+
+Examples:
+
+"Play Food Trivia and Win a Free Dessert!"
+
+"Beat the Daily Challenge and Get 10% OFF!"
+
+"Challenge Your Friends at Your Table!"
+
+==================================================
+# 12. BILLING AND PAYMENT SYSTEM
+==================================================
+
+Build a complete billing module.
+
+Features:
+
+- Automatic bill generation.
+- Item-wise billing.
+- GST calculation.
+- Configurable taxes.
+- Discounts.
+- Service charges where applicable.
+- Tips.
+- Split bills.
+- Cash payments.
+- Online payments.
+- Payment confirmation.
+- Digital receipts.
+- PDF invoice.
+- Print receipt.
+
+Prepare Razorpay integration for Indian restaurants.
+
+Implement server-side payment verification and webhook handling.
+
+Never store sensitive card information.
+
+Never mark payments successful based only on browser redirects.
+
+==================================================
+# 13. MENU MANAGEMENT
+==================================================
+
+Restaurant owners should be able to:
+
+- Add food items.
+- Edit food items.
+- Delete food items.
+- Upload images.
+- Create categories.
+- Create subcategories.
+- Configure prices.
+- Configure discounts.
+- Add variants.
+- Add customizations.
+- Create add-ons.
+- Set preparation time.
+- Configure allergens.
+- Set spice level.
+- Mark bestsellers.
+- Mark today's special.
+- Schedule availability.
+- Mark unavailable items.
+
+All changes must automatically reflect on the customer-facing menu.
+
+==================================================
+# 14. INVENTORY MANAGEMENT
+==================================================
+
+Create ingredient-level inventory management.
+
+Features:
+
+- Ingredients.
+- Stock quantities.
+- Measurement units.
+- Low-stock alerts.
+- Purchase records.
+- Stock adjustments.
+- Ingredient consumption.
+- Stock history.
+- Supplier management.
+- Recipe management.
+
+Allow owners to associate ingredients with menu items.
+
+Deduct ingredients according to configured recipes at the appropriate order-completion stage.
+
+Do not deduct stock for rejected or cancelled orders.
+
+==================================================
+# 15. CUSTOMER MANAGEMENT AND LOYALTY
+==================================================
+
+Features:
+
+- Customer profiles.
+- Order history.
+- Customer preferences.
+- Repeat orders.
+- Loyalty points.
+- Membership levels.
+- Coupons.
+- Customer feedback.
+- Visit history.
+- Customer engagement.
+
+Allow guest ordering without mandatory registration.
+
+Offer optional account creation for customers who want their rewards and order history across visits.
+
+==================================================
+# 16. REVIEWS AND FEEDBACK
+==================================================
+
+After order completion, customers can rate:
+
+- Food quality.
+- Service.
+- Cleanliness.
+- Overall experience.
+
+Features:
+
+- Five-star ratings.
+- Written feedback.
+- Order references.
+- Review dashboard.
+- Rating analytics.
+- Restaurant responses.
+
+==================================================
+# 17. NOTIFICATION SYSTEM
+==================================================
+
+Create a real-time notification system.
+
+Notifications for:
+
+- New orders.
+- Accepted orders.
+- Preparation started.
+- Order ready.
+- Customer requests.
+- Payment received.
+- Low inventory.
+- Customer feedback.
+- Game rewards.
+- New coupons.
+
+Support in-app notifications.
+
+Prepare integration architecture for WhatsApp Business API and browser push notifications, subject to customer consent and provider configuration.
+
+==================================================
+# 18. ANALYTICS AND REPORTS
+==================================================
+
+Owner dashboard must show:
+
+- Today's revenue.
+- Weekly revenue.
+- Monthly revenue.
+- Total orders.
+- Average order value.
+- Bestselling food.
+- Least-selling food.
+- Peak ordering hours.
+- Table utilization.
+- Staff performance.
+- Kitchen preparation time.
+- Customer ratings.
+- Payment breakdown.
+- Inventory status.
+- Customer retention.
+- Game engagement.
+- Rewards redeemed.
+
+Include interactive charts and downloadable reports.
+
+==================================================
+# 19. RESTAURANT CUSTOMIZATION
+==================================================
+
+Each restaurant can customize:
+
+- Restaurant name.
+- Logo.
+- Cover image.
+- Address.
+- Phone.
+- Opening hours.
+- Currency.
+- GST details.
+- Tax settings.
+- Website theme.
+- Brand colors.
+- Menu appearance.
+- Wi-Fi details.
+- Payment methods.
+- Table settings.
+- Notification preferences.
+
+Support English, Gujarati, and Hindi customer interfaces.
+
+==================================================
+# 20. SAAS SUBSCRIPTION SYSTEM
+==================================================
+
+Create subscription plans:
+
+STARTER
+PROFESSIONAL
+ENTERPRISE
+
+Features:
+
+- Monthly subscriptions.
+- Annual subscriptions.
+- Trial period.
+- Subscription renewal.
+- Feature restrictions.
+- Upgrade.
+- Downgrade.
+- Payment history.
+- Subscription expiry notifications.
+- Plan management.
+
+The platform administrator should be able to configure pricing and features.
+
+Do not hardcode plan prices.
+
+==================================================
+# 21. TECHNOLOGY STACK
+==================================================
+
+Use:
+
+FRONTEND:
+- Next.js.
+- React.
+- TypeScript.
+- Tailwind CSS.
+- Shadcn UI.
+- Lucide React.
+- Framer Motion.
+
+BACKEND:
+- Node.js.
+- TypeScript.
+- Next.js API routes or structured backend services.
+- REST APIs.
+- Socket.IO.
+
+DATABASE:
+- PostgreSQL.
+- Prisma ORM.
+
+AUTHENTICATION:
+- Secure authentication.
+- Role-based access control.
+- Password hashing.
+- Session management.
+- Tenant-level authorization.
+
+INTEGRATIONS:
+- QR code generation.
+- Razorpay.
+- WhatsApp Business API structure.
+- Image upload/storage.
+- PDF invoice generation.
+
+GAMES:
+- HTML5 Canvas where appropriate.
+- React-based game interfaces.
+- CSS animations.
+- Socket.IO for multiplayer.
+- Server-side score and reward validation.
+
+Use environment variables for all secrets.
+
+==================================================
+# 22. UI/UX DESIGN
+==================================================
+
+Create a premium, modern SaaS design.
+
+BRAND:
+
+RestaurantOS by Nirvaan Tech.
+
+PRIMARY COLORS:
+
+- Dark charcoal.
+- Deep black.
+- Warm orange.
+- Subtle gradients.
+- Professional neutral backgrounds.
+
+OWNER DASHBOARD:
+
+- Premium dark SaaS interface.
+- Orange highlights.
+- Sidebar navigation.
+- Interactive analytics.
+- Modern cards.
+- Smooth animations.
+
+CUSTOMER WEBSITE:
+
+- Beautiful food-focused interface.
+- Restaurant-specific branding.
+- Large food images.
+- Modern menu cards.
+- Smooth navigation.
+- Attractive cart.
+- Sticky bottom ordering bar.
+
+GAMING INTERFACE:
+
+- Fun and colorful.
+- Premium arcade-inspired design.
+- Attractive game cards.
+- Animated buttons.
+- Smooth transitions.
+- Celebration animations.
+- Score displays.
+- Leaderboards.
+- Reward popups.
+
+KITCHEN:
+
+- High-contrast interface.
+- Large touchscreen controls.
+- Easy-to-read order cards.
+
+WAITER:
+
+- Simple mobile-first interface.
+
+CASHIER:
+
+- Professional billing interface.
+
+Every role must have a different interface according to its responsibilities.
+
+Do not use generic templates.
+
+Do not change the design randomly between pages.
+
+==================================================
+# 23. DATABASE ARCHITECTURE
+==================================================
+
+Create a complete relational database schema.
+
+Include models for:
+
+- Users.
+- Roles.
+- Permissions.
+- Restaurants.
+- RestaurantSettings.
+- Subscriptions.
+- Plans.
+- Categories.
+- MenuItems.
+- FoodVariants.
+- AddOns.
+- Tables.
+- Floors.
+- QR Codes.
+- TableSessions.
+- Orders.
+- OrderItems.
+- OrderStatusHistory.
+- KitchenStations.
+- KitchenTickets.
+- StaffAssignments.
+- ServiceRequests.
+- Bills.
+- Payments.
+- Inventory.
+- Ingredients.
+- Recipes.
+- Suppliers.
+- Customers.
+- Reviews.
+- Notifications.
+- Games.
+- GameQuestions.
+- GameSessions.
+- GamePlayers.
+- GameScores.
+- GameRooms.
+- Rewards.
+- RewardTransactions.
+- Coupons.
+- CouponRedemptions.
+- LoyaltyAccounts.
+- LoyaltyTransactions.
+- Achievements.
+- AuditLogs.
+
+Implement appropriate relationships, constraints, indexes, and tenant identifiers.
+
+Use database transactions for critical operations.
+
+==================================================
+# 24. SECURITY AND PERFORMANCE
+==================================================
+
+Implement:
+
+- Tenant-level data isolation.
+- Server-side authorization.
+- Role-based permissions.
+- Secure authentication.
+- Password hashing.
+- Input validation.
+- API rate limiting.
+- XSS prevention.
+- SQL injection prevention.
+- Secure file uploads.
+- Payment verification.
+- Audit logging.
+- Error handling.
+- Database transaction management.
+- WebSocket authorization.
+- Game score validation.
+- Reward fraud prevention.
+
+The application should be optimized for speed.
+
+Customer ordering pages must load quickly on mobile networks.
+
+==================================================
+# 25. DEMO DATA AND TEST ACCOUNTS
+==================================================
+
+Create a realistic demo restaurant.
+
+Include:
+
+- One demo restaurant.
+- 10 tables.
+- 20 food items.
+- Multiple food categories.
+- Different food variants.
+- Multiple staff accounts.
+- Sample customers.
+- Sample orders.
+- Sample rewards.
+- Sample inventory.
+- Sample game questions.
+- Sample game history.
+
+Create demo login accounts for:
+
+- Super Admin.
+- Restaurant Owner.
+- Manager.
+- Waiter.
+- Cashier.
+- Kitchen Staff.
+
+Add demo credentials to README.
+
+All demo data must be generated through database seeding.
+
+==================================================
+# 26. TESTING AND QUALITY ASSURANCE
+==================================================
+
+Test the following complete workflows.
+
+WORKFLOW 1: CUSTOMER ORDERING
+
+QR scan → Menu → Cart → Order → Kitchen → Ready → Payment.
+
+WORKFLOW 2: KITCHEN
+
+New order → Accept → Start preparation → Mark ready.
+
+WORKFLOW 3: WAITER
+
+New request → Accept → Complete request.
+
+WORKFLOW 4: CASHIER
+
+Bill → Split bill → Payment → Receipt.
+
+WORKFLOW 5: GAMING
+
+Customer → Select game → Play → Score → Leaderboard.
+
+WORKFLOW 6: SPIN & WIN
+
+Customer → Spin → Server validates reward → Coupon generated → Coupon redeemed.
+
+WORKFLOW 7: MULTIPLAYER
+
+Create room → Join room → Play → Synchronize scores → Winner announcement.
+
+WORKFLOW 8: MULTI-TENANT
+
+Restaurant A must never access Restaurant B data.
+
+Write automated tests for all critical workflows.
+
+==================================================
+# 27. COMPLETE SOURCE CODE AND ZIP DELIVERY
+==================================================
+
+I need the COMPLETE PROJECT SOURCE CODE.
+
+Do not provide only snippets.
+
+Do not create fake buttons.
+
+Do not create static dashboards.
+
+Do not use hardcoded arrays as a replacement for real backend functionality.
+
+All important buttons, forms, filters, and actions must work.
+
+Create the following:
+
+1. Complete frontend.
+2. Complete backend.
+3. Database schema.
+4. API routes.
+5. Authentication.
+6. Role-based dashboards.
+7. Customer ordering website.
+8. QR code generation.
+9. Kitchen Display System.
+10. Waiter workspace.
+11. Cashier workspace.
+12. Manager workspace.
+13. Owner workspace.
+14. Super Admin workspace.
+15. Complete gaming module.
+16. Multiplayer games.
+17. Rewards and loyalty.
+18. Billing and payment integration.
+19. Inventory management.
+20. Analytics.
+21. Notifications.
+22. Demo database.
+23. Automated tests.
+24. README.
+25. .env.example.
+26. Database migrations.
+27. Deployment configuration.
+
+FINAL FILE:
+
+RestaurantOS-Complete-Project.zip
+
+The ZIP must contain the entire runnable project.
+
+Also provide:
+
+- Installation guide.
+- Database setup guide.
+- Environment configuration.
+- Demo credentials.
+- Development commands.
+- Production deployment instructions.
+- External integration instructions.
+
+BEFORE DELIVERY:
+
+1. Install dependencies.
+2. Configure the database.
+3. Run migrations.
+4. Seed demo data.
+5. Run TypeScript checks.
+6. Run linting.
+7. Run automated tests.
+8. Run production build.
+9. Fix errors.
+10. Verify all important workflows.
+11. Verify all games are playable.
+12. Verify multiplayer synchronization.
+13. Verify role permissions.
+14. Verify tenant isolation.
+
+Do not claim an external integration works without the necessary credentials and successful testing.
+
+If the full project is too large to generate in one response, divide development into phases while maintaining the same project structure and preserving all previous work.
+
+Do not remove features to simplify development without asking.
+
+Do not replace incomplete functionality with fake UI.
+
+The final result must be a professional, runnable, complete SaaS application that can be demonstrated and sold to real restaurants.
+
+==================================================
+# FINAL PRODUCT IDENTITY
+==================================================
+
+PRODUCT NAME: RESTAURANTOS
+
+COMPANY: NIRVAAN TECH
+
+PRODUCT TYPE: MULTI-TENANT RESTAURANT MANAGEMENT AND QR ORDERING SAAS
+
+MAIN FEATURES:
+
+1. QR-Based Ordering.
+2. Automatic Kitchen Management.
+3. Real-Time Order Tracking.
+4. Separate Staff Workspaces.
+5. Digital Billing.
+6. Table Management.
+7. Inventory Management.
+8. Customer Management.
+9. Wait & Play Gaming.
+10. Multiplayer Games.
+11. Spin & Win Rewards.
+12. Customer Loyalty.
+13. Restaurant Analytics.
+14. Subscription Management.
+
+Build RestaurantOS as a premium, scalable, commercial SaaS product.
+
+START BY CREATING THE PROJECT ARCHITECTURE, DATABASE SCHEMA, AND IMPLEMENTATION ROADMAP. THEN BUILD THE APPLICATION MODULE BY MODULE.
+
+DO NOT STOP AFTER CREATING THE ROADMAP. CONTINUE WITH THE ACTUAL IMPLEMENTATION.
+
+MY EXPECTATION IS A COMPLETE WORKING PRODUCT, NOT JUST A DESIGN.

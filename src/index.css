@@ -1,0 +1,155 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-sans: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(161, 161, 170, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(161, 161, 170, 0.45);
+}
+
+/* Memory card 3D flip utilities */
+.perspective-1000 {
+  perspective: 1000px;
+}
+.transform-style-3d {
+  transform-style: preserve-3d;
+}
+.backface-hidden {
+  backface-visibility: hidden;
+}
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
+
+/* Smooth attention-grabbing floating action button animations for Track Order & Wait & Play */
+@keyframes fabGlowOrange {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.45), 0 10px 25px -5px rgba(249, 115, 22, 0.35);
+    border-color: rgba(249, 115, 22, 0.75);
+  }
+  50% {
+    transform: scale(1.035);
+    box-shadow: 0 0 18px 3px rgba(249, 115, 22, 0.55), 0 14px 30px -5px rgba(249, 115, 22, 0.45);
+    border-color: rgba(251, 146, 60, 1);
+  }
+}
+
+@keyframes fabGlowEmerald {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45), 0 10px 25px -5px rgba(16, 185, 129, 0.35);
+    border-color: rgba(16, 185, 129, 0.75);
+  }
+  50% {
+    transform: scale(1.035);
+    box-shadow: 0 0 18px 3px rgba(16, 185, 129, 0.55), 0 14px 30px -5px rgba(16, 185, 129, 0.45);
+    border-color: rgba(52, 211, 153, 1);
+  }
+}
+
+.animate-fab-order {
+  animation: fabGlowOrange 2.4s ease-in-out infinite;
+}
+
+.animate-fab-play {
+  animation: fabGlowEmerald 2.4s ease-in-out infinite 0.6s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fab-order,
+  .animate-fab-play {
+    animation: none;
+  }
+}
+
+/* Scoped per-user personal dashboard Light Mode & custom theme accent (only active when customized) */
+.ros-theme-light,
+.ros-theme-light .bg-zinc-950,
+.ros-theme-light .bg-\[\#09090b\],
+.ros-theme-light .bg-zinc-950\/95 {
+  background-color: #f4f4f5 !important;
+  color: #18181b !important;
+}
+.ros-theme-light .bg-zinc-900,
+.ros-theme-light .bg-zinc-900\/60 {
+  background-color: #ffffff !important;
+}
+.ros-theme-light .bg-zinc-800 {
+  background-color: #e4e4e7 !important;
+}
+.ros-theme-light .border-zinc-800,
+.ros-theme-light .border-zinc-800\/80,
+.ros-theme-light .divide-zinc-800 > :not(:last-child) {
+  border-color: #d4d4d8 !important;
+}
+.ros-theme-light .text-white,
+.ros-theme-light .text-zinc-100,
+.ros-theme-light .text-zinc-200 {
+  color: #18181b !important;
+}
+.ros-theme-light .text-zinc-300 {
+  color: #3f3f46 !important;
+}
+.ros-theme-light .text-zinc-400,
+.ros-theme-light .text-zinc-500 {
+  color: #52525b !important;
+}
+.ros-theme-light input,
+.ros-theme-light select,
+.ros-theme-light textarea {
+  background-color: #fafafa !important;
+  color: #18181b !important;
+  border-color: #d4d4d8 !important;
+}
+.ros-theme-light .bg-orange-500,
+.ros-theme-light .bg-emerald-600 {
+  color: #ffffff !important;
+}
+
+[data-ros-custom-accent="true"] .bg-orange-500 {
+  background-color: var(--ros-accent) !important;
+}
+[data-ros-custom-accent="true"] .text-orange-400,
+[data-ros-custom-accent="true"] .text-orange-300 {
+  color: var(--ros-accent) !important;
+}
+[data-ros-custom-accent="true"] .border-orange-500,
+[data-ros-custom-accent="true"] .border-orange-400 {
+  border-color: var(--ros-accent) !important;
+}

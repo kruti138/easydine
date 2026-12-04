@@ -1,0 +1,4 @@
+title = "EasyDine secret scanning"
+
+[extend]
+useDefault = true
