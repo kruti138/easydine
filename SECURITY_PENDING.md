@@ -16,10 +16,21 @@
 - Restrict Cloudinary account/API-key permissions to the required upload, delivery and managed deletion operations.
 - Schedule PostgreSQL backups, define retention, and perform periodic restore drills.
 - Review the forward-only migration and rollback procedure before each production migration.
-- Complete Redis-based distributed API/socket rate limiting only after the dedicated Redis task.
+- Keep the Redis endpoint TLS-enabled (`rediss://`) and stored in the production secret manager; live provider compatibility is verified below.
 - Run the minimal browser smoke suite and complete browser privacy/RBAC regression testing.
 - Run Gitleaks against the repository and Git history where available.
 - Complete a final production security audit and retain the evidence.
+
+## Task 5 Redis runtime verification — 2026-12-04
+
+- Reloaded `.env` directly from disk. Changed only the `REDIS_URL` scheme from `redis://` to `rediss://`; verified the existing endpoint components were unchanged and did not print the URL or credentials.
+- TLS connection to the configured endpoint on port 6379 succeeded with certificate validation enabled. `PING`, `SET`/`GET`, TTL reporting, explicit deletion, 2-second TTL expiration, atomic Lua `INCR`/`EXPIRE`, and isolated Pub/Sub round-trip passed.
+- The Socket.IO Redis Adapter passed a cross-instance broadcast test using two Socket.IO servers. Existing authenticated socket setup remains unchanged.
+- Redis-backed distributed rate limiting (`rate-limit-redis` 6.0.2) passed across two independent Express app instances: first request returned 204 and the shared-limit request returned 429. API, login, recovery, MFA, table PIN, game, enrollment, and owner image-upload limiters use separate namespaced stores. Store errors fail closed (`passOnStoreError=false`); a mocked outage test returned 500 rather than bypassing limits.
+- Live cache tests passed for hit, miss, invalidation, and tenant key isolation. Mocked Redis read/write failures fall back to the authoritative loader; live outage recovery was not simulated.
+- Focused validation: `tests/redis-live.test.ts` and `tests/redis-cache.test.ts` passed (**10 tests**); TypeScript validation passed. No database or unrelated tests were run.
+- Redis latency sample: 20 sequential `PING`s, mean 58.91 ms, p50 59.89 ms, p95 74.50 ms; 10 sequential `SET`+`GET` pairs, mean 158.56 ms, p50 146.88 ms, p95 226.63 ms. These are Redis round-trip measurements only, not application loading improvements.
+- Temporary keys were deleted or expired, rate-limit test keys were reset, and Pub/Sub channels were unsubscribed. No production business keys were scanned or deleted.
 
 ## Restricted test application role — manual Neon setup
 

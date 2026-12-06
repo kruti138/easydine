@@ -1,5 +1,7 @@
+import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
+import { groupRowsBy } from '../db/group-rows.ts';
 import crypto from 'crypto';
-import { Router } from 'express';
+import { Router, type NextFunction, type Response } from 'express';
 import QRCode from 'qrcode';
 import { getDb, withTransaction } from '../db/database.ts';
 import { getSecurityConfig } from '../config/security.ts';
@@ -15,23 +17,52 @@ import sharp from 'sharp';
 import rateLimit from 'express-rate-limit';
 import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
 import { createRazorpayOrder, verifyRazorpayCheckoutSignature } from '../services/razorpay.ts';
+import {
+  createDistributedRateLimitStore,
+  publicMenuCache,
+  publicMenuCacheKey,
+} from '../services/redis.ts';
 
 const router = Router();
 router.use(authenticate, requireRole('OWNER', 'MANAGER', 'SUPER_ADMIN'));
 const ownerOnly = requireRole('OWNER', 'SUPER_ADMIN');
-const imageUploadLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 20,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many image uploads. Please wait before trying again.' },
-});
+let imageUploadLimiter: ReturnType<typeof rateLimit> | null = null;
+function limitImageUploads(req: AuthedRequest, res: Response, next: NextFunction): void {
+  imageUploadLimiter ??= rateLimit({
+    windowMs: 60 * 1000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many image uploads. Please wait before trying again.' },
+    store: createDistributedRateLimitStore('owner-image-upload'),
+    passOnStoreError: false,
+  });
+  imageUploadLimiter(req, res, next);
+}
 const imageUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
 });
 
-router.post('/images/upload', imageUploadLimiter, imageUpload.single('image'), async (req: AuthedRequest, res) => {
+router.use((req: AuthedRequest, res, next) => {
+  const publicMenuMutation =
+    req.method !== 'GET' &&
+    /^\/(?:images(?:\/|$)|categories(?:\/|$)|menu-items(?:\/|$)|settings$)/.test(req.path);
+  const restaurantId = req.user?.restaurantId ??
+    (req.user?.role === 'SUPER_ADMIN'
+      ? String(req.body?.restaurantId || req.params.restaurantId || req.query.restaurantId || '')
+      : '');
+  if (publicMenuMutation && restaurantId) {
+    res.once('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        void publicMenuCache.invalidate(publicMenuCacheKey(restaurantId));
+      }
+    });
+  }
+  next();
+});
+
+router.post('/images/upload', limitImageUploads, imageUpload.single('image'), async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const kind = String(req.body.kind || '') as ImageKind;
@@ -186,26 +217,219 @@ router.delete('/images/:kind/:ownerId', async (req: AuthedRequest, res) => {
   res.json({ removed: true });
 });
 
+const visibleNotifications = `
+  n.restaurant_id = ? AND (
+    n.target_user_id = ? OR (n.target_user_id IS NULL AND n.target_role IN ('ALL', ?))
+  )
+`;
+
+async function getNotificationPage(restaurantId: string, userId: string, role: string, offset = 0) {
+  const db = getDb();
+  const [notifications, unread] = await Promise.all([
+    db.prepare(`
+      SELECT n.id, n.type, n.title, n.message, n.created_at, r.read_at
+      FROM notifications n LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
+      WHERE ${visibleNotifications}
+      ORDER BY n.created_at DESC, n.id DESC LIMIT 21 OFFSET ?
+    `).all(userId, restaurantId, userId, role, offset),
+    db.prepare(`
+      SELECT COUNT(*) AS total FROM notifications n
+      WHERE ${visibleNotifications}
+        AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = ?)
+    `).get(restaurantId, userId, role, userId),
+  ]);
+  return { notifications: notifications.slice(0, 20), unreadCount: Number(unread?.total ?? 0), hasMore: notifications.length > 20 };
+}
+
+router.get('/notifications', async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId || !req.user) return;
+  const offset = Number(req.query.offset ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    res.status(400).json({ error: 'Invalid notification page' });
+    return;
+  }
+  res.json(await getNotificationPage(restaurantId, req.user.userId, req.user.role, offset));
+});
+
+router.post('/notifications/read', async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId || !req.user) return;
+  const input = z.union([
+    z.object({ id: z.string().min(1).max(100) }).strict(),
+    z.object({ all: z.literal(true) }).strict(),
+  ]).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: 'Choose a notification or mark all as read' });
+    return;
+  }
+  const { userId, role } = req.user;
+  const notificationId = 'id' in input.data ? input.data.id : null;
+  await getDb().prepare(`
+    INSERT INTO notification_reads (restaurant_id, notification_id, user_id)
+    SELECT n.restaurant_id, n.id, ? FROM notifications n
+    WHERE ${visibleNotifications} AND (?::text IS NULL OR n.id = ?)
+    ON CONFLICT (notification_id, user_id) DO NOTHING
+  `).run(userId, restaurantId, userId, role, notificationId, notificationId);
+  res.json(await getNotificationPage(restaurantId, userId, role));
+});
+
+const operatingSettingsSchema = z.object({
+  status: z.enum(['OPEN', 'CLOSED', 'UNAVAILABLE', 'CLOSING', 'SCHEDULE']),
+  timezone: z.string().min(1).max(80).refine((zone) => {
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; }
+  }),
+  hours: z.array(z.object({
+    day: z.number().int().min(0).max(6),
+    start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  }).refine((slot) => slot.start !== slot.end)).max(28),
+}).refine((settings) => settings.status !== 'SCHEDULE' || settings.hours.length > 0);
+
+router.put('/operating-status', async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const input = operatingSettingsSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: 'Set a valid status, timezone and opening schedule' });
+    return;
+  }
+  const { status, timezone, hours } = input.data;
+  const changed = await getDb().prepare(`
+    UPDATE restaurants SET operational_status = ?, operational_timezone = ?, operational_hours = ?::jsonb
+    WHERE id = ? AND (operational_status, operational_timezone, operational_hours) IS DISTINCT FROM (?, ?, ?::jsonb)
+  `).run(status, timezone, JSON.stringify(hours), restaurantId, status, timezone, JSON.stringify(hours));
+  if (changed.changes) {
+    await recordAuditLog({
+      restaurantId, userId: req.user?.userId, actorEmail: req.user?.email,
+      action: 'UPDATE_OPERATING_STATUS', resource: 'RESTAURANT', resourceId: restaurantId,
+      details: { status, timezone, hours },
+    });
+  }
+  res.json({ status, timezone, hours });
+});
+
 // Owner & Manager Complete Analytics Overview
+async function loadOverviewOrders(db: ReturnType<typeof getDb>, restaurantId: string, limit: number) {
+  const activeOrders = await db
+    .prepare(
+      `SELECT o.*, t.table_number
+       FROM orders o JOIN tables t ON t.id = o.table_id
+       WHERE o.restaurant_id = ?
+       ORDER BY o.created_at DESC LIMIT ?`
+    )
+    .all(restaurantId, limit) as Array<Record<string, any> & { id: string }>;
+  const activeOrderItems = activeOrders.length
+    ? await db.prepare(
+      `SELECT * FROM order_items WHERE order_id IN (${activeOrders.map(() => '?').join(', ')})`
+    ).all(...activeOrders.map((order) => order.id)) as Array<Record<string, any> & { order_id: string }>
+    : [];
+  const itemsByOrder = groupRowsBy(activeOrderItems, (item) => item.order_id);
+  return activeOrders.map((order) => ({
+    ...order,
+    items: itemsByOrder.get(order.id) ?? [],
+  }));
+}
+
+function loadPaymentBreakdown(db: ReturnType<typeof getDb>, restaurantId: string) {
+  return db
+    .prepare(
+      `SELECT method, COUNT(*) as count, COALESCE(SUM(amount),0) as total
+       FROM payments WHERE restaurant_id = ? AND status = 'PAID'
+       GROUP BY method`
+    )
+    .all(restaurantId);
+}
+
+function loadRecentPayments(db: ReturnType<typeof getDb>, restaurantId: string) {
+  return db
+    .prepare(
+      `SELECT p.*, b.bill_number, t.table_number
+       FROM payments p
+       JOIN bills b ON b.id = p.bill_id
+       JOIN tables t ON t.id = b.table_id
+       WHERE p.restaurant_id = ?
+       ORDER BY p.created_at DESC LIMIT 30`
+    )
+    .all(restaurantId);
+}
+
 router.get('/overview', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
+  const view = req.query.view;
+  if (view === 'orders') {
+    res.json({ activeOrders: await loadOverviewOrders(db, restaurantId, 30) });
+    return;
+  }
+  if (view === 'payments') {
+    const [paymentBreakdown, recentPayments] = await Promise.all([
+      loadPaymentBreakdown(db, restaurantId),
+      loadRecentPayments(db, restaurantId),
+    ]);
+    res.json({ paymentBreakdown, recentPayments });
+    return;
+  }
+  if (view === 'manager') {
+    const [restaurant, kpis, activeOrders, paymentBreakdown] = await Promise.all([
+      db.prepare('SELECT name, currency_symbol, operational_status, operational_timezone, operational_hours FROM restaurants WHERE id = ?').get(restaurantId),
+      db.prepare(`
+        SELECT
+          (SELECT COALESCE(SUM(p.amount) FILTER (
+             WHERE (COALESCE(p.verified_at,p.created_at::timestamptz) AT TIME ZONE r.operational_timezone)::date =
+                (CURRENT_TIMESTAMP AT TIME ZONE r.operational_timezone)::date
+           ),0) - COALESCE(SUM(p.refund_amount) FILTER (
+             WHERE (p.refunded_at::timestamptz AT TIME ZONE r.operational_timezone)::date =
+                (CURRENT_TIMESTAMP AT TIME ZONE r.operational_timezone)::date
+           ),0)
+           FROM payments p JOIN restaurants r ON r.id = p.restaurant_id
+           WHERE p.restaurant_id = ? AND p.status IN ('PAID','PARTIALLY_REFUND_PROCESSED','REFUND_PROCESSED')) as today_revenue,
+          COUNT(*) as total_tables,
+          SUM(CASE WHEN status != 'AVAILABLE' THEN 1 ELSE 0 END) as occupied_tables
+        FROM tables WHERE restaurant_id = ?
+      `).get(restaurantId, restaurantId),
+      db.prepare(`
+        SELECT o.id, o.order_number, o.status, o.total_amount, t.table_number
+        FROM orders o JOIN tables t ON t.id = o.table_id
+        WHERE o.restaurant_id = ?
+        ORDER BY o.created_at DESC LIMIT 8
+      `).all(restaurantId),
+      loadPaymentBreakdown(db, restaurantId),
+    ]);
+    res.json({ restaurant, kpis, activeOrders, paymentBreakdown });
+    return;
+  }
+  const summary = view === 'summary';
   const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId);
-  const settings = await db.prepare('SELECT * FROM restaurant_settings WHERE restaurant_id = ?').get(restaurantId);
+  const settings = await db.prepare(summary
+    ? 'SELECT notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?'
+    : 'SELECT * FROM restaurant_settings WHERE restaurant_id = ?').get(restaurantId);
   const plan = await db
     .prepare('SELECT p.* FROM plans p JOIN restaurants r ON r.subscription_plan_id = p.id WHERE r.id = ?')
     .get(restaurantId);
 
-  const revenueStats = await db
-    .prepare(
-      `SELECT
-        COALESCE(SUM(CASE WHEN created_at::timestamp::date = CURRENT_DATE AND status = 'PAID' THEN amount ELSE 0 END), 0) as today_revenue,
-        COALESCE(SUM(CASE WHEN created_at::timestamp >= CURRENT_TIMESTAMP - INTERVAL '7 days' AND status = 'PAID' THEN amount ELSE 0 END), 0) as weekly_revenue,
-        COALESCE(SUM(CASE WHEN created_at::timestamp >= CURRENT_TIMESTAMP - INTERVAL '30 days' AND status = 'PAID' THEN amount ELSE 0 END), 0) as monthly_revenue
-       FROM payments WHERE restaurant_id = ?`
+  const revenueStats = await db.prepare(`
+    WITH collected AS (
+      SELECT p.amount, p.refund_amount,
+        COALESCE(p.verified_at, p.created_at::timestamptz) AT TIME ZONE r.operational_timezone AS collected_at,
+        p.refunded_at::timestamptz AT TIME ZONE r.operational_timezone AS refunded_at,
+        CURRENT_TIMESTAMP AT TIME ZONE r.operational_timezone AS local_now
+      FROM payments p JOIN restaurants r ON r.id = p.restaurant_id
+      WHERE p.restaurant_id = ? AND p.status IN ('PAID','PARTIALLY_REFUND_PROCESSED','REFUND_PROCESSED')
     )
-    .get(restaurantId) as { today_revenue: number; weekly_revenue: number; monthly_revenue: number };
+    SELECT
+      COALESCE(SUM(amount) FILTER (WHERE collected_at::date = local_now::date), 0)
+        - COALESCE(SUM(refund_amount) FILTER (WHERE refunded_at::date = local_now::date), 0) AS today_revenue,
+      COALESCE(SUM(amount) FILTER (WHERE collected_at >= local_now - INTERVAL '7 days'), 0)
+        - COALESCE(SUM(refund_amount) FILTER (WHERE refunded_at >= local_now - INTERVAL '7 days'), 0) AS weekly_revenue,
+      COALESCE(SUM(amount) FILTER (WHERE collected_at >= local_now - INTERVAL '30 days'), 0)
+        - COALESCE(SUM(refund_amount) FILTER (WHERE refunded_at >= local_now - INTERVAL '30 days'), 0) AS monthly_revenue,
+      COALESCE(SUM(amount), 0) AS gross_collected,
+      COALESCE(SUM(refund_amount), 0) AS total_refunded,
+      COALESCE(SUM(amount - refund_amount), 0) AS net_collected
+    FROM collected
+  `).get(restaurantId);
 
   const orderStats = await db
     .prepare(
@@ -216,18 +440,6 @@ router.get('/overview', async (req: AuthedRequest, res) => {
        FROM orders WHERE restaurant_id = ? AND status NOT IN ('REJECTED','CANCELLED')`
     )
     .get(restaurantId) as { total_orders: number; avg_order_value: number; avg_prep_mins: number };
-
-  const activeOrders = await Promise.all((await db
-    .prepare(
-      `SELECT o.*, t.table_number
-       FROM orders o JOIN tables t ON t.id = o.table_id
-       WHERE o.restaurant_id = ?
-       ORDER BY o.created_at DESC LIMIT 30`
-    )
-    .all(restaurantId)).map(async (o: any) => ({
-      ...o,
-      items: await db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(o.id),
-    })));
 
   const bestselling = await db
     .prepare(
@@ -240,14 +452,6 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     )
     .all(restaurantId);
 
-  const paymentBreakdown = await db
-    .prepare(
-      `SELECT method, COUNT(*) as count, COALESCE(SUM(amount),0) as total
-       FROM payments WHERE restaurant_id = ? AND status = 'PAID'
-       GROUP BY method`
-    )
-    .all(restaurantId);
-
   const tableStats = await db
     .prepare(
       `SELECT COUNT(*) as total_tables,
@@ -256,7 +460,7 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     )
     .get(restaurantId) as { total_tables: number; occupied_tables: number };
 
-  const lowStock = await db
+  const lowStock = summary ? undefined : await db
     .prepare('SELECT * FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold')
     .all(restaurantId);
 
@@ -269,15 +473,13 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     )
     .get(restaurantId);
 
-  const couponsRedeemed = await db
+  const couponsRedeemed = summary ? undefined : await db
     .prepare('SELECT COUNT(*) as cnt FROM coupon_redemptions WHERE restaurant_id = ?')
     .get(restaurantId) as { cnt: number };
 
-  const notifications = await db
-    .prepare('SELECT * FROM notifications WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 20')
-    .all(restaurantId);
+  const notificationPage = await getNotificationPage(restaurantId, req.user!.userId, req.user!.role);
 
-  const peakHours = await db
+  const peakHours = summary ? undefined : await db
     .prepare(
       `SELECT to_char(created_at::timestamp, 'HH24:00') as hour, COUNT(*) as orders, COALESCE(SUM(total_amount),0) as revenue
        FROM orders WHERE restaurant_id = ?
@@ -286,35 +488,33 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     )
     .all(restaurantId);
 
-  const recentPayments = await db
-    .prepare(
-      `SELECT p.*, b.bill_number, t.table_number
-       FROM payments p
-       JOIN bills b ON b.id = p.bill_id
-       JOIN tables t ON t.id = b.table_id
-       WHERE p.restaurant_id = ?
-       ORDER BY p.created_at DESC LIMIT 30`
-    )
-    .all(restaurantId);
+  const [activeOrders, paymentBreakdown, recentPayments, lowStockCount] = await Promise.all([
+    loadOverviewOrders(db, restaurantId, summary ? 10 : 30),
+    summary ? undefined : loadPaymentBreakdown(db, restaurantId),
+    summary ? undefined : loadRecentPayments(db, restaurantId),
+    summary ? db.prepare('SELECT COUNT(*) as count FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold')
+      .get(restaurantId).then((row) => Number(row?.count ?? 0)) : lowStock?.length,
+  ]);
 
   res.json({
     restaurant,
-    settings,
+    settings: summary ? undefined : settings,
+    receiptEmailEnabled: JSON.parse(settings?.notification_prefs_json || '{}')?.receiptEmail !== false,
     plan,
     kpis: {
       ...revenueStats,
       ...orderStats,
       ...tableStats,
-      lowStockCount: lowStock.length,
+      lowStockCount,
       gameMetrics,
-      couponsRedeemed: couponsRedeemed.cnt,
+      couponsRedeemed: couponsRedeemed?.cnt,
     },
     activeOrders,
     bestselling,
     paymentBreakdown,
     recentPayments,
     lowStock,
-    notifications,
+    ...notificationPage,
     peakHours,
   });
 });
@@ -718,23 +918,57 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Table not found' });
     return;
   }
-  const b = req.body as Record<string, any>;
-  await db.prepare('UPDATE tables SET label = ?, capacity = ?, assigned_waiter_id = ?, status = ? WHERE id = ? AND restaurant_id = ?').run(
-    b.label ?? existing.label,
-    b.capacity !== undefined ? Number(b.capacity) : existing.capacity,
-    b.assignedWaiterId !== undefined ? b.assignedWaiterId : existing.assigned_waiter_id,
-    b.status ?? existing.status,
-    req.params.tableId,
-    restaurantId
-  );
+  const input = z.object({
+    label: z.string().trim().max(120).optional(),
+    capacity: z.coerce.number().int().min(1).max(100).optional(),
+    assignedWaiterId: z.string().nullable().optional(),
+    status: z.enum(['AVAILABLE','INACTIVE']).optional(),
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: 'Invalid table settings' });
+    return;
+  }
+  const b = input.data;
+  const changed = await withTransaction(async (tx) => {
+    await lockTableSession(tx, restaurantId, req.params.tableId);
+    if (b.assignedWaiterId && !await tx.prepare(`
+      SELECT id FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1
+    `).get(b.assignedWaiterId, restaurantId)) return false;
+    if (b.status) {
+      if (await hasUnresolvedTableWork(tx, restaurantId, req.params.tableId)) return false;
+      await closeTableSessions(tx, restaurantId, req.params.tableId);
+    }
+    const result = await tx.prepare(`
+      UPDATE tables SET label = COALESCE(?, label), capacity = COALESCE(?, capacity),
+        assigned_waiter_id = CASE WHEN ? THEN ? ELSE assigned_waiter_id END,
+        status = COALESCE(?, status)
+      WHERE id = ? AND restaurant_id = ?
+    `).run(b.label ?? null, b.capacity ?? null, b.assignedWaiterId !== undefined, b.assignedWaiterId ?? null,
+      b.status ?? null, req.params.tableId, restaurantId);
+    return result.changes === 1;
+  });
+  if (!changed) {
+    res.status(409).json({ error: 'Table changes conflict with an active workflow or an invalid waiter assignment' });
+    return;
+  }
   res.json({ table: await db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.tableId) });
 });
 
 router.delete('/tables/:tableId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
-  getDb().prepare('DELETE FROM tables WHERE id = ? AND restaurant_id = ?').run(req.params.tableId, restaurantId);
-  res.json({ deleted: true });
+  const deactivated = await withTransaction(async (tx) => {
+    await lockTableSession(tx, restaurantId, req.params.tableId);
+    if (await hasUnresolvedTableWork(tx, restaurantId, req.params.tableId)) return false;
+    await closeTableSessions(tx, restaurantId, req.params.tableId);
+    return (await tx.prepare("UPDATE tables SET status = 'INACTIVE' WHERE id = ? AND restaurant_id = ?")
+      .run(req.params.tableId, restaurantId)).changes === 1;
+  });
+  if (!deactivated) {
+    res.status(409).json({ error: 'Table was not found or has unresolved operational activity' });
+    return;
+  }
+  res.json({ deleted: true, deactivated: true });
 });
 
 router.get('/tables/:tableId/qr', async (req: AuthedRequest, res) => {
@@ -1021,33 +1255,50 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
 
   const invId = `inv_${crypto.randomBytes(6).toString('hex')}`;
   const token = randomToken();
-  await db.prepare(
-    `INSERT INTO staff_invitations
-      (id, restaurant_id, section_id, department_name, full_name, email, phone, role,
-       permissions_json, token_hash, status, invited_by_user_id, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '7 days')`
-  ).run(
-    invId,
-    restaurantId,
-    sectionId ?? null,
-    departmentName ?? '',
-    fullName.trim(),
-    email.trim().toLowerCase(),
-    phone ?? '',
-    role,
-    JSON.stringify(Array.isArray(permissions) ? permissions : []),
-    sha256(token),
-    req.user?.userId ?? null
-  );
+  const inviteUrl = new URL(`/invite/${token}`, getSecurityConfig().appUrl).toString();
+  const created = await withTransaction(async (txDb) => {
+    await txDb.prepare('SELECT pg_advisory_xact_lock(hashtext(?)::bigint)')
+      .get(`invite:${restaurantId}:${email.trim().toLowerCase()}`);
+    const pending = await txDb.prepare(`
+      SELECT id FROM staff_invitations WHERE restaurant_id = ? AND lower(email) = lower(?)
+        AND status = 'PENDING' AND expires_at::timestamptz > CURRENT_TIMESTAMP
+    `).get(restaurantId, email.trim());
+    if (pending) return false;
+    await txDb.prepare(
+      `INSERT INTO staff_invitations
+        (id, restaurant_id, section_id, department_name, full_name, email, phone, role,
+         permissions_json, token_hash, status, invited_by_user_id, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '7 days')`
+    ).run(
+      invId,
+      restaurantId,
+      sectionId ?? null,
+      departmentName ?? '',
+      fullName.trim(),
+      email.trim().toLowerCase(),
+      phone ?? '',
+      role,
+      JSON.stringify(Array.isArray(permissions) ? permissions : []),
+      sha256(token),
+      req.user?.userId ?? null
+    );
 
-  const baseUrl = getSecurityConfig().appUrl.origin;
-  const inviteUrl = `${baseUrl}/invite/${token}`;
-  await enqueueSecurityEmail({
-    dedupKey: `staff-invitation:${invId}`,
-    to: email.trim().toLowerCase(),
-    subject: `Your EasyDine staff invitation for ${restaurant.name}`,
-    text: `Hello ${fullName.trim()},\n\nYou have been invited to join ${restaurant.name} as ${role}. Accept your invitation within 7 days: ${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
+    await enqueueSecurityEmail({
+      dedupKey: `staff-invitation:${invId}`,
+      restaurantId,
+      category: 'invitation',
+      referenceId: invId,
+      actionUrl: inviteUrl,
+      to: email.trim().toLowerCase(),
+      subject: `Your EasyDine staff invitation for ${restaurant.name}`,
+      text: `Hello ${fullName.trim()},\n\nYou have been invited to join ${restaurant.name} as ${role}. Accept your invitation within 7 days: ${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
+    }, txDb);
+    return true;
   });
+  if (!created) {
+    res.status(409).json({ error: 'An active invitation already exists for this address' });
+    return;
+  }
   await recordSecurityEvent({
     restaurantId,
     userId: req.user?.userId,
@@ -1062,8 +1313,9 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
     restaurantId,
     targetRole: 'OWNER',
     type: 'STAFF_INVITED',
-    title: `Staff Invitation Sent (${role})`,
-    message: `Invited ${fullName} (${email}) as ${departmentName || role}`,
+    title: `Staff Invitation Queued (${role})`,
+    message: `Invited ${fullName} as ${departmentName || role}`,
+    dedupKey: invId,
   });
 
   await recordAuditLog({
@@ -1087,6 +1339,43 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
   });
 });
 
+router.post('/staff/invitations/:inviteId/resend', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const result = await withTransaction(async (tx) => {
+    const invite = await tx.prepare(`
+      SELECT i.*, r.name AS restaurant_name FROM staff_invitations i JOIN restaurants r ON r.id = i.restaurant_id
+      WHERE i.id = ? AND i.restaurant_id = ? AND i.status = 'PENDING' AND i.expires_at::timestamptz > CURRENT_TIMESTAMP
+      FOR UPDATE OF i
+    `).get(req.params.inviteId, restaurantId);
+    if (!invite) return 'missing';
+    const recent = await tx.prepare(`
+      SELECT id FROM security_email_outbox WHERE restaurant_id = ? AND reference_id = ?
+        AND created_at > CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+    `).get(restaurantId, invite.id);
+    if (recent) return 'cooldown';
+    const token = randomToken();
+    const url = new URL(`/invite/${token}`, getSecurityConfig().appUrl).toString();
+    await tx.prepare('UPDATE staff_invitations SET token_hash = ? WHERE id = ? AND restaurant_id = ?')
+      .run(sha256(token), invite.id, restaurantId);
+    await tx.prepare(`
+      UPDATE security_email_outbox SET status = 'FAILED', text_body = '', action_url = NULL, last_error = 'superseded'
+      WHERE restaurant_id = ? AND reference_id = ? AND status = 'PENDING'
+    `).run(restaurantId, invite.id);
+    await enqueueSecurityEmail({
+      dedupKey: 'invite-resend:' + invite.id + ':' + Math.floor(Date.now() / 900000),
+      restaurantId, referenceId: invite.id, category: 'invitation', actionUrl: url, to: invite.email,
+      expiresInMinutes: Math.max(1, Math.min(720, Math.floor((new Date(invite.expires_at).getTime() - Date.now()) / 60000))),
+      subject: `Your EasyDine staff invitation for ${invite.restaurant_name}`,
+      text: `Hello ${invite.full_name},\n\nAccept your ${invite.role} invitation to ${invite.restaurant_name} before ${invite.expires_at}: ${url}`,
+    }, tx);
+    return 'queued';
+  });
+  if (result === 'missing') { res.status(404).json({ error: 'Active invitation not found' }); return; }
+  if (result === 'cooldown') { res.status(429).json({ error: 'Wait 15 minutes before resending this invitation' }); return; }
+  res.status(202).json({ queued: true });
+});
+
 router.delete('/staff/invitations/:inviteId', ownerOnly, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
@@ -1094,6 +1383,10 @@ router.delete('/staff/invitations/:inviteId', ownerOnly, async (req: AuthedReque
     .prepare("UPDATE staff_invitations SET status = 'REVOKED' WHERE id = ? AND restaurant_id = ? AND status = 'PENDING'")
     .run(req.params.inviteId, restaurantId);
   if (updated.changes) {
+    await getDb().prepare(`
+      UPDATE security_email_outbox SET status = 'FAILED', text_body = '', action_url = NULL, last_error = 'revoked'
+      WHERE restaurant_id = ? AND reference_id = ? AND status = 'PENDING'
+    `).run(restaurantId, req.params.inviteId);
     await recordSecurityEvent({
       restaurantId,
       userId: req.user?.userId,
@@ -1166,17 +1459,43 @@ router.post('/ingredients/:ingredientId/adjust', async (req: AuthedRequest, res)
     res.status(404).json({ error: 'Ingredient not found' });
     return;
   }
-  await withTransaction(async (txDb) => {
-    await txDb
-      .prepare("UPDATE ingredients SET stock_qty = GREATEST(0, stock_qty + ?), updated_at = CURRENT_TIMESTAMP::text WHERE id = ?")
-      .run(Number(qtyDelta), req.params.ingredientId);
+  const adjusted = await withTransaction(async (txDb) => {
+    const current = await txDb.prepare('SELECT stock_qty FROM ingredients WHERE restaurant_id = ? AND id = ? FOR UPDATE')
+      .get(restaurantId, req.params.ingredientId);
+    const reserved = await txDb.prepare(`
+      SELECT COALESCE(SUM(quantity),0) AS total FROM order_inventory_reservations
+      WHERE restaurant_id = ? AND ingredient_id = ? AND status = 'RESERVED'
+    `).get(restaurantId, req.params.ingredientId);
+    if (!current || !Number.isFinite(Number(qtyDelta)) ||
+        Number(current.stock_qty) + Number(qtyDelta) < Number(reserved?.total ?? 0)) return false;
+    await txDb.prepare("UPDATE ingredients SET stock_qty = stock_qty + ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ?")
+      .run(Number(qtyDelta), req.params.ingredientId, restaurantId);
     await txDb
       .prepare(
         'INSERT INTO inventory_transactions (id, restaurant_id, ingredient_id, type, qty_delta, note, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
       )
       .run(`invt_${crypto.randomBytes(5).toString('hex')}`, restaurantId, req.params.ingredientId, type || 'ADJUSTMENT', Number(qtyDelta), note ?? '', req.user?.userId);
+    return true;
   });
-  res.json({ ingredient: await db.prepare('SELECT * FROM ingredients WHERE id = ?').get(req.params.ingredientId) });
+  if (!adjusted) {
+    res.status(409).json({ error: 'Stock cannot be reduced below the quantity reserved for open orders' });
+    return;
+  }
+  const ingredient = await db.prepare('SELECT * FROM ingredients WHERE id = ? AND restaurant_id = ?')
+    .get(req.params.ingredientId, restaurantId);
+  if (ingredient && ing.stock_qty > ing.min_threshold && ingredient.stock_qty <= ingredient.min_threshold) {
+    const prefs = await db.prepare('SELECT notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?')
+      .get(restaurantId);
+    const settings = JSON.parse(prefs?.notification_prefs_json || '{}');
+    if (settings?.inApp !== false && settings?.inventoryAlerts !== false) {
+      await Promise.all(['OWNER', 'MANAGER'].map((role) => dispatchNotification({
+        restaurantId, targetRole: role, type: 'INVENTORY_LOW', dedupKey: ingredient.id + ':' + ingredient.updated_at + ':' + role,
+        title: ingredient.stock_qty <= 0 ? 'Ingredient out of stock' : 'Ingredient stock is low',
+        message: `${ingredient.name} has ${ingredient.stock_qty} ${ingredient.unit} remaining.`,
+      })));
+    }
+  }
+  res.json({ ingredient });
 });
 
 // Offers, Customers & Reviews
@@ -1365,6 +1684,15 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
 
+  if (b.onboardingCompleted === true && (
+    !String(b.name ?? existing.name ?? '').trim() ||
+    !String(b.address ?? existing.address ?? '').trim() ||
+    !String(b.phone ?? existing.phone ?? '').trim()
+  )) {
+    res.status(400).json({ error: 'Complete the restaurant name, address and contact phone before finishing setup' });
+    return;
+  }
+
   await withTransaction(async (txDb) => {
     await txDb
       .prepare(
@@ -1428,12 +1756,25 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         .run(
           b.enabledLanguages !== undefined ? JSON.stringify(b.enabledLanguages) : existingSet.enabled_languages_json,
           b.paymentMethods !== undefined ? JSON.stringify(b.paymentMethods) : existingSet.payment_methods_json,
-          b.notificationPrefs !== undefined ? JSON.stringify(b.notificationPrefs) : existingSet.notification_prefs_json,
+          typeof b.receiptEmailEnabled === 'boolean'
+            ? JSON.stringify({ ...JSON.parse(existingSet.notification_prefs_json || '{}'), receiptEmail: b.receiptEmailEnabled })
+            : b.notificationPrefs !== undefined ? JSON.stringify(b.notificationPrefs) : existingSet.notification_prefs_json,
           b.autoAcceptOrders !== undefined ? (b.autoAcceptOrders ? 1 : 0) : existingSet.auto_accept_orders,
           b.whatsappEnabled !== undefined ? (b.whatsappEnabled ? 1 : 0) : existingSet.whatsapp_enabled,
           b.pushEnabled !== undefined ? (b.pushEnabled ? 1 : 0) : existingSet.push_enabled,
           restaurantId
         );
+    }
+    if (b.onboardingCompleted === true && !existing.onboarding_completed && req.user?.role === 'OWNER') {
+      await enqueueSecurityEmail({
+        dedupKey: 'onboarding:' + restaurantId,
+        category: 'onboarding',
+        restaurantId,
+        to: req.user.email,
+        subject: 'Your EasyDine setup is complete',
+        text: `${b.name ?? existing.name} has completed setup. Open your dashboard to manage menus, table QR codes, staff, orders, and billing.`,
+        actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
+      }, txDb);
     }
   });
 

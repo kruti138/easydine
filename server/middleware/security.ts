@@ -12,11 +12,12 @@ export function createSecurityHeaders() {
         baseUri: ["'self'"],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
-        scriptSrc: ["'self'"],
+        scriptSrc: ["'self'", 'https://checkout.razorpay.com'],
+        frameSrc: ["'self'", 'https://api.razorpay.com', 'https://checkout.razorpay.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-        connectSrc: ["'self'", ...config.allowedOrigins],
+        connectSrc: ["'self'", ...config.allowedOrigins, 'https://api.razorpay.com'],
         ...(config.production ? { upgradeInsecureRequests: [] } : {}),
       },
     },
@@ -28,6 +29,23 @@ export function requestId(req: Request, res: Response, next: NextFunction): void
   const id = crypto.randomUUID();
   res.locals.requestId = id;
   res.setHeader('X-Request-ID', id);
+  next();
+}
+
+export function developmentRequestTiming(req: Request, res: Response, next: NextFunction): void {
+  if (process.env.NODE_ENV !== 'development' || !req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+  const startedAt = process.hrtime.bigint();
+  res.once('finish', () => {
+    console.info('API response timing', {
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      durationMs: Number(process.hrtime.bigint() - startedAt) / 1_000_000,
+    });
+  });
   next();
 }
 

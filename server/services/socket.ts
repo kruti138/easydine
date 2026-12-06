@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, type Socket } from 'socket.io';
+import type Redis from 'ioredis';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { getSecurityConfig } from '../config/security.ts';
 import { getDb } from '../db/database.ts';
 import {
@@ -16,8 +18,10 @@ import {
 import { verifyAuthToken } from '../middleware/auth.ts';
 import { resolveCustomerSessionToken } from './customer-session.ts';
 import { sha256 } from '../lib/secure-tokens.ts';
+import { getRedisClient, verifyRedisPubSub } from './redis.ts';
 
 let ioInstance: SocketIOServer | null = null;
+let socketRedisClients: Redis[] = [];
 
 interface LiveRoomTimer {
   timer: NodeJS.Timeout | null;
@@ -397,6 +401,12 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
     }, 30_000);
     if (user?.restaurantId) {
       const rid = user.restaurantId;
+      const notifications = `restaurant:${rid}:notifications`;
+      socket.join([
+        `${notifications}:role:ALL`,
+        `${notifications}:role:${user.role}`,
+        `${notifications}:user:${user.userId}`,
+      ]);
       if (user.role === 'KITCHEN_STAFF' || user.role === 'OWNER' || user.role === 'MANAGER') {
         socket.join(`restaurant:${rid}:kitchen`);
       }
@@ -656,4 +666,33 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
 
   ioInstance = io;
   return io;
+}
+
+export async function initializeSocketRedisAdapter(io: SocketIOServer): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+
+  const pubClient = redis.duplicate();
+  const subClient = redis.duplicate();
+  try {
+    await Promise.all([pubClient.connect(), subClient.connect()]);
+    await verifyRedisPubSub(redis);
+    io.adapter(createAdapter(pubClient, subClient));
+    socketRedisClients = [pubClient, subClient];
+  } catch (error) {
+    pubClient.disconnect();
+    subClient.disconnect();
+    console.error('Socket.IO Redis adapter unavailable; using single-instance sockets', {
+      errorType: error instanceof Error ? error.name : 'UnknownError',
+    });
+  }
+}
+
+export async function closeSocketRedisAdapter(): Promise<void> {
+  const clients = socketRedisClients;
+  socketRedisClients = [];
+  await Promise.all(clients.map(async (client) => {
+    if (client.status === 'ready') await client.quit();
+    else client.disconnect();
+  }));
 }

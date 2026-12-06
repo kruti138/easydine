@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   Bell,
   CheckCircle2,
   ChefHat,
@@ -12,27 +13,57 @@ import {
   Minus,
   Plus,
   Receipt,
-  Search,
+  RefreshCw,
   ShoppingBag,
+  Sparkles,
   Star,
   Ticket,
+  Trash2,
   UtensilsCrossed,
   Wifi,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DishVisual } from '../components/DishVisual';
-import { WaitAndPlayHub } from '../components/games/WaitAndPlayHub';
-import { apiFetch, downloadPdfReceipt, getSocket, setCustomerSocketSession } from '../lib/api';
+import { BrandLogo } from '../components/ui/BrandLogo';
+import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
+import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
+import { apiFetch, getSocket, setCustomerSocketSession } from '../lib/api';
+import { cloudinaryImageSrcSet } from '../lib/image-delivery';
 import { t, type LanguageCode } from '../lib/i18n';
 import { soundFx } from '../lib/sound';
 import {
   VEGETARIAN_DIETARY_TAGS,
   extractItemDietaryTags,
-  formatDietaryTagLabel,
   formatRestaurantTypeLabel,
   type VegetarianDietaryTag,
 } from '../lib/vegetarian';
+
+const WaitAndPlayHub = lazy(() => import('../components/games/WaitAndPlayHub').then((module) => ({ default: module.WaitAndPlayHub })));
+
+let razorpaySdk: Promise<void> | undefined;
+
+function loadRazorpaySdk(): Promise<void> {
+  if ((window as any).Razorpay) return Promise.resolve();
+  if (razorpaySdk) return razorpaySdk;
+
+  const script = document.createElement('script');
+  razorpaySdk = new Promise<void>((resolve, reject) => {
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.dataset.easydineRazorpay = 'true';
+    script.onload = () => {
+      if ((window as any).Razorpay) resolve();
+      else reject(new Error('Razorpay checkout is unavailable'));
+    };
+    script.onerror = () => reject(new Error('Unable to load Razorpay checkout'));
+    document.head.appendChild(script);
+  }).catch((error) => {
+    script.remove();
+    razorpaySdk = undefined;
+    throw error;
+  });
+  return razorpaySdk;
+}
 
 interface MenuItem {
   id: string;
@@ -80,11 +111,13 @@ interface CustomerAppProps {
 export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }: CustomerAppProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [verifiedQr, setVerifiedQr] = useState(qrToken || '');
+  const [verifiedQr, setVerifiedQr] = useState<{ original?: string; verified: string }>();
+  const activeQr = verifiedQr && verifiedQr.original === qrToken ? verifiedQr.verified : qrToken;
   const [requiresPin, setRequiresPin] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
   const [verifyingPin, setVerifyingPin] = useState(false);
+  const [retrySeed, setRetrySeed] = useState(0);
   const [lang, setLang] = useState<LanguageCode>('en');
   const [tab, setTab] = useState<'MENU' | 'ORDERS' | 'PLAY' | 'SERVICES' | 'BILL'>(initialTab);
 
@@ -110,9 +143,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [selAddons, setSelAddons] = useState<string[]>([]);
   const [selSpice, setSelSpice] = useState('MEDIUM');
   const [selNotes, setSelNotes] = useState('');
+  const [selQty, setSelQty] = useState(1);
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [confirmedOrder, setConfirmedOrder] = useState<any | null>(null);
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; title: string; discountAmount: number } | null>(null);
   const [couponMsg, setCouponMsg] = useState('');
@@ -131,6 +166,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [tipAmount, setTipAmount] = useState(0);
   const [payMethod, setPayMethod] = useState<'CASH' | 'RAZORPAY'>('CASH');
   const [paying, setPaying] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
   const [revName, setRevName] = useState('');
   const [revFood, setRevFood] = useState(5);
   const [revService, setRevService] = useState(5);
@@ -139,37 +175,42 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [revComment, setRevComment] = useState('');
   const [revSubmitted, setRevSubmitted] = useState(false);
 
-  const showToast = (msg: string) => {
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showToast = useCallback((msg: string) => {
+    clearTimeout(toastTimer.current);
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 4000);
-  };
+    toastTimer.current = setTimeout(() => setToastMsg(''), 4000);
+  }, []);
 
-  const loadSessionState = async (sessionId: string) => {
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  const loadSessionState = useCallback(async (sessionId: string, signal?: AbortSignal) => {
     try {
       const data = await apiFetch<{ orders: any[]; serviceRequests: any[]; bill: any; payments: any[] }>(
-        `/api/public/r/${slug}/session/${sessionId}`
+        `/api/public/r/${encodeURIComponent(slug)}/session/${sessionId}`,
+        { signal }
       );
+      if (signal?.aborted) return;
       setOrders(data.orders);
       setServiceRequests(data.serviceRequests);
       setBill(data.bill);
       setPayments(data.payments);
     } catch {
-      // ignore background poll error
+      // Keep the current state if a refresh fails.
     }
-  };
-
-  useEffect(() => {
-    setVerifiedQr(qrToken || '');
-  }, [slug, tableNumber, qrToken]);
+  }, [slug]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
     setRequiresPin(false);
-    const activeQr = verifiedQr || qrToken || '';
-    const qrParam = activeQr ? `?qr=${encodeURIComponent(activeQr)}` : '';
-    apiFetch<any>(`/api/public/r/${slug}/table/${tableNumber}${qrParam}`)
+    const query = new URLSearchParams({ includeTables: 'false' });
+    if (activeQr) query.set('qr', activeQr);
+    const controller = new AbortController();
+    apiFetch<any>(`/api/public/r/${encodeURIComponent(slug)}/table/${encodeURIComponent(tableNumber)}?${query}`, {
+      signal: controller.signal,
+    })
       .then((data) => {
         if (!active) return;
         setRestaurant(data.restaurant);
@@ -183,14 +224,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           setLang((prev) => (data.restaurant.languages.includes(prev) ? prev : data.restaurant.languages[0]));
         }
         setLoading(false);
-
-        loadSessionState(data.tableSession.id);
-
-        setCustomerSocketSession(data.tableSession.id);
-        const socket = getSocket();
-        socket.emit('join:table', {
-          tableSessionId: data.tableSession.id,
-        });
       })
       .catch((err: any) => {
         if (!active) return;
@@ -203,15 +236,43 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [slug, tableNumber, qrToken, verifiedQr]);
+  }, [slug, tableNumber, activeQr, retrySeed]);
 
   useEffect(() => {
     if (!tableSession) return;
+    setCustomerSocketSession(tableSession.id);
     const socket = getSocket();
+    const controller = new AbortController();
+    let refreshing = false;
+    let refreshQueued = false;
+    const refresh = async () => {
+      if (refreshing) {
+        refreshQueued = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        do {
+          refreshQueued = false;
+          await loadSessionState(tableSession.id, controller.signal);
+        } while (refreshQueued && !controller.signal.aborted);
+      } finally {
+        refreshing = false;
+      }
+    };
+    const onConnect = () => {
+      socket.emit('join:table', { tableSessionId: tableSession.id });
+      refresh();
+    };
+    refresh();
+    if (socket.connected) socket.emit('join:table', { tableSessionId: tableSession.id });
+    socket.on('connect', onConnect);
 
     const onOrderUpdate = (updated: any) => {
-      if (updated.customer_session_id && updated.customer_session_id !== tableSession?.customerSessionId) return;
+      if (updated.customer_session_id && updated.customer_session_id !== tableSession.customerSessionId) return;
+      if (refreshing) refreshQueued = true;
       setOrders((prev) => {
         const exists = prev.some((o) => o.id === updated.id);
         if (!exists && updated.customer_session_id !== tableSession?.customerSessionId) return prev;
@@ -223,7 +284,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     };
 
     const onServiceUpdate = (sr: any) => {
-      if (sr.customer_session_id && sr.customer_session_id !== tableSession?.customerSessionId) return;
+      if (sr.customer_session_id && sr.customer_session_id !== tableSession.customerSessionId) return;
+      if (refreshing) refreshQueued = true;
       setServiceRequests((prev) => {
         const exists = prev.some((s) => s.id === sr.id);
         if (!exists && sr.customer_session_id !== tableSession?.customerSessionId) return prev;
@@ -232,9 +294,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       });
     };
 
-    const onBillUpdate = () => {
-      loadSessionState(tableSession.id);
-    };
+    const onBillUpdate = refresh;
 
     socket.on('order:updated', onOrderUpdate);
     socket.on('service:updated', onServiceUpdate);
@@ -242,14 +302,18 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     socket.on('bill:paid', onBillUpdate);
 
     return () => {
+      controller.abort();
+      socket.off('connect', onConnect);
+      setCustomerSocketSession(null);
       socket.off('order:updated', onOrderUpdate);
       socket.off('service:updated', onServiceUpdate);
       socket.off('bill:updated', onBillUpdate);
       socket.off('bill:paid', onBillUpdate);
     };
-  }, [tableSession]);
+  }, [tableSession, loadSessionState, showToast]);
 
   const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return menuItems.filter((m) => {
       if (m.is_veg !== 1) return false;
       if (activeCategory !== 'ALL' && m.category_id !== activeCategory) return false;
@@ -257,8 +321,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         const itemTags = extractItemDietaryTags(m);
         if (!itemTags.includes(dietaryFilter)) return false;
       }
-      if (search.trim()) {
-        const q = search.toLowerCase();
+      if (q) {
         return (
           m.name.toLowerCase().includes(q) ||
           m.description.toLowerCase().includes(q) ||
@@ -269,12 +332,32 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     });
   }, [menuItems, activeCategory, dietaryFilter, search]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of menuItems) {
+      if (item.is_veg !== 1) continue;
+      counts.set(item.category_id, (counts.get(item.category_id) || 0) + 1);
+    }
+    return counts;
+  }, [menuItems]);
+
+  const categoryThumbnails = useMemo(() => {
+    const thumbs = new Map<string, string>();
+    for (const item of menuItems) {
+      if (item.image_url && !thumbs.has(item.category_id)) {
+        thumbs.set(item.category_id, item.image_url);
+      }
+    }
+    return thumbs;
+  }, [menuItems]);
+
   const openCustomize = (item: MenuItem) => {
     setCustomizingItem(item);
     setSelVariant(item.variants[0]?.name || '');
     setSelAddons([]);
     setSelSpice(item.spice_level || 'MEDIUM');
     setSelNotes('');
+    setSelQty(1);
   };
 
   const computeCustomPrice = (item: MenuItem, variantName: string, addonNames: string[]) => {
@@ -287,21 +370,21 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const addToCart = () => {
     if (!customizingItem) return;
     const unitPrice = computeCustomPrice(customizingItem, selVariant, selAddons);
-    const uid = `${customizingItem.id}|${selVariant}|${selAddons.sort().join(',')}|${selSpice}|${selNotes}`;
+    const uid = `${customizingItem.id}|${selVariant}|${[...selAddons].sort().join(',')}|${selSpice}|${selNotes}`;
 
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.uid === uid);
       if (idx >= 0) {
-        return prev.map((c, i) => (i === idx ? { ...c, quantity: c.quantity + 1 } : c));
+        return prev.map((c, i) => (i === idx ? { ...c, quantity: c.quantity + selQty } : c));
       }
       return [
         ...prev,
         {
           uid,
           menuItem: customizingItem,
-          quantity: 1,
+          quantity: selQty,
           variantName: selVariant,
-          addonNames: selAddons,
+          addonNames: [...selAddons],
           spiceLevel: selSpice,
           specialInstructions: selNotes,
           unitPrice,
@@ -339,6 +422,17 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     soundFx.tap();
   };
 
+  const decrementItemFromMenu = (item: MenuItem) => {
+    setCart((prev) => {
+      const matching = prev.filter((c) => c.menuItem.id === item.id);
+      if (matching.length === 0) return prev;
+      const targetUid = matching[matching.length - 1].uid;
+      return prev
+        .map((c) => (c.uid === targetUid ? { ...c, quantity: c.quantity - 1 } : c))
+        .filter((c) => c.quantity > 0);
+    });
+  };
+
   const cartSubtotal = cart.reduce((acc, c) => acc + c.unitPrice * c.quantity, 0);
   const cartCount = cart.reduce((acc, c) => acc + c.quantity, 0);
   const discountAmt = appliedCoupon ? appliedCoupon.discountAmount : 0;
@@ -367,11 +461,49 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     }
   };
 
+  const orderInFlight = useRef(false);
+  const orderAttempt = useRef<{ scope: string; key: string } | null>(null);
+  const operatingMessage = {
+    en: 'The restaurant is not accepting new orders. You can still view your orders or settle your bill.',
+    gu: 'રેસ્ટોરન્ટ નવા ઓર્ડર સ્વીકારતું નથી. તમે તમારા ઓર્ડર જોઈ શકો છો અથવા બિલ ચૂકવી શકો છો.',
+    hi: 'रेस्टोरेंट नए ऑर्डर नहीं ले रहा है। आप अपने ऑर्डर देख सकते हैं या बिल चुका सकते हैं।',
+  }[lang];
+
   const placeOrder = async () => {
-    if (!tableSession || cart.length === 0 || placingOrder) return;
+    if (!tableSession || cart.length === 0 || orderInFlight.current) return;
+    if (restaurant?.acceptingOrders === false) {
+      showToast(operatingMessage);
+      return;
+    }
+    if (bill) {
+      showToast('A bill has already been created for this table session.');
+      return;
+    }
+    orderInFlight.current = true;
     setPlacingOrder(true);
+    const scope = 'easydine-order:' + tableSession.customerSessionId;
+    let pending = orderAttempt.current?.scope === scope ? orderAttempt.current.key : null;
     try {
-      const idempotencyKey = `ord_${tableSession.id}_${Date.now()}`;
+      pending ??= sessionStorage.getItem(scope);
+    } catch {
+      /* Storage can be unavailable. */
+    }
+    const idempotencyKey = pending ?? 'ord_' + crypto.randomUUID();
+    orderAttempt.current = { scope, key: idempotencyKey };
+    try {
+      sessionStorage.setItem(scope, idempotencyKey);
+    } catch {
+      /* The mounted view still tracks the attempt. */
+    }
+    const clearAttempt = () => {
+      orderAttempt.current = null;
+      try {
+        sessionStorage.removeItem(scope);
+      } catch {
+        /* Storage can be unavailable. */
+      }
+    };
+    try {
       const res = await apiFetch<{ order: any }>(`/api/public/r/${slug}/orders`, {
         method: 'POST',
         body: JSON.stringify({
@@ -389,27 +521,38 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           })),
         }),
       });
+      clearAttempt();
       setCart([]);
       setAppliedCoupon(null);
       setCouponInput('');
       setOrderSpecialNotes('');
       setCartOpen(false);
-      setTab('MENU');
+      setConfirmedOrder(res.order);
       setOrders((prev) => (prev.some((o) => o.id === res.order.id) ? prev : [res.order, ...prev]));
       soundFx.orderAlert();
-      showToast(`Order ${res.order.order_number} sent to Kitchen!`);
     } catch (err) {
+      const httpStatus = (err as { status?: number } | null)?.status;
+      if (httpStatus && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408) clearAttempt();
+      else void loadSessionState(tableSession.id);
       showToast(err instanceof Error ? err.message : 'Order failed');
     } finally {
+      orderInFlight.current = false;
       setPlacingOrder(false);
     }
   };
+
+  const hasLiveServiceType = (type: string) =>
+    serviceRequests.some((sr) => sr.type === type && sr.status !== 'COMPLETED');
 
   const sendServiceRequest = async (
     type: 'CALL_WAITER' | 'WATER' | 'EXTRA_PLATES' | 'CUTLERY' | 'NAPKINS' | 'ASSISTANCE' | 'REQUEST_BILL',
     note = ''
   ) => {
     if (!tableSession) return;
+    if (hasLiveServiceType(type)) {
+      showToast(`A ${type.replace(/_/g, ' ').toLowerCase()} request is already active for your table.`);
+      return;
+    }
     try {
       const res = await apiFetch<{ serviceRequest: any }>(`/api/public/r/${slug}/service-requests`, {
         method: 'POST',
@@ -459,9 +602,37 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     }
   };
 
+  const [receiptEmail, setReceiptEmail] = useState('');
+  const [sendingReceipt, setSendingReceipt] = useState(false);
+  const [emailedBillId, setEmailedBillId] = useState<string>();
+  const receiptLabels = {
+    en: ['Receipt email address (optional)', 'Email receipt', 'Receipt queued for delivery'],
+    gu: ['રસીદ માટે ઈમેલ સરનામું', 'રસીદ ઈમેલ કરો', 'રસીદ મોકલવા માટે તૈયાર છે'],
+    hi: ['रसीद के लिए ईमेल पता', 'रसीद ईमेल करें', 'रसीद भेजने के लिए तैयार है'],
+  }[lang];
+
+  const emailReceipt = async () => {
+    if (!tableSession || !bill || bill.status !== 'PAID' || sendingReceipt || emailedBillId === bill.id) return;
+    setSendingReceipt(true);
+    try {
+      await apiFetch(`/api/public/r/${encodeURIComponent(slug)}/bill/receipt-email`, {
+        method: 'POST',
+        body: JSON.stringify({ billId: bill.id, tableSessionId: tableSession.id, email: receiptEmail, language: lang }),
+      });
+      setEmailedBillId(bill.id);
+      setReceiptEmail('');
+      showToast(receiptLabels[2]);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to request a receipt');
+    } finally {
+      setSendingReceipt(false);
+    }
+  };
+
   const payBill = async () => {
     if (!tableSession || !bill || paying) return;
     setPaying(true);
+    setPaymentError('');
     try {
       if (payMethod === 'RAZORPAY') {
         const checkout = await apiFetch<{
@@ -480,18 +651,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           }),
         });
         if (!checkout.checkoutRequired) throw new Error('Unable to initialize Razorpay checkout');
-        await new Promise<void>((resolve, reject) => {
-          if (document.querySelector('script[data-easydine-razorpay]')) {
-            resolve();
-            return;
-          }
-          const script = document.createElement('script');
-          script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-          script.dataset.easydineRazorpay = 'true';
-          script.onload = () => resolve();
-          script.onerror = () => reject(new Error('Unable to load Razorpay checkout'));
-          document.head.appendChild(script);
-        });
+        await loadRazorpaySdk();
         const RazorpayConstructor = (window as any).Razorpay;
         if (!RazorpayConstructor) throw new Error('Razorpay checkout is unavailable');
         await new Promise<void>((resolve, reject) => {
@@ -523,14 +683,14 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 setBill(verified.bill);
                 setPayments((prev) => [verified.payment, ...prev]);
                 soundFx.win();
-                showToast('Razorpay Test payment confirmed!');
+                showToast('Razorpay Test payment verified!');
                 resolve();
               } catch (err) {
                 reject(err);
               }
             },
             modal: { ondismiss: () => reject(new Error('Razorpay checkout cancelled')) },
-            theme: { color: '#f97316' },
+            theme: { color: restaurant?.primaryColor || '#FC8019' },
           });
           rzp.open();
         });
@@ -548,9 +708,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       setBill(res.bill);
       setPayments((prev) => [res.payment, ...prev]);
       soundFx.win();
-      showToast('Waiter notified for cash collection!');
+      showToast('Cash collection requested — waiter notified');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Payment error');
+      const msg = err instanceof Error ? err.message : 'Payment error';
+      setPaymentError(msg);
+      showToast(msg);
     } finally {
       setPaying(false);
     }
@@ -580,14 +742,26 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     }
   };
 
+  // Loading Skeleton matching Menu layout
   if (loading) {
     return (
-      <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-zinc-400 text-sm">
-        Loading {slug} Table {tableNumber}...
+      <div className="customer-shell min-h-screen bg-[#F7F8FA]">
+        <div className="h-14 bg-white border-b border-[#E5E7EB]" />
+        <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">
+          <EdSkeleton className="h-44 sm:h-56 w-full rounded-3xl" />
+          <EdSkeleton className="h-11 w-full rounded-xl" />
+          <div className="flex gap-2 overflow-hidden">
+            {[1, 2, 3, 4].map((i) => <EdSkeleton key={i} className="h-12 w-28 shrink-0 rounded-2xl" />)}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3.5">
+            {[1, 2, 3, 4].map((i) => <EdSkeleton key={i} className="h-36 w-full rounded-2xl" />)}
+          </div>
+        </div>
       </div>
     );
   }
 
+  // QR Entry / PIN Verification / Error Screen (Section 11)
   if (error || !restaurant || !table || !tableSession) {
     const handlePinVerify = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -602,7 +776,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         if (qrMatch) {
           const decoded = decodeURIComponent(qrMatch[1]);
           window.history.replaceState({}, '', res.redirectUrl);
-          setVerifiedQr(decoded);
+          setVerifiedQr({ original: qrToken, verified: decoded });
         }
       } catch (err) {
         setPinError(err instanceof Error ? err.message : 'Invalid Table PIN');
@@ -612,43 +786,99 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     };
 
     return (
-      <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center p-6 text-center">
-        <div className="max-w-sm w-full bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
-          <h2 className="text-xl font-bold text-white">
-            {requiresPin ? `Verify Table ${tableNumber}` : 'Unable to open Table QR'}
-          </h2>
-          <p className="text-xs text-zinc-400 leading-relaxed">
-            {requiresPin
-              ? 'To protect your table from remote orders, enter the 4-digit Dining PIN shown on your table stand or scan your table QR code.'
-              : error || 'Invalid restaurant or table QR code. Please scan the QR code placed on your dining table.'}
-          </p>
-          {requiresPin && (
-            <form onSubmit={handlePinVerify} className="space-y-3 text-left">
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-300 mb-1">4-Digit Table Dining PIN</label>
-                <input
-                  type="text"
-                  required
-                  maxLength={8}
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="Enter table PIN (e.g. 1001)"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-mono text-white text-center tracking-widest"
-                />
+      <div className="customer-shell min-h-screen bg-[#FFF9F3] flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="max-w-md w-full bg-white border border-[#E5E7EB] rounded-3xl overflow-hidden shadow-[0_14px_40px_rgba(32,33,36,0.08)]">
+          <div className="relative h-32 bg-[#FFF3E8] overflow-hidden">
+            <img
+              src="/src/assets/images/customer-cover-640.webp"
+              alt="EasyDine Pure Veg Dining"
+              width={640}
+              height={360}
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#202124]/80 via-[#202124]/30 to-transparent" />
+            <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-[#16803C] text-[11px] font-bold shadow-xs">
+                <VegIndicator size="sm" /> Pure Veg Dine-In
               </div>
-              {pinError && <div className="text-xs text-rose-400">{pinError}</div>}
-              <button
-                type="submit"
-                disabled={verifyingPin}
-                className="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs"
-              >
-                {verifyingPin ? 'Verifying...' : 'Unlock Table Ordering'}
-              </button>
-            </form>
-          )}
-          <a href="/" className="block text-xs text-orange-400 hover:text-orange-300 font-semibold pt-1">
-            ← Back to Pure Veg Restaurants
-          </a>
+              <span className="px-2.5 py-1 rounded-full bg-[#FC8019] text-white font-mono text-xs font-bold shadow-xs">
+                Table {tableNumber}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="flex items-center justify-between gap-2">
+              <BrandLogo size="sm" subtitle={slug.replace(/-/g, ' ')} showPureVeg={false} />
+              <div className="flex items-center gap-1 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-1">
+                {(['en', 'gu', 'hi'] as const).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setLang(code)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                      lang === code ? 'bg-[#FC8019] text-white' : 'text-[#686B78] hover:text-[#202124]'
+                    }`}
+                  >
+                    {code === 'en' ? 'EN' : code === 'gu' ? 'ગુજ' : 'हिन्दी'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h1 className="text-xl font-extrabold text-[#202124] tracking-tight">
+                {requiresPin ? t(lang, 'welcomeTitle') : 'Unable to Open Table Menu'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[#686B78] leading-relaxed">
+                {requiresPin
+                  ? `Enter the 4-digit Dining PIN shown on your Table ${tableNumber} stand to verify your seat and browse the digital menu.`
+                  : error || 'This table QR session is invalid, expired, or currently unavailable.'}
+              </p>
+            </div>
+
+            {requiresPin ? (
+              <form onSubmit={handlePinVerify} className="space-y-3.5">
+                <div>
+                  <label htmlFor="table-pin-input" className="block text-xs font-semibold text-[#202124] mb-1.5">
+                    4-Digit Table Dining PIN
+                  </label>
+                  <input
+                    id="table-pin-input"
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={8}
+                    value={pinInput}
+                    onChange={(e) => setPinInput(e.target.value)}
+                    placeholder="••••"
+                    className="w-full px-4 py-3 rounded-2xl bg-[#F7F8FA] border border-[#E5E7EB] text-lg font-mono font-bold text-[#202124] text-center tracking-[0.4em] focus:outline-none focus:border-[#FC8019] focus:ring-2 focus:ring-[#FC8019]/15"
+                  />
+                </div>
+                {pinError && (
+                  <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-xs text-[#D92D20] font-medium">
+                    {pinError}
+                  </div>
+                )}
+                <EdButton type="submit" disabled={verifyingPin} className="w-full" size="lg">
+                  {verifyingPin ? 'Verifying Table...' : 'Unlock Digital Menu'}
+                </EdButton>
+              </form>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <EdButton type="button" onClick={() => setRetrySeed((s) => s + 1)} className="w-full">
+                  <RefreshCw className="w-4 h-4" /> Retry Connection
+                </EdButton>
+              </div>
+            )}
+
+            <a
+              href="/"
+              className="block text-center text-xs font-semibold text-[#C45100] hover:underline pt-1"
+            >
+              ← Back to Pure Veg Restaurants
+            </a>
+          </div>
         </div>
       </div>
     );
@@ -659,9 +889,14 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     Array.isArray(restaurant.languages) && restaurant.languages.length > 0 ? restaurant.languages : ['en', 'gu', 'hi'];
   const restaurantTypeLabel = formatRestaurantTypeLabel(restaurant.restaurantType);
   const latestOrder = orders[0];
+  const isAcceptingOrders = restaurant.acceptingOrders !== false;
+  const accentStyle = restaurant.primaryColor
+    ? ({ '--ed-rest-accent': restaurant.primaryColor } as CSSProperties)
+    : undefined;
+
   const orderStageSteps = [
-    { key: 'PENDING', label: 'Order Received' },
-    { key: 'ACCEPTED', label: 'Kitchen Accepted' },
+    { key: 'PENDING', label: 'Order Placed' },
+    { key: 'ACCEPTED', label: 'Accepted' },
     { key: 'PREPARING', label: 'Preparing' },
     { key: 'READY', label: 'Ready' },
     { key: 'SERVED', label: 'Served' },
@@ -680,67 +915,69 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const menuAppearance = restaurant.menuAppearance || 'cards';
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 pb-24">
-      {/* Compact Top Bar */}
-      <header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80">
-        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {restaurant.logoUrl && (
+    <div style={accentStyle} className="customer-shell min-h-screen bg-[#F7F8FA] text-[#202124]">
+      {/* Compact Sticky Top Header */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {restaurant.logoUrl ? (
               <img
                 src={restaurant.logoUrl}
+                width={34}
+                height={34}
                 alt={restaurant.name}
-                className="w-8 h-8 rounded-lg object-cover border border-zinc-800 shrink-0"
+                className="w-8.5 h-8.5 rounded-xl object-cover border border-[#E5E7EB] shrink-0"
               />
+            ) : (
+              <div className="w-8.5 h-8.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center shrink-0">
+                <VegIndicator size="md" />
+              </div>
             )}
-            <div className="truncate">
-              <div className="text-sm font-bold text-white truncate">{restaurant.name}</div>
-              <div className="text-[11px] text-zinc-400">
-                {t(lang, 'table')} {table.tableNumber} · {table.floorName || 'Main Dining'}
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-[#202124] truncate leading-tight">{restaurant.name}</div>
+              <div className="text-[11px] text-[#686B78] truncate flex items-center gap-1.5">
+                <span className="font-semibold text-[#C45100]">{t(lang, 'table')} {table.tableNumber}</span>
+                <span>·</span>
+                <span>{t(lang, 'dineIn')}</span>
+                <span className="hidden sm:inline">· {table.floorName || 'Main Dining'}</span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline-block px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-[10px] font-semibold text-orange-300">
-              {restaurantTypeLabel}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border ${
+                isAcceptingOrders
+                  ? 'bg-[#ECFDF5] text-[#15803D] border-[#16803C]/20'
+                  : 'bg-[#FEF2F2] text-[#D92D20] border-[#D92D20]/20'
+              }`}
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${isAcceptingOrders ? 'bg-[#16803C]' : 'bg-[#D92D20]'}`} />
+              {isAcceptingOrders ? t(lang, 'openNow') : t(lang, 'closedNow')}
             </span>
 
-            <span className="bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs font-mono font-semibold text-orange-400">
-              {table.tableNumber}
-            </span>
-
-            {/* Enabled Language Selector */}
-            <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 gap-1">
-              <Globe className="w-3.5 h-3.5 text-zinc-400" />
+            {/* Language Selector */}
+            <div className="flex items-center bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl px-2 py-1.5 gap-1">
+              <Globe className="w-3.5 h-3.5 text-[#686B78]" aria-hidden="true" />
               <select
                 aria-label="Language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as LanguageCode)}
-                className="bg-transparent text-xs text-zinc-200 focus:outline-none"
+                className="bg-transparent text-xs font-semibold text-[#202124] focus:outline-none cursor-pointer"
               >
-                {enabledLanguages.includes('en') && (
-                  <option value="en" className="bg-zinc-900">
-                    EN
-                  </option>
-                )}
-                {enabledLanguages.includes('gu') && (
-                  <option value="gu" className="bg-zinc-900">
-                    ગુજરાતી
-                  </option>
-                )}
-                {enabledLanguages.includes('hi') && (
-                  <option value="hi" className="bg-zinc-900">
-                    हिन्दी
-                  </option>
-                )}
+                {enabledLanguages.includes('en') && <option value="en">EN</option>}
+                {enabledLanguages.includes('gu') && <option value="gu">ગુજરાતી</option>}
+                {enabledLanguages.includes('hi') && <option value="hi">हिन्दी</option>}
               </select>
             </div>
 
             {restaurant.wifiSsid && restaurant.wifiVisible !== false && (
               <button
+                type="button"
                 onClick={() => setWifiModalOpen(true)}
-                className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white"
+                className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] min-h-[36px] min-w-[36px] flex items-center justify-center"
                 title={t(lang, 'wifi')}
+                aria-label={t(lang, 'wifi')}
               >
                 <Wifi className="w-4 h-4" />
               </button>
@@ -749,32 +986,35 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             <button
               type="button"
               onClick={() => setHelpModalOpen(true)}
-              className="px-2.5 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/40 text-orange-300 hover:bg-orange-500/25 text-xs font-semibold flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/30 text-[#C45100] hover:bg-[#FFE6CE] text-xs font-bold flex items-center gap-1 min-h-[36px]"
             >
-              <HelpCircle className="w-3.5 h-3.5" /> Help
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>{t(lang, 'help')}</span>
             </button>
           </div>
         </div>
 
-        {/* Desktop Sub-Nav */}
-        <div className="hidden md:block border-t border-zinc-900 bg-zinc-950">
-          <div className="max-w-6xl mx-auto px-4 flex items-center gap-6 h-11 text-xs font-semibold">
+        {/* Desktop Sub-Navigation */}
+        <nav aria-label="Customer navigation" className="hidden md:block border-t border-[#E5E7EB] bg-white">
+          <div className="max-w-5xl mx-auto px-6 flex items-center gap-7 h-11 text-xs font-bold">
             {[
               { id: 'MENU', label: t(lang, 'menu'), icon: UtensilsCrossed },
-              { id: 'ORDERS', label: `${t(lang, 'orders')} (${orders.length})`, icon: ChefHat },
+              { id: 'ORDERS', label: `${t(lang, 'orders')}${orders.length ? ` (${orders.length})` : ''}`, icon: ChefHat },
               { id: 'PLAY', label: t(lang, 'waitAndPlay'), icon: Gamepad2 },
               { id: 'SERVICES', label: t(lang, 'services'), icon: Bell },
               { id: 'BILL', label: t(lang, 'bill'), icon: Receipt },
             ].map((item) => {
               const Icon = item.icon;
+              const active = tab === item.id;
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => setTab(item.id as any)}
-                  className={`flex items-center gap-1.5 h-full border-b-2 transition-colors whitespace-nowrap ${
-                    tab === item.id
-                      ? 'border-orange-500 text-orange-400'
-                      : 'border-transparent text-zinc-400 hover:text-white'
+                  className={`flex items-center gap-1.5 h-full border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'border-[#FC8019] text-[#C45100]'
+                      : 'border-transparent text-[#686B78] hover:text-[#202124]'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" /> {item.label}
@@ -782,340 +1022,497 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               );
             })}
           </div>
-        </div>
+        </nav>
       </header>
 
-      {/* PHASE 8: Two Visually Distinct Animated Floating Action Buttons in Separate Upper Corners After Ordering */}
-      {orders.length > 0 && (
-        <>
-          <button
-            type="button"
-            onClick={() => setTab('ORDERS')}
-            aria-label="Track Order"
-            className={`fixed top-16 md:top-[108px] left-3 sm:left-6 z-40 px-3.5 py-2.5 rounded-2xl border-2 backdrop-blur-md flex items-center gap-2.5 shadow-2xl transition-all animate-fab-order ${
-              tab === 'ORDERS'
-                ? 'bg-orange-500 text-zinc-950 border-orange-300'
-                : 'bg-zinc-950/90 text-white border-orange-500/80 hover:bg-zinc-900'
-            }`}
-          >
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-orange-500" />
-            </span>
-            <ChefHat className="w-4 h-4 shrink-0" />
-            <div className="text-left leading-tight">
-              <div className="text-xs font-extrabold tracking-tight">Track Order</div>
-              {latestOrder && (
-                <div className="text-[10px] font-mono opacity-85">
-                  {String(latestOrder.status).replace(/_/g, ' ')}
-                </div>
-              )}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('PLAY')}
-            aria-label="Wait & Play"
-            className={`fixed top-16 md:top-[108px] right-3 sm:right-6 z-40 px-3.5 py-2.5 rounded-2xl border-2 backdrop-blur-md flex items-center gap-2.5 shadow-2xl transition-all animate-fab-play ${
-              tab === 'PLAY'
-                ? 'bg-emerald-500 text-zinc-950 border-emerald-300'
-                : 'bg-zinc-950/90 text-white border-emerald-500/80 hover:bg-zinc-900'
-            }`}
-          >
-            <Gamepad2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            <div className="text-left leading-tight">
-              <div className="text-xs font-extrabold tracking-tight">Wait &amp; Play</div>
-              <div className="text-[10px] font-mono opacity-85">Win Rewards</div>
-            </div>
-          </button>
-        </>
-      )}
-
       {toastMsg && (
-        <div className="fixed bottom-20 md:bottom-6 right-4 z-50 bg-zinc-900 border border-orange-500/50 text-white px-4 py-3 rounded-xl shadow-2xl text-xs font-medium max-w-xs">
-          {toastMsg}
+        <div
+          role="status"
+          className="fixed bottom-32 md:bottom-20 right-4 left-4 sm:left-auto z-50 bg-[#202124] text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold max-w-sm ml-auto flex items-center justify-between gap-2"
+        >
+          <span>{toastMsg}</span>
+          <button type="button" onClick={() => setToastMsg('')} aria-label="Dismiss notification" className="text-white/70 hover:text-white">
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      <main className={`max-w-6xl mx-auto px-4 space-y-6 ${orders.length > 0 ? 'pt-16' : 'pt-4'}`}>
+      <main className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
+        {/* Live Active Order Status Strip (Non-overlapping, clean inline pill bar) */}
+        {orders.length > 0 && tab === 'MENU' && latestOrder && (
+          <div className="bg-white border border-[#FC8019]/30 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#FC8019] shrink-0" aria-hidden="true" />
+              <div className="text-xs min-w-0">
+                <span className="font-mono font-bold text-[#202124]">{latestOrder.order_number}</span>
+                <span className="text-[#686B78] mx-1.5">·</span>
+                <span className="font-bold text-[#C45100]">{String(latestOrder.status).replace(/_/g, ' ')}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTab('ORDERS')}
+                className="px-3 py-1.5 rounded-xl bg-[#FFF3E8] text-[#C45100] text-xs font-bold hover:bg-[#FFE6CE]"
+              >
+                {t(lang, 'trackOrder')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('PLAY')}
+                className="px-3 py-1.5 rounded-xl bg-[#ECFDF5] text-[#15803D] text-xs font-bold hover:bg-[#D1FAE5] flex items-center gap-1"
+              >
+                <Gamepad2 className="w-3.5 h-3.5" /> Play
+              </button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'MENU' && !isAcceptingOrders && (
+          <div role="status" className="rounded-2xl bg-[#FFFBEB] border border-[#B45309]/25 p-3.5 text-xs text-[#B45309] font-medium flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{operatingMessage}</span>
+          </div>
+        )}
+
+        {tab === 'MENU' && bill && (
+          <div role="status" className="rounded-2xl bg-[#FFF3E8] border border-[#FC8019]/30 p-3.5 text-xs text-[#C45100] font-medium flex items-center justify-between gap-3">
+            <span>Bill {bill.bill_number} has been generated for this session. Ordering is locked while settling your bill.</span>
+            <EdButton size="sm" onClick={() => setTab('BILL')}>
+              View Bill
+            </EdButton>
+          </div>
+        )}
+
         {tab === 'MENU' && (
           <>
-            {/* Restaurant Hero Cover */}
-            <div className="relative rounded-2xl overflow-hidden border border-zinc-800 h-48 sm:h-60">
+            {/* Restaurant Hero Cover Banner */}
+            <div className="relative rounded-3xl overflow-hidden border border-[#E5E7EB] h-44 sm:h-56 shadow-sm bg-[#202124]">
               <img
-                src={restaurant.coverImageUrl || '/src/assets/images/hero_saffron_bistro_1796100277404.jpg'}
+                src={restaurant.coverImageUrl || '/src/assets/images/customer-cover-1280.webp'}
+                srcSet={
+                  restaurant.coverImageUrl
+                    ? cloudinaryImageSrcSet(restaurant.coverImageUrl, [480, 800, 1200, 1600])
+                    : '/src/assets/images/customer-cover-640.webp 640w, /src/assets/images/customer-cover-1280.webp 1280w'
+                }
+                sizes="(min-width: 1024px) 976px, calc(100vw - 28px)"
+                width={1376}
+                height={768}
+                fetchPriority="high"
                 alt={restaurant.name}
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#121316]/90 via-[#121316]/45 to-transparent" />
+              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold shadow-xs">
+                  <VegIndicator size="sm" /> {restaurantTypeLabel}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-[#202124]/80 text-white text-[11px] font-semibold backdrop-blur-xs">
+                  Table {table.tableNumber} · Dine-In
+                </span>
+              </div>
+
               <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-3">
-                <div className="flex items-end gap-3">
+                <div className="flex items-end gap-3 min-w-0">
                   {restaurant.logoUrl && (
                     <img
                       src={restaurant.logoUrl}
+                      width={52}
+                      height={52}
                       alt={`${restaurant.name} logo`}
-                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover border-2 border-white/20 bg-zinc-950 shrink-0"
+                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-white bg-white shrink-0 shadow-md"
                     />
                   )}
-                  <div>
-                    <div className="text-xs text-orange-400 font-medium mb-1">
-                      Table {table.tableNumber} · {restaurantTypeLabel} · ★ {restaurant.rating} · {restaurant.openingHours}
+                  <div className="min-w-0">
+                    <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight truncate">
+                      {restaurant.name}
+                    </h1>
+                    {restaurant.tagline && (
+                      <p className="text-xs text-white/85 mt-0.5 line-clamp-1">{restaurant.tagline}</p>
+                    )}
+                    <div className="text-[11px] text-white/80 mt-1 flex items-center gap-2">
+                      <Clock className="w-3 h-3" aria-hidden="true" />
+                      <span>{restaurant.openingHours || 'Open for Dine-In'}</span>
                     </div>
-                    <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">{restaurant.name}</h1>
-                    <p className="text-xs text-zinc-300 mt-0.5">{restaurant.tagline}</p>
                   </div>
                 </div>
+
                 <button
+                  type="button"
                   onClick={() => setTab('PLAY')}
-                  className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shrink-0"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white text-xs font-bold shadow-md shrink-0 cursor-pointer"
                 >
-                  <Gamepad2 className="w-4 h-4" /> Wait &amp; Play Games
+                  <Gamepad2 className="w-4 h-4" /> Wait &amp; Play
                 </button>
               </div>
             </div>
 
-            {/* Active Campaigns Promo Banner */}
+            {/* Active Restaurant Promo Campaigns */}
             {campaigns.length > 0 && (
-              <div className="grid sm:grid-cols-3 gap-2.5">
+              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-0.5">
                 {campaigns.map((c) => (
                   <button
                     key={c.id}
+                    type="button"
                     onClick={() => setTab('PLAY')}
-                    className="text-left p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-orange-500/40 transition-colors"
+                    className="text-left p-3.5 rounded-2xl bg-[#FFF3E8] border border-[#FC8019]/25 hover:border-[#FC8019] transition-colors shrink-0 min-w-[230px] sm:flex-1"
                   >
-                    <div className="text-[11px] font-semibold text-orange-400">{c.reward_text}</div>
-                    <div className="text-xs font-bold text-white mt-0.5">{c.title}</div>
+                    <div className="text-[11px] font-bold text-[#C45100] flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5" /> {c.reward_text}
+                    </div>
+                    <div className="text-xs font-bold text-[#202124] mt-0.5">{c.title}</div>
                   </button>
                 ))}
               </div>
             )}
 
-            {/* Search & Pure Veg Dietary Filters */}
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t(lang, 'searchPlaceholder')}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-orange-500"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 bg-zinc-900 border border-zinc-800 rounded-xl p-1">
+            {/* Search & Dietary Filters */}
+            <div className="space-y-3">
+              <EdSearchBar
+                value={search}
+                onChange={setSearch}
+                placeholder={t(lang, 'searchPlaceholder')}
+                ariaLabel={t(lang, 'searchPlaceholder')}
+              />
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
                 <button
                   type="button"
                   onClick={() => setDietaryFilter('ALL')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                    dietaryFilter === 'ALL' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400 hover:text-white'
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    dietaryFilter === 'ALL'
+                      ? 'bg-[#202124] text-white border-[#202124]'
+                      : 'bg-white text-[#686B78] border-[#E5E7EB] hover:border-[#202124]/40'
                   }`}
                 >
                   All Pure Veg
                 </button>
-                {VEGETARIAN_DIETARY_TAGS.map((tag) => (
-                  <button
-                    key={tag.code}
-                    type="button"
-                    onClick={() => setDietaryFilter(tag.code)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                      dietaryFilter === tag.code
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {tag.label}
-                  </button>
-                ))}
+                {VEGETARIAN_DIETARY_TAGS.map((tag) => {
+                  const active = dietaryFilter === tag.code;
+                  return (
+                    <button
+                      key={tag.code}
+                      type="button"
+                      onClick={() => setDietaryFilter(active ? 'ALL' : tag.code)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#ECFDF5] text-[#15803D] border-[#16803C]'
+                          : 'bg-white text-[#686B78] border-[#E5E7EB] hover:border-[#16803C]/50'
+                      }`}
+                    >
+                      {tag.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Category Tabs */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <button
-                onClick={() => setActiveCategory('ALL')}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  activeCategory === 'ALL'
-                    ? 'bg-orange-500 text-white'
-                    : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'
-                }`}
-              >
-                {t(lang, 'allCategories')} ({menuItems.length})
-              </button>
-              {categories.map((cat) => (
+            {/* Horizontally Scrollable Category Cards */}
+            <div className="sticky top-14 md:top-[100px] z-20 bg-[#F7F8FA]/95 backdrop-blur-sm py-2 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 border-b border-[#E5E7EB]/60">
+              <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
                 <button
-                  key={cat.id}
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                    activeCategory === cat.id
-                      ? 'bg-orange-500 text-white'
-                      : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white'
+                  type="button"
+                  onClick={() => setActiveCategory('ALL')}
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold border whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[42px] ${
+                    activeCategory === 'ALL'
+                      ? 'bg-[#FC8019] text-white border-[#FC8019] shadow-xs'
+                      : 'bg-white text-[#202124] border-[#E5E7EB] hover:border-[#FC8019]/40'
                   }`}
                 >
-                  {cat.name}
+                  <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t(lang, 'allCategories')} ({menuItems.length})</span>
                 </button>
-              ))}
+                {categories.map((cat) => {
+                  const active = activeCategory === cat.id;
+                  const thumb = categoryThumbnails.get(cat.id);
+                  const count = categoryCounts.get(cat.id) || 0;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setActiveCategory(cat.id)}
+                      className={`flex items-center gap-2 px-3 py-1.5 rounded-2xl text-xs font-bold border whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[42px] ${
+                        active
+                          ? 'bg-[#FFF3E8] text-[#C45100] border-[#FC8019] shadow-xs'
+                          : 'bg-white text-[#202124] border-[#E5E7EB] hover:border-[#FC8019]/40'
+                      }`}
+                    >
+                      {thumb ? (
+                        <img src={thumb} alt="" width={24} height={24} className="w-6 h-6 rounded-full object-cover shrink-0" />
+                      ) : (
+                        <span className="w-6 h-6 rounded-full bg-[#FFF3E8] text-[#FC8019] flex items-center justify-center text-[10px] font-bold shrink-0">
+                          {String(cat.name || 'M')[0]}
+                        </span>
+                      )}
+                      <span>{cat.name}</span>
+                      <span className={`text-[10px] font-mono ${active ? 'text-[#C45100]' : 'text-[#686B78]'}`}>({count})</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Menu Grid / List */}
-            <div className={menuAppearance === 'list' ? 'space-y-3' : 'grid sm:grid-cols-2 lg:grid-cols-3 gap-4'}>
-              {filteredItems.map((item) => {
-                const discounted = Math.round(item.price * (1 - (item.discount_percent || 0) / 100));
-                return (
-                  <div
-                    key={item.id}
-                    className={`bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden flex ${
-                      menuAppearance === 'list' ? 'flex-row items-center justify-between p-3 gap-4' : 'flex-col justify-between'
-                    } ${item.is_available !== 1 ? 'opacity-55' : ''}`}
+            {/* Section Heading & Count */}
+            <div className="flex items-center justify-between">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#202124]">
+                {activeCategory === 'ALL'
+                  ? 'Menu'
+                  : categories.find((c) => c.id === activeCategory)?.name || 'Dishes'}
+              </h2>
+              <span className="text-xs font-semibold text-[#686B78]">{filteredItems.length} dishes</span>
+            </div>
+
+            {/* Food Cards (Swiggy/Zomato Mobile-First Left Info / Right Image + Stepper) */}
+            {filteredItems.length === 0 ? (
+              <EdEmptyState
+                icon={<UtensilsCrossed className="w-6 h-6" />}
+                title="No matching dishes found"
+                description="Try clearing your search or dietary tag filter to view all dishes on the menu."
+                action={
+                  <EdButton
+                    size="sm"
+                    onClick={() => {
+                      setSearch('');
+                      setActiveCategory('ALL');
+                      setDietaryFilter('ALL');
+                    }}
                   >
-                    <div className={menuAppearance === 'list' ? 'flex items-center gap-3 min-w-0 flex-1' : ''}>
-                      {showFoodImages && (
-                        <DishVisual
-                          imageUrl={item.image_url}
-                          svgIcon={item.svg_icon}
-                          name={item.name}
-                          isVeg={item.is_veg}
-                          className={menuAppearance === 'list' ? 'w-20 h-20 rounded-xl shrink-0' : 'w-full h-44'}
-                        />
-                      )}
-                      <div className={menuAppearance === 'list' ? 'min-w-0' : 'p-4'}>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400 mb-1">
-                          {extractItemDietaryTags(item).map((tag) => (
-                            <span
-                              key={tag}
-                              className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold text-[10px]"
-                            >
-                              {formatDietaryTagLabel(tag)}
-                            </span>
-                          ))}
-                          <span>· {item.prep_time_mins}m</span>
-                          <span>· {item.spice_level}</span>
-                          {item.is_todays_special === 1 && ' · Today’s Special'}
-                          {item.is_bestseller === 1 && ' · Bestseller'}
-                        </div>
-                        <h3 className="text-base font-bold text-white leading-snug">{item.name}</h3>
-                        <p className="text-xs text-zinc-400 mt-1 line-clamp-2">{item.description}</p>
-                        {item.allergens && (
-                          <div className="text-[11px] text-zinc-500 mt-2">Allergens: {item.allergens}</div>
-                        )}
-                      </div>
-                    </div>
+                    Show Full Menu
+                  </EdButton>
+                }
+              />
+            ) : (
+              <div className={menuAppearance === 'list' ? 'space-y-3' : 'grid sm:grid-cols-2 gap-3.5 sm:gap-4'}>
+                {filteredItems.map((item, index) => {
+                  const discounted = Math.round(item.price * (1 - (item.discount_percent || 0) / 100));
+                  const itemCartQty = cart
+                    .filter((c) => c.menuItem.id === item.id)
+                    .reduce((sum, c) => sum + c.quantity, 0);
+                  const hasCustomizations = item.variants.length > 1 || item.addons.length > 0;
+                  const canOrderMore = item.is_available === 1 && !bill && isAcceptingOrders;
 
+                  return (
                     <div
-                      className={
-                        menuAppearance === 'list'
-                          ? 'flex items-center gap-3 shrink-0'
-                          : 'px-4 pb-4 pt-2 flex items-center justify-between gap-3 border-t border-zinc-800/60'
-                      }
+                      key={item.id}
+                      className={`bg-white border border-[#E5E7EB] rounded-2xl p-4 flex items-start justify-between gap-3.5 shadow-[0_2px_8px_rgba(32,33,36,0.04)] transition-shadow hover:shadow-md ${
+                        item.is_available !== 1 ? 'opacity-65' : ''
+                      }`}
                     >
-                      <div className="font-mono">
-                        <span className="text-base font-bold text-white">
-                          {sym}
-                          {discounted}
-                        </span>
-                        {item.discount_percent > 0 && (
-                          <span className="text-xs text-zinc-500 line-through ml-1.5">
-                            {sym}
-                            {item.price}
-                          </span>
-                        )}
-                      </div>
+                      {/* Left: Food Info */}
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <VegIndicator size="sm" />
+                          <DietaryBadges tags={extractItemDietaryTags(item)} />
+                          {item.is_todays_special === 1 && (
+                            <EdBadge tone="orange">{t(lang, 'todaysSpecial')}</EdBadge>
+                          )}
+                          {item.is_bestseller === 1 && (
+                            <EdBadge tone="warning">{t(lang, 'bestsellers')}</EdBadge>
+                          )}
+                        </div>
 
-                      {item.is_available === 1 ? (
-                        <div className="flex items-center gap-1.5">
-                          {(item.variants.length > 1 || item.addons.length > 0) && (
+                        <h3 className="text-sm sm:text-base font-bold text-[#202124] leading-snug">{item.name}</h3>
+
+                        <div className="flex items-baseline gap-2 font-mono">
+                          <span className="text-sm sm:text-base font-extrabold text-[#202124]">
+                            {sym}
+                            {discounted}
+                          </span>
+                          {item.discount_percent > 0 && (
+                            <span className="text-xs text-[#8A8D98] line-through">
+                              {sym}
+                              {item.price}
+                            </span>
+                          )}
+                        </div>
+
+                        {item.description && (
+                          <p className="text-xs text-[#686B78] line-clamp-2 leading-relaxed">{item.description}</p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[#686B78]">
+                          {item.spice_level && <span>{item.spice_level.replace(/_/g, ' ')}</span>}
+                          {item.allergens && <span>· Allergens: {item.allergens}</span>}
+                          {hasCustomizations && item.is_available === 1 && (
                             <button
+                              type="button"
                               onClick={() => openCustomize(item)}
-                              className="px-2.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-[11px] text-zinc-300 hover:text-white"
+                              className="text-[#C45100] font-semibold hover:underline"
                             >
-                              Customize
+                              · {t(lang, 'customizable')}
                             </button>
                           )}
-                          <button
-                            onClick={() => quickAdd(item)}
-                            className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold min-h-[40px]"
-                          >
-                            + {t(lang, 'addToCart')}
-                          </button>
                         </div>
-                      ) : (
-                        <span className="text-xs text-rose-400 font-medium">Sold Out</span>
-                      )}
+                      </div>
+
+                      {/* Right: Image + Anchored Add / Stepper Control */}
+                      <div className="flex flex-col items-center shrink-0 w-28 sm:w-32">
+                        {showFoodImages && (
+                          <DishVisual
+                            imageUrl={item.image_url}
+                            svgIcon={item.svg_icon}
+                            name={item.name}
+                            isVeg={item.is_veg}
+                            eager={index < 2}
+                            sizes="128px"
+                            className="w-28 h-24 sm:w-32 sm:h-28 rounded-2xl border border-[#E5E7EB]"
+                          />
+                        )}
+
+                        <div className={`${showFoodImages ? '-mt-4 relative z-10' : ''} w-24 sm:w-28`}>
+                          {item.is_available !== 1 ? (
+                            <div className="w-full py-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20] text-[11px] font-bold text-center">
+                              {t(lang, 'soldOut')}
+                            </div>
+                          ) : itemCartQty > 0 ? (
+                            <div className="w-full flex items-center justify-between bg-[#FC8019] text-white rounded-xl shadow-md overflow-hidden min-h-[38px]">
+                              <button
+                                type="button"
+                                aria-label={`Decrease ${item.name} quantity`}
+                                onClick={() => decrementItemFromMenu(item)}
+                                className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] cursor-pointer"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="font-mono text-xs font-extrabold">{itemCartQty}</span>
+                              <button
+                                type="button"
+                                disabled={!canOrderMore}
+                                aria-label={`Increase ${item.name} quantity`}
+                                onClick={() => quickAdd(item)}
+                                className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] disabled:opacity-50 cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!canOrderMore}
+                              onClick={() => quickAdd(item)}
+                              className="w-full py-2 rounded-xl bg-white hover:bg-[#FFF3E8] border border-[#FC8019] text-[#C45100] text-xs font-extrabold shadow-sm min-h-[38px] disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              + {t(lang, 'addToCart')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
+        {/* Live Order Tracking (Section 17) */}
         {tab === 'ORDERS' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-bold text-white">{t(lang, 'orderTracking')}</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-extrabold text-[#202124]">{t(lang, 'orderTracking')}</h2>
+                <p className="text-xs text-[#686B78]">Real-time kitchen updates for Table {table.tableNumber}</p>
+              </div>
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setTab('PLAY')}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Gamepad2 className="w-3.5 h-3.5" /> Switch to Wait &amp; Play
-                </button>
-                <button
-                  onClick={() => setTab('MENU')}
-                  className="px-3.5 py-2 rounded-xl bg-orange-500 text-white text-xs font-semibold"
-                >
-                  + Add More Items
-                </button>
+                <EdButton variant="secondary" size="sm" onClick={() => setTab('PLAY')}>
+                  <Gamepad2 className="w-3.5 h-3.5" /> Wait &amp; Play
+                </EdButton>
+                {!bill && isAcceptingOrders && (
+                  <EdButton size="sm" onClick={() => setTab('MENU')}>
+                    + Add Items
+                  </EdButton>
+                )}
               </div>
             </div>
 
             {orders.length === 0 ? (
-              <div className="p-8 rounded-2xl bg-zinc-900 border border-zinc-800 text-center">
-                <p className="text-sm text-zinc-400 mb-4">No orders placed at Table {table.tableNumber} yet.</p>
-                <button onClick={() => setTab('MENU')} className="px-4 py-2.5 rounded-xl bg-orange-500 text-white text-xs font-semibold">
-                  Explore Menu
-                </button>
-              </div>
+              <EdEmptyState
+                icon={<ChefHat className="w-6 h-6" />}
+                title={`No orders placed at Table ${table.tableNumber} yet`}
+                description="Explore our pure-vegetarian menu and add your favorite dishes to start your table order."
+                action={<EdButton onClick={() => setTab('MENU')}>Explore Menu</EdButton>}
+              />
             ) : (
               orders.map((ord) => {
                 const stageIdx = getStageIndex(ord.status);
+                const isPartiallyReady = ord.status === 'PARTIALLY_READY';
                 return (
-                  <div key={ord.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                  <EdCard key={ord.id} className="p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono text-sm font-bold text-orange-400">{ord.order_number}</span>
-                        <div className="text-xs text-zinc-400">
-                          Est. prep: {ord.estimated_prep_mins} mins · Total {sym}
-                          {Number(ord.total_amount).toFixed(2)}
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-sm font-extrabold text-[#202124]">{ord.order_number}</span>
+                          <EdBadge
+                            tone={
+                              ord.status === 'REJECTED' || ord.status === 'CANCELLED'
+                                ? 'danger'
+                                : ord.status === 'READY' || ord.status === 'SERVED' || ord.status === 'COMPLETED'
+                                ? 'green'
+                                : 'orange'
+                            }
+                          >
+                            {isPartiallyReady ? 'PARTIALLY READY' : ord.status.replace(/_/g, ' ')}
+                          </EdBadge>
+                        </div>
+                        <div className="text-xs text-[#686B78] mt-1">
+                          Placed {ord.created_at ? new Date(ord.created_at).toLocaleTimeString() : 'just now'} · Total{' '}
+                          <span className="font-mono font-semibold text-[#202124]">
+                            {sym}
+                            {Number(ord.total_amount).toFixed(2)}
+                          </span>
                         </div>
                       </div>
-                      <span
-                        className={`text-xs font-bold px-3 py-1 rounded-lg ${
-                          ord.status === 'REJECTED'
-                            ? 'bg-rose-500/15 text-rose-300'
-                            : ord.status === 'READY' || ord.status === 'SERVED' || ord.status === 'COMPLETED'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-orange-500/15 text-orange-300'
-                        }`}
-                      >
-                        {ord.status.replace(/_/g, ' ')}
-                      </span>
+
+                      {ord.status === 'PENDING' && !bill && (
+                        <EdButton
+                          variant="danger"
+                          size="sm"
+                          onClick={async () => {
+                            if (!window.confirm({ en: 'Cancel this order?', gu: 'આ ઓર્ડર રદ કરવો છે?', hi: 'यह ऑर्डर रद्द करें?' }[lang])) return;
+                            try {
+                              const result = await apiFetch(`/api/public/r/${encodeURIComponent(slug)}/orders/${encodeURIComponent(ord.id)}/cancel`, {
+                                method: 'POST',
+                                body: JSON.stringify({ tableSessionId: tableSession.id }),
+                              });
+                              setOrders((current) => current.map((order) => (order.id === ord.id ? result.order : order)));
+                            } catch (error) {
+                              showToast(error instanceof Error ? error.message : 'Unable to cancel order');
+                              void loadSessionState(tableSession.id);
+                            }
+                          }}
+                        >
+                          {{ en: 'Cancel order', gu: 'ઓર્ડર રદ કરો', hi: 'ऑर्डर रद्द करें' }[lang]}
+                        </EdButton>
+                      )}
                     </div>
 
                     {ord.status === 'REJECTED' ? (
-                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-200">
+                      <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-xs text-[#D92D20] font-medium">
                         Rejected: {ord.rejection_reason}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-5 gap-1.5">
+                      <div className="grid grid-cols-5 gap-1.5 pt-1">
                         {orderStageSteps.map((st, idx) => {
-                          const done = stageIdx >= idx;
+                          const completed = stageIdx > idx || (stageIdx === idx && idx === 4);
+                          const current = stageIdx === idx && idx < 4;
                           return (
-                            <div key={st.key} className="text-center">
-                              <div className={`h-1.5 rounded-full mb-1.5 ${done ? 'bg-orange-500' : 'bg-zinc-800'}`} />
-                              <span className={`text-[10px] block truncate ${done ? 'text-zinc-200 font-semibold' : 'text-zinc-600'}`}>
-                                {st.label}
+                            <div key={st.key} className="text-center space-y-1.5">
+                              <div
+                                className={`h-2 rounded-full transition-colors ${
+                                  completed ? 'bg-[#16803C]' : current ? 'bg-[#FC8019]' : 'bg-[#E5E7EB]'
+                                }`}
+                              />
+                              <span
+                                className={`text-[10px] sm:text-[11px] block leading-tight ${
+                                  completed
+                                    ? 'text-[#15803D] font-bold'
+                                    : current
+                                    ? 'text-[#C45100] font-bold'
+                                    : 'text-[#8A8D98]'
+                                }`}
+                              >
+                                {current && isPartiallyReady ? 'Partially Ready' : st.label}
                               </span>
                             </div>
                           );
@@ -1123,78 +1520,82 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       </div>
                     )}
 
-                    <div className="divide-y divide-zinc-800/80 border-t border-zinc-800/80 pt-2">
+                    <div className="divide-y divide-[#E5E7EB] border-t border-[#E5E7EB] pt-2">
                       {ord.items?.map((oi: any) => (
-                        <div key={oi.id} className="py-2 flex items-center justify-between text-xs">
+                        <div key={oi.id} className="py-2.5 flex items-center justify-between text-xs gap-2">
                           <div>
-                            <span className="font-semibold text-white">
+                            <span className="font-bold text-[#202124]">
                               {oi.quantity}× {oi.item_name}
                             </span>
-                            {oi.variant_name && <span className="text-zinc-400 ml-1">({oi.variant_name})</span>}
-                            <div className="text-[11px] text-zinc-500">
+                            {oi.variant_name && <span className="text-[#686B78] ml-1">({oi.variant_name})</span>}
+                            <div className="text-[11px] text-[#686B78]">
                               {oi.spice_level} {oi.special_instructions ? `· ${oi.special_instructions}` : ''}
                             </div>
                           </div>
-                          <span className="font-mono text-zinc-300">{oi.status}</span>
+                          <EdBadge tone={oi.status === 'READY' || oi.status === 'SERVED' ? 'green' : 'neutral'}>
+                            {oi.status}
+                          </EdBadge>
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </EdCard>
                 );
               })
             )}
 
             {/* While Waiting Prompt */}
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-orange-500/15 to-amber-500/10 border border-orange-500/30 flex items-center justify-between gap-4">
+            <div className="p-5 rounded-2xl bg-gradient-to-r from-[#FFF3E8] to-[#ECFDF5] border border-[#FC8019]/25 flex flex-wrap items-center justify-between gap-4">
               <div>
-                <div className="text-sm font-bold text-white">Waiting for your dishes?</div>
-                <div className="text-xs text-zinc-300">Play Spice Quiz, Spin &amp; Win, or Table Challenge to win discounts!</div>
+                <div className="text-sm font-extrabold text-[#202124]">{t(lang, 'taglinePlay')}</div>
+                <div className="text-xs text-[#686B78] mt-0.5">
+                  Play Spice Quiz, Spin &amp; Win, or Table Challenge while our kitchen prepares your dishes.
+                </div>
               </div>
-              <button
-                onClick={() => setTab('PLAY')}
-                className="px-4 py-2.5 rounded-xl bg-orange-500 text-white text-xs font-bold shrink-0"
-              >
-                Play Now
-              </button>
+              <EdButton onClick={() => setTab('PLAY')}>
+                <Gamepad2 className="w-4 h-4" /> Play Games
+              </EdButton>
             </div>
           </div>
         )}
 
+        {/* Wait & Play Games (Section 19) */}
         {tab === 'PLAY' && (
           <div className="space-y-4">
             {orders.length > 0 && (
-              <div className="flex items-center justify-between p-3 rounded-2xl bg-zinc-900 border border-zinc-800">
-                <div className="text-xs text-zinc-300">
-                  Order <span className="font-mono font-bold text-orange-400">{latestOrder?.order_number}</span> is{' '}
-                  <span className="font-semibold text-white">{String(latestOrder?.status || '').replace(/_/g, ' ')}</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-[#E5E7EB] shadow-xs">
+                <div className="text-xs text-[#686B78]">
+                  Order <span className="font-mono font-bold text-[#C45100]">{latestOrder?.order_number}</span> status:{' '}
+                  <span className="font-bold text-[#202124]">{String(latestOrder?.status || '').replace(/_/g, ' ')}</span>
                 </div>
-                <button
-                  onClick={() => setTab('ORDERS')}
-                  className="px-3 py-1.5 rounded-xl bg-orange-500/15 border border-orange-500/40 text-orange-300 text-xs font-semibold"
-                >
-                  Track Order
-                </button>
+                <EdButton variant="secondary" size="sm" onClick={() => setTab('ORDERS')}>
+                  {t(lang, 'trackOrder')}
+                </EdButton>
               </div>
             )}
-            <WaitAndPlayHub
-              slug={slug}
-              tableNumber={table.tableNumber}
-              tableSessionId={tableSession.id}
-              onApplyCoupon={(code) => {
-                setCouponInput(code);
-                setTab('MENU');
-                setCartOpen(true);
-                validateCoupon(code);
-              }}
-            />
+            <Suspense fallback={<EdSkeleton className="h-64 w-full" />}>
+              <WaitAndPlayHub
+                slug={slug}
+                tableNumber={table.tableNumber}
+                tableSessionId={tableSession.id}
+                onApplyCoupon={(code) => {
+                  setCouponInput(code);
+                  setTab('MENU');
+                  setCartOpen(true);
+                  validateCoupon(code);
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
+        {/* Table Help & Service Requests (Section 18) */}
         {tab === 'SERVICES' && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white mb-1">Table {table.tableNumber} Service Requests</h2>
-              <p className="text-xs text-zinc-400">Tap any request below to alert your assigned waiter immediately.</p>
+              <h2 className="text-xl font-extrabold text-[#202124]">Table {table.tableNumber} Help &amp; Service</h2>
+              <p className="text-xs text-[#686B78] mt-0.5">
+                Request water, extra plates, waiter assistance, or your bill directly to your assigned table server.
+              </p>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -1206,79 +1607,134 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 { type: 'NAPKINS', label: t(lang, 'napkins') },
                 { type: 'ASSISTANCE', label: t(lang, 'assistance') },
                 { type: 'REQUEST_BILL', label: t(lang, 'requestBill') },
-              ].map((btn) => (
-                <button
-                  key={btn.type}
-                  onClick={() => sendServiceRequest(btn.type as any)}
-                  className="p-4 rounded-2xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-orange-500/50 text-left transition-colors min-h-[76px] flex flex-col justify-between"
-                >
-                  <HandPlatter className="w-5 h-5 text-orange-400" />
-                  <span className="text-sm font-semibold text-white mt-2">{btn.label}</span>
-                </button>
-              ))}
+              ].map((btn) => {
+                const active = hasLiveServiceType(btn.type);
+                return (
+                  <button
+                    key={btn.type}
+                    type="button"
+                    disabled={active}
+                    onClick={() => sendServiceRequest(btn.type as any)}
+                    className={`p-4 rounded-2xl border text-left transition-all min-h-[82px] flex flex-col justify-between cursor-pointer ${
+                      active
+                        ? 'bg-[#FFF3E8] border-[#FC8019] opacity-85 cursor-not-allowed'
+                        : 'bg-white border-[#E5E7EB] hover:border-[#FC8019] hover:shadow-xs'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <HandPlatter className="w-5 h-5 text-[#FC8019]" aria-hidden="true" />
+                      {active && <EdBadge tone="orange">Sent</EdBadge>}
+                    </div>
+                    <span className="text-xs sm:text-sm font-bold text-[#202124] mt-2">{btn.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div>
-              <h3 className="text-sm font-bold text-white mb-3">Recent Requests</h3>
+            <div className="space-y-3">
+              <h3 className="text-sm font-bold text-[#202124]">Active &amp; Recent Requests</h3>
               {serviceRequests.length === 0 ? (
-                <p className="text-xs text-zinc-500">No active service requests at your table.</p>
+                <EdEmptyState
+                  icon={<Bell className="w-5 h-5" />}
+                  title="No active service requests"
+                  description="Tap any service card above or use the Help button in the top bar whenever you need assistance."
+                />
               ) : (
-                <div className="space-y-2">
-                  {serviceRequests.map((sr) => (
-                    <div
-                      key={sr.id}
-                      className="p-3.5 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-between text-xs"
-                    >
-                      <div>
-                        <div className="font-semibold text-white">{sr.type.replace(/_/g, ' ')}</div>
-                        <div className="text-zinc-500">
-                          {new Date(sr.created_at).toLocaleTimeString()}
-                          {sr.accepted_by_name ? ` · Assigned: ${sr.accepted_by_name}` : ''}
+                <div className="space-y-2.5">
+                  {serviceRequests.map((sr) => {
+                    const statusLabel =
+                      sr.status === 'COMPLETED'
+                        ? 'Request Completed'
+                        : sr.status === 'IN_PROGRESS'
+                        ? 'Assistance in Progress'
+                        : sr.status === 'ACCEPTED'
+                        ? 'Waiter Assigned'
+                        : 'Request Sent';
+                    const tone =
+                      sr.status === 'COMPLETED'
+                        ? 'green'
+                        : sr.status === 'IN_PROGRESS'
+                        ? 'info'
+                        : sr.status === 'ACCEPTED'
+                        ? 'warning'
+                        : 'orange';
+
+                    return (
+                      <EdCard key={sr.id} className="p-4 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-[#202124]">{sr.type.replace(/_/g, ' ')}</div>
+                          {sr.note && <div className="text-xs text-[#686B78] mt-0.5">{sr.note}</div>}
+                          <div className="text-[11px] text-[#686B78] mt-1">
+                            {new Date(sr.created_at).toLocaleTimeString()}
+                            {sr.accepted_by_name ? ` · Waiter: ${sr.accepted_by_name}` : ''}
+                          </div>
                         </div>
-                      </div>
-                      <span
-                        className={`font-semibold ${
-                          sr.status === 'COMPLETED'
-                            ? 'text-emerald-400'
-                            : sr.status === 'IN_PROGRESS'
-                            ? 'text-sky-400'
-                            : sr.status === 'ACCEPTED'
-                            ? 'text-amber-400'
-                            : 'text-orange-400'
-                        }`}
-                      >
-                        {sr.status.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                  ))}
+                        <EdBadge tone={tone as any}>{statusLabel}</EdBadge>
+                      </EdCard>
+                    );
+                  })}
                 </div>
               )}
             </div>
           </div>
         )}
 
+        {/* Billing, Checkout & Receipts (Sections 21 & 22) */}
         {tab === 'BILL' && (
           <div className="space-y-6 max-w-2xl mx-auto">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-              <div className="flex items-center justify-between mb-4">
+            <EdCard className="p-5 sm:p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-bold text-white">Table {table.tableNumber} Bill</h2>
-                  <p className="text-xs text-zinc-400">{bill ? bill.bill_number : 'Generate bill from your active orders'}</p>
+                  <div className="text-xs font-semibold text-[#C45100]">{restaurant.name} · Table {table.tableNumber}</div>
+                  <h2 className="text-xl font-extrabold text-[#202124]">Table Bill &amp; Checkout</h2>
+                  <p className="text-xs text-[#686B78] font-mono mt-0.5">
+                    {bill ? `Reference: ${bill.bill_number}` : 'Generate your authoritative GST bill from placed orders'}
+                  </p>
                 </div>
-                <button
-                  onClick={generateOrRefreshBill}
-                  className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white"
-                >
+                <EdButton variant="outline" size="sm" onClick={generateOrRefreshBill}>
                   {bill ? 'Refresh Bill' : 'Generate Bill'}
-                </button>
+                </EdButton>
               </div>
 
               {!bill ? (
-                <p className="text-sm text-zinc-400 py-4">Place an order first or click Generate Bill once ordered.</p>
+                <EdEmptyState
+                  icon={<Receipt className="w-6 h-6" />}
+                  title="No bill generated yet"
+                  description="Place an order first, then click Generate Bill when you are ready to review and settle your check."
+                />
               ) : (
                 <div className="space-y-4">
-                  <div className="space-y-2 text-sm border-t border-b border-zinc-800 py-4 font-mono">
-                    <div className="flex justify-between text-zinc-300">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#686B78]">Payment Status</span>
+                    <EdBadge
+                      tone={
+                        bill.status === 'PAID'
+                          ? 'green'
+                          : payments.some((p) => p.status === 'PENDING')
+                          ? 'warning'
+                          : 'orange'
+                      }
+                    >
+                      {bill.status}
+                    </EdBadge>
+                  </div>
+
+                  {/* Ordered items summary on bill */}
+                  {orders.length > 0 && (
+                    <div className="rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] p-3.5 space-y-2 text-xs">
+                      {orders.flatMap((o) => o.items || []).map((oi: any, idx: number) => (
+                        <div key={oi.id || idx} className="flex justify-between gap-2 text-[#202124]">
+                          <span>
+                            {oi.quantity}× {oi.item_name} {oi.variant_name ? `(${oi.variant_name})` : ''}
+                          </span>
+                          <span className="font-mono text-[#686B78]">{oi.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 text-sm border-y border-[#E5E7EB] py-4 font-mono">
+                    <div className="flex justify-between text-[#686B78]">
                       <span>Subtotal</span>
                       <span>
                         {sym}
@@ -1286,7 +1742,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       </span>
                     </div>
                     {bill.discount_amount > 0 && (
-                      <div className="flex justify-between text-emerald-400">
+                      <div className="flex justify-between text-[#15803D]">
                         <span>Discount</span>
                         <span>
                           -{sym}
@@ -1294,7 +1750,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         </span>
                       </div>
                     )}
-                    <div className="flex justify-between text-zinc-400">
+                    <div className="flex justify-between text-[#686B78]">
                       <span>GST ({restaurant.taxRate}%)</span>
                       <span>
                         {sym}
@@ -1302,7 +1758,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       </span>
                     </div>
                     {bill.service_charge > 0 && (
-                      <div className="flex justify-between text-zinc-400">
+                      <div className="flex justify-between text-[#686B78]">
                         <span>Service Charge</span>
                         <span>
                           {sym}
@@ -1310,8 +1766,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         </span>
                       </div>
                     )}
-                    <div className="flex justify-between text-white font-bold text-base pt-2 border-t border-zinc-800">
-                      <span>Total Payable</span>
+                    <div className="flex justify-between text-[#202124] font-extrabold text-base pt-2 border-t border-[#E5E7EB]">
+                      <span>Authoritative Total</span>
                       <span>
                         {sym}
                         {(Number(bill.total_amount) + (bill.status !== 'PAID' ? tipAmount : 0)).toFixed(2)}
@@ -1319,49 +1775,87 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     </div>
                   </div>
 
+                  {paymentError && (
+                    <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-xs text-[#D92D20] font-medium">
+                      {paymentError}
+                    </div>
+                  )}
+
                   {bill.status === 'PAID' ? (
-                    <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
-                      <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                        <CheckCircle2 className="w-5 h-5" /> Bill Paid · Digital Receipt Ready
+                    <div className="p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 space-y-3">
+                      <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
+                        <CheckCircle2 className="w-5 h-5" /> Payment Verified · Receipt Ready
                       </div>
-                      <button
-                        onClick={() => {
+                      <EdButton
+                        variant="success"
+                        size="sm"
+                        onClick={async () => {
                           const flatItems = orders.flatMap((o) => o.items || []);
-                          downloadPdfReceipt({
-                            restaurantName: restaurant.name,
-                            address: restaurant.address,
-                            billNumber: bill.bill_number,
-                            tableNumber: table.tableNumber,
-                            items: flatItems,
-                            subtotal: bill.subtotal,
-                            discount: bill.discount_amount,
-                            gst: bill.gst_amount,
-                            serviceCharge: bill.service_charge,
-                            tip: bill.tip_amount,
-                            total: bill.total_amount,
-                            currencySymbol: sym,
-                            paymentMethod: payments[0]?.method || 'PAID',
-                            receiptNumber: payments[0]?.receipt_number,
-                          });
+                          try {
+                            const { downloadPdfReceipt } = await import('../lib/receipt');
+                            downloadPdfReceipt({
+                              restaurantName: restaurant.name,
+                              address: restaurant.address,
+                              billNumber: bill.bill_number,
+                              tableNumber: table.tableNumber,
+                              items: flatItems,
+                              subtotal: bill.subtotal,
+                              discount: bill.discount_amount,
+                              gst: bill.gst_amount,
+                              serviceCharge: bill.service_charge,
+                              tip: bill.tip_amount,
+                              total: bill.total_amount,
+                              currencySymbol: sym,
+                              paymentMethod: payments[0]?.method || 'PAID',
+                              receiptNumber: payments[0]?.receipt_number,
+                            });
+                          } catch {
+                            showToast('Unable to download receipt. Please retry.');
+                          }
                         }}
-                        className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-2"
                       >
-                        <FileText className="w-4 h-4" /> Download PDF Receipt
-                      </button>
+                        <FileText className="w-4 h-4" /> {t(lang, 'downloadPdf')}
+                      </EdButton>
+
+                      {restaurant.receiptEmailEnabled !== false && emailedBillId !== bill.id && (
+                        <form
+                          className="flex flex-wrap items-center gap-2 pt-1"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void emailReceipt();
+                          }}
+                        >
+                          <input
+                            type="email"
+                            required
+                            maxLength={254}
+                            autoComplete="email"
+                            aria-label={receiptLabels[0]}
+                            placeholder={receiptLabels[0]}
+                            value={receiptEmail}
+                            onChange={(event) => setReceiptEmail(event.target.value)}
+                            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs text-[#202124]"
+                          />
+                          <EdButton type="submit" variant="outline" size="sm" disabled={sendingReceipt}>
+                            {receiptLabels[1]}
+                          </EdButton>
+                        </form>
+                      )}
                     </div>
                   ) : (
                     <div className="space-y-4">
                       <div>
-                        <span className="block text-xs text-zinc-400 mb-2">Add Optional Tip</span>
-                        <div className="flex gap-2">
+                        <span className="block text-xs font-semibold text-[#686B78] mb-2">Add Optional Tip</span>
+                        <div className="flex flex-wrap gap-2">
                           {[0, 30, 50, 100].map((amt) => (
                             <button
                               key={amt}
+                              type="button"
                               onClick={() => setTipAmount(amt)}
-                              className={`px-3 py-2 rounded-xl text-xs font-mono border ${
+                              className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold border cursor-pointer ${
                                 tipAmount === amt
-                                  ? 'bg-orange-500 border-orange-400 text-white'
-                                  : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                                  ? 'bg-[#FC8019] border-[#FC8019] text-white'
+                                  : 'bg-white border-[#E5E7EB] text-[#202124]'
                               }`}
                             >
                               {amt === 0 ? 'No Tip' : `+${sym}${amt}`}
@@ -1371,48 +1865,48 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       </div>
 
                       <div>
-                        <span className="block text-xs text-zinc-400 mb-2">Payment Method</span>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <span className="block text-xs font-semibold text-[#686B78] mb-2">Payment Method</span>
+                        <div className="grid grid-cols-2 gap-2.5">
                           {(['CASH', 'RAZORPAY'] as const).map((m) => (
                             <button
                               key={m}
+                              type="button"
                               onClick={() => setPayMethod(m)}
-                              className={`py-2.5 px-3 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 ${
+                              className={`py-3 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
                                 payMethod === m
-                                  ? 'bg-orange-500 border-orange-400 text-white'
-                                  : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                                  ? 'bg-[#FFF3E8] border-[#FC8019] text-[#C45100]'
+                                  : 'bg-white border-[#E5E7EB] text-[#202124]'
                               }`}
                             >
-                              <CreditCard className="w-3.5 h-3.5" /> {m}
+                              <CreditCard className="w-4 h-4" />
+                              {m === 'RAZORPAY' ? 'Razorpay (Test)' : 'Cash at Table'}
                             </button>
                           ))}
                         </div>
                       </div>
 
-                      <button
-                        disabled={paying}
-                        onClick={payBill}
-                        className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm"
-                      >
+                      <EdButton disabled={paying} onClick={payBill} className="w-full" size="lg">
                         {paying
                           ? 'Processing Payment...'
                           : payMethod === 'CASH'
                           ? 'Request Cash Collection'
-                          : `Pay ${sym}${(Number(bill.total_amount) + tipAmount).toFixed(2)} via ${payMethod}`}
-                      </button>
+                          : `Pay ${sym}${(Number(bill.total_amount) + tipAmount).toFixed(2)} via Razorpay`}
+                      </EdButton>
                     </div>
                   )}
                 </div>
               )}
-            </div>
+            </EdCard>
 
             {/* Guest Feedback & Rating Form */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-              <h3 className="text-lg font-bold text-white mb-1">{t(lang, 'feedbackTitle')}</h3>
-              <p className="text-xs text-zinc-400 mb-4">Your review goes directly to {restaurant.name} management.</p>
+            <EdCard className="p-5 sm:p-6 space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-[#202124]">{t(lang, 'feedbackTitle')}</h3>
+                <p className="text-xs text-[#686B78] mt-0.5">Share your dine-in feedback directly with {restaurant.name}.</p>
+              </div>
 
               {revSubmitted ? (
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">
+                <div className="p-4 rounded-xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-sm font-medium">
                   Thank you for rating your experience!
                 </div>
               ) : (
@@ -1422,7 +1916,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     value={revName}
                     onChange={(e) => setRevName(e.target.value)}
                     placeholder="Your Name (optional)"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-sm text-[#202124]"
                   />
                   <div className="grid grid-cols-2 gap-3">
                     {[
@@ -1431,18 +1925,18 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       { label: 'Cleanliness', val: revClean, set: setRevClean },
                       { label: 'Overall', val: revOverall, set: setRevOverall },
                     ].map((r) => (
-                      <div key={r.label} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800">
-                        <div className="text-xs text-zinc-400 mb-1.5">{r.label}</div>
+                      <div key={r.label} className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
+                        <div className="text-xs font-semibold text-[#686B78] mb-1.5">{r.label}</div>
                         <div className="flex gap-1">
                           {[1, 2, 3, 4, 5].map((n) => (
                             <button
                               key={n}
                               type="button"
                               onClick={() => r.set(n)}
-                              className="p-0.5"
+                              className="p-0.5 cursor-pointer"
                               aria-label={`${r.label} ${n} stars`}
                             >
-                              <Star className={`w-4 h-4 ${n <= r.val ? 'text-amber-400 fill-amber-400' : 'text-zinc-700'}`} />
+                              <Star className={`w-4 h-4 ${n <= r.val ? 'text-[#FC8019] fill-[#FC8019]' : 'text-[#D1D5DB]'}`} />
                             </button>
                           ))}
                         </div>
@@ -1454,59 +1948,65 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     value={revComment}
                     onChange={(e) => setRevComment(e.target.value)}
                     placeholder="Share what you loved or how we can improve..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-sm text-[#202124]"
                   />
-                  <button type="submit" className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold text-sm">
+                  <EdButton type="submit" className="w-full">
                     Submit Feedback
-                  </button>
+                  </EdButton>
                 </form>
               )}
 
               {reviews.length > 0 && (
-                <div className="mt-6 pt-4 border-t border-zinc-800 space-y-3">
-                  <div className="text-xs font-semibold text-zinc-400">Recent Guest Reviews</div>
+                <div className="pt-4 border-t border-[#E5E7EB] space-y-2.5">
+                  <div className="text-xs font-bold text-[#686B78]">Recent Guest Reviews</div>
                   {reviews.slice(0, 3).map((rv) => (
-                    <div key={rv.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs">
-                      <div className="flex justify-between font-semibold text-white">
+                    <div key={rv.id} className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs">
+                      <div className="flex justify-between font-bold text-[#202124]">
                         <span>{rv.customer_name}</span>
-                        <span className="text-amber-400">★ {rv.overall_rating}/5</span>
+                        <span className="text-[#C45100]">★ {rv.overall_rating}/5</span>
                       </div>
-                      {rv.comment && <p className="text-zinc-400 mt-1">{rv.comment}</p>}
-                      {rv.owner_reply && <p className="text-orange-300 mt-1.5">Owner reply: {rv.owner_reply}</p>}
+                      {rv.comment && <p className="text-[#686B78] mt-1">{rv.comment}</p>}
+                      {rv.owner_reply && <p className="text-[#15803D] font-medium mt-1.5">Owner reply: {rv.owner_reply}</p>}
                     </div>
                   ))}
                 </div>
               )}
-            </div>
+            </EdCard>
           </div>
         )}
       </main>
 
-      {/* Sticky Cart Bar (when items in cart on MENU) */}
-      {cartCount > 0 && !cartOpen && (
-        <div className="fixed bottom-16 md:bottom-4 left-4 right-4 z-30 max-w-xl mx-auto">
+      {/* Sticky Cart Summary Bar (Section 14) */}
+      {cartCount > 0 && !cartOpen && tab === 'MENU' && (
+        <div className="fixed bottom-[72px] md:bottom-5 left-3.5 right-3.5 z-30 max-w-xl mx-auto pb-[env(safe-area-inset-bottom)]">
           <button
+            type="button"
             onClick={() => setCartOpen(true)}
-            className="w-full px-5 py-3.5 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shadow-2xl flex items-center justify-between font-semibold text-sm"
+            className="ed-animate-in w-full px-5 py-3.5 rounded-2xl bg-[#FC8019] hover:bg-[#E86D0C] text-white shadow-[0_12px_30px_rgba(252,128,25,0.35)] flex items-center justify-between font-bold text-sm cursor-pointer transition-colors"
           >
-            <span className="flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4" /> {cartCount} item(s) in cart
+            <span className="flex items-center gap-2.5">
+              <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {cartCount} {t(lang, 'itemsInCart')} · <span className="font-mono">{sym}{cartTotal.toFixed(0)}</span>
+              </span>
             </span>
-            <span className="font-mono font-bold">
-              {t(lang, 'viewCart')} · {sym}
-              {cartTotal.toFixed(0)}
+            <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold">
+              {t(lang, 'viewCart')} →
             </span>
           </button>
         </div>
       )}
 
-      {/* Mobile Bottom Tab Bar */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-zinc-950/95 backdrop-blur-md border-t border-zinc-800 grid grid-cols-5 h-15">
+      {/* Mobile Bottom Navigation Bar (Section 20) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] grid grid-cols-5 h-16 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(32,33,36,0.06)]"
+      >
         {[
           { id: 'MENU', label: t(lang, 'menu'), icon: UtensilsCrossed },
-          { id: 'ORDERS', label: t(lang, 'orders'), icon: Clock },
-          { id: 'PLAY', label: 'Play', icon: Gamepad2 },
-          { id: 'SERVICES', label: t(lang, 'services'), icon: Bell },
+          { id: 'ORDERS', label: t(lang, 'orders'), icon: Clock, badge: orders.length },
+          { id: 'PLAY', label: 'Games', icon: Gamepad2 },
+          { id: 'SERVICES', label: t(lang, 'help'), icon: Bell },
           { id: 'BILL', label: 'Bill', icon: Receipt },
         ].map((item) => {
           const Icon = item.icon;
@@ -1514,65 +2014,110 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           return (
             <button
               key={item.id}
+              type="button"
               onClick={() => setTab(item.id as any)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                active ? 'text-orange-400' : 'text-zinc-400'
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors cursor-pointer ${
+                active ? 'text-[#FC8019]' : 'text-[#686B78]'
               }`}
             >
-              <Icon className="w-5 h-5" />
-              <span>{item.label}</span>
+              {active && <span className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-[#FC8019]" />}
+              <div className="relative">
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                {item.badge ? (
+                  <span className="absolute -top-1.5 -right-2 px-1 min-w-[16px] h-4 rounded-full bg-[#FC8019] text-white text-[9px] font-mono flex items-center justify-center">
+                    {item.badge}
+                  </span>
+                ) : null}
+              </div>
+              <span className="truncate max-w-[64px]">{item.label}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Customization Modal */}
-      {customizingItem && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-5">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-white">{customizingItem.name}</h3>
-                <p className="text-xs text-zinc-400 mt-0.5">{customizingItem.description}</p>
+      {/* Food Customization Bottom Sheet / Dialog (Section 13) */}
+      <EdDialog
+        open={Boolean(customizingItem)}
+        onClose={() => setCustomizingItem(null)}
+        title={customizingItem?.name || 'Customize Dish'}
+        subtitle={customizingItem ? `Base price ${sym}${customizingItem.price} · Pure Veg` : undefined}
+        maxWidth="max-w-lg"
+      >
+        {customizingItem && (
+          <div className="space-y-5">
+            <div className="flex items-start gap-3.5 p-3 rounded-2xl bg-[#FFF9F3] border border-[#E5E7EB]">
+              <DishVisual
+                imageUrl={customizingItem.image_url}
+                svgIcon={customizingItem.svg_icon}
+                name={customizingItem.name}
+                className="w-20 h-20 rounded-xl shrink-0"
+              />
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <VegIndicator size="sm" />
+                  <span className="font-bold text-sm text-[#202124]">{customizingItem.name}</span>
+                </div>
+                <p className="text-xs text-[#686B78] leading-relaxed">{customizingItem.description}</p>
               </div>
-              <button onClick={() => setCustomizingItem(null)} className="p-2 rounded-lg bg-zinc-800 text-zinc-300">
-                <X className="w-4 h-4" />
-              </button>
             </div>
 
             {customizingItem.variants.length > 0 && (
-              <div>
-                <div className="text-xs font-semibold text-zinc-300 mb-2">Portion / Variant</div>
-                <div className="space-y-2">
-                  {customizingItem.variants.map((v) => (
-                    <button
-                      key={v.name}
-                      onClick={() => setSelVariant(v.name)}
-                      className={`w-full px-4 py-2.5 rounded-xl border text-xs flex justify-between items-center ${
-                        selVariant === v.name
-                          ? 'bg-orange-500/15 border-orange-500 text-white'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-300'
-                      }`}
-                    >
-                      <span>{v.name}</span>
-                      <span className="font-mono">+{sym}{v.priceDelta}</span>
-                    </button>
-                  ))}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#202124]">Portion / Variant</span>
+                  <EdBadge tone="orange">Required</EdBadge>
+                </div>
+                <div className="space-y-2" role="radiogroup" aria-label="Portion or Variant">
+                  {customizingItem.variants.map((v) => {
+                    const selected = selVariant === v.name;
+                    return (
+                      <button
+                        key={v.name}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => setSelVariant(v.name)}
+                        className={`w-full px-4 py-3 rounded-xl border text-xs flex justify-between items-center cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-[#FFF3E8] border-[#FC8019] text-[#202124] font-bold'
+                            : 'bg-white border-[#E5E7EB] text-[#202124]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
+                              selected ? 'border-[#FC8019]' : 'border-[#D1D5DB]'
+                            }`}
+                          >
+                            {selected && <span className="w-2 h-2 rounded-full bg-[#FC8019]" />}
+                          </span>
+                          <span>{v.name}</span>
+                        </span>
+                        <span className="font-mono font-semibold text-[#C45100]">
+                          {v.priceDelta > 0 ? `+${sym}${v.priceDelta}` : 'Included'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            <div>
-              <div className="text-xs font-semibold text-zinc-300 mb-2">Spice Level</div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-[#202124]">Preparation Spice Level</span>
+                <span className="text-[11px] text-[#686B78]">Optional</span>
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 {['MILD', 'MEDIUM', 'EXTRA_SPICY'].map((sp) => (
                   <button
                     key={sp}
+                    type="button"
                     onClick={() => setSelSpice(sp)}
-                    className={`py-2 rounded-xl border text-xs font-medium ${
+                    className={`py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
                       selSpice === sp
-                        ? 'bg-orange-500 border-orange-400 text-white'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                        ? 'bg-[#FC8019] border-[#FC8019] text-white'
+                        : 'bg-white border-[#E5E7EB] text-[#686B78]'
                     }`}
                   >
                     {sp.replace('_', ' ')}
@@ -1582,25 +2127,40 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </div>
 
             {customizingItem.addons.length > 0 && (
-              <div>
-                <div className="text-xs font-semibold text-zinc-300 mb-2">Add-ons</div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-[#202124]">Add-ons</span>
+                  <span className="text-[11px] text-[#686B78]">Optional</span>
+                </div>
                 <div className="space-y-2">
                   {customizingItem.addons.map((a) => {
                     const checked = selAddons.includes(a.name);
                     return (
                       <button
                         key={a.name}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={checked}
                         onClick={() =>
                           setSelAddons((prev) => (checked ? prev.filter((x) => x !== a.name) : [...prev, a.name]))
                         }
-                        className={`w-full px-4 py-2.5 rounded-xl border text-xs flex justify-between items-center ${
+                        className={`w-full px-4 py-3 rounded-xl border text-xs flex justify-between items-center cursor-pointer transition-colors ${
                           checked
-                            ? 'bg-orange-500/15 border-orange-500 text-white'
-                            : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                            ? 'bg-[#FFF3E8] border-[#FC8019] text-[#202124] font-bold'
+                            : 'bg-white border-[#E5E7EB] text-[#202124]'
                         }`}
                       >
-                        <span>{a.name}</span>
-                        <span className="font-mono">+{sym}{a.price}</span>
+                        <span className="flex items-center gap-2.5">
+                          <span
+                            className={`w-4 h-4 rounded border flex items-center justify-center ${
+                              checked ? 'bg-[#FC8019] border-[#FC8019] text-white' : 'border-[#D1D5DB]'
+                            }`}
+                          >
+                            {checked && <span className="text-[10px]">✓</span>}
+                          </span>
+                          <span>{a.name}</span>
+                        </span>
+                        <span className="font-mono font-semibold text-[#C45100]">+{sym}{a.price}</span>
                       </button>
                     );
                   })}
@@ -1609,260 +2169,363 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             )}
 
             <div>
-              <div className="text-xs font-semibold text-zinc-300 mb-2">Special Kitchen Instructions</div>
+              <label htmlFor="custom-notes" className="block text-xs font-bold text-[#202124] mb-1.5">
+                Special Kitchen Instructions
+              </label>
               <input
+                id="custom-notes"
                 type="text"
                 value={selNotes}
                 onChange={(e) => setSelNotes(e.target.value)}
-                placeholder="e.g. Less oil, no onions, extra mint chutney..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                placeholder="e.g. Less oil, Jain prep, extra mint chutney..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124]"
               />
             </div>
 
-            <button
-              onClick={addToCart}
-              className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm"
-            >
-              Add to Cart · {sym}
-              {computeCustomPrice(customizingItem, selVariant, selAddons)}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Cart Drawer Modal */}
-      {cartOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Your Table {table.tableNumber} Cart</h3>
-              <button onClick={() => setCartOpen(false)} className="p-2 rounded-lg bg-zinc-800 text-zinc-300">
-                <X className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-3 pt-1">
+              <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F7F8FA] min-h-[46px]">
+                <button
+                  type="button"
+                  aria-label="Decrease quantity"
+                  onClick={() => setSelQty((q) => Math.max(1, q - 1))}
+                  className="px-3 py-2 text-[#202124] cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="font-mono text-sm font-bold w-6 text-center">{selQty}</span>
+                <button
+                  type="button"
+                  aria-label="Increase quantity"
+                  onClick={() => setSelQty((q) => q + 1)}
+                  className="px-3 py-2 text-[#202124] cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+              <EdButton onClick={addToCart} className="flex-1" size="lg">
+                Add to Cart · {sym}
+                {(computeCustomPrice(customizingItem, selVariant, selAddons) * selQty).toFixed(0)}
+              </EdButton>
             </div>
+          </div>
+        )}
+      </EdDialog>
 
-            {cart.length === 0 ? (
-              <p className="text-sm text-zinc-400 py-6 text-center">Your cart is empty.</p>
-            ) : (
-              <>
-                <div className="space-y-3 divide-y divide-zinc-800">
-                  {cart.map((c) => (
-                    <div key={c.uid} className="pt-3 first:pt-0 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-white truncate">{c.menuItem.name}</div>
-                        <div className="text-[11px] text-zinc-400">
-                          {c.variantName} · {c.spiceLevel}
-                          {c.addonNames.length > 0 && ` · +${c.addonNames.join(', ')}`}
-                        </div>
-                        <div className="text-xs font-mono text-orange-400 mt-0.5">
-                          {sym}
-                          {(c.unitPrice * c.quantity).toFixed(0)}
-                        </div>
+      {/* Cart Drawer / Bottom Sheet (Section 15) */}
+      <EdDialog
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        title={`Your Dine-In Cart`}
+        subtitle={`${restaurant.name} · Table ${table.tableNumber}`}
+        maxWidth="max-w-lg"
+      >
+        {cart.length === 0 ? (
+          <EdEmptyState
+            icon={<ShoppingBag className="w-6 h-6" />}
+            title={t(lang, 'emptyCart')}
+            description="Add pure-vegetarian dishes from the menu to place your table order."
+          />
+        ) : (
+          <div className="space-y-4">
+            <div className="space-y-3 divide-y divide-[#E5E7EB]">
+              {cart.map((c) => (
+                <div key={c.uid} className="pt-3 first:pt-0 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <DishVisual
+                      imageUrl={c.menuItem.image_url}
+                      svgIcon={c.menuItem.svg_icon}
+                      name={c.menuItem.name}
+                      className="w-14 h-14 rounded-xl shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <VegIndicator size="sm" />
+                        <span className="text-sm font-bold text-[#202124] truncate">{c.menuItem.name}</span>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          onClick={() =>
-                            setCart((prev) =>
-                              prev
-                                .map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity - 1 } : x))
-                                .filter((x) => x.quantity > 0)
-                            )
-                          }
-                          className="w-8 h-8 rounded-lg bg-zinc-800 flex items-center justify-center text-white"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="font-mono text-sm w-5 text-center">{c.quantity}</span>
-                        <button
-                          onClick={() =>
-                            setCart((prev) => prev.map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity + 1 } : x)))
-                          }
-                          className="w-8 h-8 rounded-lg bg-zinc-800 flex items-center justify-center text-white"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="text-[11px] text-[#686B78] mt-0.5">
+                        {c.variantName ? `${c.variantName} · ` : ''}
+                        {c.spiceLevel}
+                        {c.addonNames.length > 0 && ` · +${c.addonNames.join(', ')}`}
+                      </div>
+                      {c.specialInstructions && (
+                        <div className="text-[11px] text-[#C45100] mt-0.5">Note: {c.specialInstructions}</div>
+                      )}
+                      <div className="text-xs font-mono font-bold text-[#202124] mt-1">
+                        {sym}
+                        {(c.unitPrice * c.quantity).toFixed(0)}
                       </div>
                     </div>
-                  ))}
-                </div>
+                  </div>
 
-                {/* Coupon */}
-                <div className="pt-2">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                      placeholder="Promo or Wait & Play code (try SAFFRON10)"
-                      className="flex-1 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
-                    />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F7F8FA]">
+                      <button
+                        type="button"
+                        aria-label={`Decrease ${c.menuItem.name}`}
+                        onClick={() =>
+                          setCart((prev) =>
+                            prev
+                              .map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity - 1 } : x))
+                              .filter((x) => x.quantity > 0)
+                          )
+                        }
+                        className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="font-mono text-xs font-bold w-5 text-center">{c.quantity}</span>
+                      <button
+                        type="button"
+                        aria-label={`Increase ${c.menuItem.name}`}
+                        onClick={() =>
+                          setCart((prev) => prev.map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity + 1 } : x)))
+                        }
+                        className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                     <button
-                      onClick={() => validateCoupon()}
-                      className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white flex items-center gap-1"
+                      type="button"
+                      aria-label={`Remove ${c.menuItem.name}`}
+                      onClick={() => setCart((prev) => prev.filter((x) => x.uid !== c.uid))}
+                      className="p-2 rounded-xl text-[#686B78] hover:text-[#D92D20] hover:bg-[#FEF2F2]"
                     >
-                      <Ticket className="w-3.5 h-3.5" /> Apply
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  {couponMsg && <p className="text-xs text-emerald-400 mt-1.5">{couponMsg}</p>}
                 </div>
+              ))}
+            </div>
 
+            {/* Coupon */}
+            <div className="pt-2 border-t border-[#E5E7EB]">
+              <div className="flex gap-2">
                 <input
                   type="text"
-                  value={orderSpecialNotes}
-                  onChange={(e) => setOrderSpecialNotes(e.target.value)}
-                  placeholder="Order-wide cooking note (optional)..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="Promo or Wait & Play code..."
+                  aria-label="Coupon code"
+                  className="flex-1 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
                 />
+                <EdButton variant="outline" size="sm" onClick={() => validateCoupon()}>
+                  <Ticket className="w-3.5 h-3.5 text-[#FC8019]" /> Apply
+                </EdButton>
+              </div>
+              {couponMsg && <p className="text-xs text-[#15803D] font-medium mt-1.5">{couponMsg}</p>}
+            </div>
 
-                <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 space-y-1.5 text-xs font-mono">
-                  <div className="flex justify-between text-zinc-400">
-                    <span>Subtotal</span>
-                    <span>
-                      {sym}
-                      {cartSubtotal.toFixed(2)}
-                    </span>
-                  </div>
-                  {discountAmt > 0 && (
-                    <div className="flex justify-between text-emerald-400">
-                      <span>Coupon Discount</span>
-                      <span>
-                        -{sym}
-                        {discountAmt.toFixed(2)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-zinc-400">
-                    <span>GST ({restaurant.taxRate}%)</span>
-                    <span>
-                      {sym}
-                      {taxAmt.toFixed(2)}
-                    </span>
-                  </div>
-                  {scAmt > 0 && (
-                    <div className="flex justify-between text-zinc-400">
-                      <span>Service Charge ({restaurant.serviceChargeRate}%)</span>
-                      <span>
-                        {sym}
-                        {scAmt.toFixed(2)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between text-white font-bold text-sm pt-2 border-t border-zinc-800">
-                    <span>Grand Total</span>
-                    <span>
-                      {sym}
-                      {cartTotal.toFixed(2)}
-                    </span>
-                  </div>
+            <input
+              type="text"
+              value={orderSpecialNotes}
+              onChange={(e) => setOrderSpecialNotes(e.target.value)}
+              placeholder="Order-wide cooking instructions (optional)..."
+              aria-label="Order special instructions"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124]"
+            />
+
+            <div className="bg-[#FFF9F3] border border-[#E5E7EB] rounded-2xl p-4 space-y-1.5 text-xs font-mono">
+              <div className="flex justify-between text-[#686B78]">
+                <span>Item Subtotal</span>
+                <span>
+                  {sym}
+                  {cartSubtotal.toFixed(2)}
+                </span>
+              </div>
+              {discountAmt > 0 && (
+                <div className="flex justify-between text-[#15803D]">
+                  <span>Discount</span>
+                  <span>
+                    -{sym}
+                    {discountAmt.toFixed(2)}
+                  </span>
                 </div>
-
-                <button
-                  disabled={placingOrder}
-                  onClick={placeOrder}
-                  className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-bold text-sm"
-                >
-                  {placingOrder ? 'Sending to Kitchen...' : `${t(lang, 'placeOrder')} · ${sym}${cartTotal.toFixed(0)}`}
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Wi-Fi Modal */}
-      {wifiModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-sm w-full text-center space-y-3">
-            <Wifi className="w-8 h-8 text-orange-400 mx-auto" />
-            <h3 className="text-lg font-bold text-white">{restaurant.name} Wi-Fi</h3>
-            <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono space-y-1">
-              <div>Network: <span className="text-white font-bold">{restaurant.wifiSsid}</span></div>
-              <div>Password: <span className="text-orange-400 font-bold">{restaurant.wifiPassword}</span></div>
-            </div>
-            <button onClick={() => setWifiModalOpen(false)} className="w-full py-2.5 rounded-xl bg-zinc-800 text-white text-xs font-semibold">
-              Close
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Customer Help Popup */}
-      {helpModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-md w-full space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-orange-400 font-bold text-sm">
-                <HelpCircle className="w-5 h-5" /> Table {table.tableNumber} Help &amp; Assistance
+              )}
+              <div className="flex justify-between text-[#686B78]">
+                <span>Est. GST ({restaurant.taxRate}%)</span>
+                <span>
+                  {sym}
+                  {taxAmt.toFixed(2)}
+                </span>
               </div>
-              <button onClick={() => setHelpModalOpen(false)} className="text-zinc-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
+              {scAmt > 0 && (
+                <div className="flex justify-between text-[#686B78]">
+                  <span>Service Charge ({restaurant.serviceChargeRate}%)</span>
+                  <span>
+                    {sym}
+                    {scAmt.toFixed(2)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between text-[#202124] font-extrabold text-sm pt-2 border-t border-[#E5E7EB]">
+                <span>{t(lang, 'estimatedTotal')}</span>
+                <span>
+                  {sym}
+                  {cartTotal.toFixed(2)}
+                </span>
+              </div>
+              <p className="text-[10px] font-sans text-[#686B78] pt-1">
+                Final authoritative total is confirmed by the restaurant upon order &amp; bill generation.
+              </p>
             </div>
 
-            <p className="text-xs text-zinc-300">
-              Do you need assistance from a waiter at <span className="font-semibold text-white">Table {table.tableNumber}</span>?
-            </p>
+            <EdButton disabled={placingOrder} onClick={placeOrder} className="w-full" size="lg">
+              {placingOrder ? 'Sending Order to Kitchen...' : `${t(lang, 'placeOrder')} · ${sym}${cartTotal.toFixed(0)}`}
+            </EdButton>
+          </div>
+        )}
+      </EdDialog>
 
-            <form onSubmit={submitHelpRequest} className="space-y-3">
-              <input
-                type="text"
-                value={helpNote}
-                onChange={(e) => setHelpNote(e.target.value)}
-                placeholder="Optional note (e.g. menu question, extra chair, spill)..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white focus:outline-none focus:border-orange-500"
-              />
-              <button
-                type="submit"
-                disabled={sendingHelp}
-                className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-zinc-950 font-bold text-xs"
+      {/* Order Confirmation Modal (Section 16 — Shown ONLY after backend confirmation) */}
+      <EdDialog
+        open={Boolean(confirmedOrder)}
+        onClose={() => setConfirmedOrder(null)}
+        title={t(lang, 'orderConfirmed')}
+        subtitle={`Table ${table.tableNumber} · ${restaurant.name}`}
+        maxWidth="max-w-md"
+      >
+        {confirmedOrder && (
+          <div className="space-y-4 text-center">
+            <div className="w-14 h-14 rounded-full bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-[#686B78]">Order Reference</div>
+              <div className="text-xl font-mono font-extrabold text-[#202124] mt-0.5">{confirmedOrder.order_number}</div>
+              <div className="mt-1.5">
+                <EdBadge tone="orange">{String(confirmedOrder.status || 'PENDING').replace(/_/g, ' ')}</EdBadge>
+              </div>
+            </div>
+            {Array.isArray(confirmedOrder.items) && confirmedOrder.items.length > 0 && (
+              <div className="text-left p-3.5 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-1.5 text-xs">
+                {confirmedOrder.items.map((oi: any, i: number) => (
+                  <div key={oi.id || i} className="flex justify-between">
+                    <span className="font-semibold text-[#202124]">
+                      {oi.quantity}× {oi.item_name}
+                    </span>
+                    <span className="text-[#686B78]">{oi.variant_name || ''}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <EdButton
+                variant="outline"
+                onClick={() => {
+                  setConfirmedOrder(null);
+                  setTab('MENU');
+                }}
               >
-                {sendingHelp ? 'Sending Request...' : 'Yes, Send Help Request to Waiters'}
-              </button>
-            </form>
-
-            {serviceRequests.filter((sr) => sr.type === 'ASSISTANCE').length > 0 && (
-              <div className="pt-3 border-t border-zinc-800 space-y-2">
-                <div className="text-[11px] font-semibold text-zinc-400">Your Help Request Status</div>
-                {serviceRequests
-                  .filter((sr) => sr.type === 'ASSISTANCE')
-                  .slice(0, 3)
-                  .map((sr) => (
-                    <div key={sr.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">
-                          {sr.status === 'IN_PROGRESS'
-                            ? 'In Progress'
-                            : sr.status === 'ACCEPTED'
-                            ? 'Accepted'
-                            : sr.status === 'COMPLETED'
-                            ? 'Completed'
-                            : 'Pending'}
-                        </span>
-                        <span
-                          className={`font-mono text-[11px] font-bold ${
-                            sr.status === 'COMPLETED'
-                              ? 'text-emerald-400'
-                              : sr.status === 'IN_PROGRESS'
-                              ? 'text-sky-400'
-                              : sr.status === 'ACCEPTED'
-                              ? 'text-amber-400'
-                              : 'text-orange-400'
-                          }`}
-                        >
-                          {sr.status.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      {sr.note && <div className="text-zinc-400">{sr.note}</div>}
-                      {sr.accepted_by_name && (
-                        <div className="text-[11px] text-emerald-400">Assigned Waiter: {sr.accepted_by_name}</div>
-                      )}
-                    </div>
-                  ))}
-              </div>
-            )}
+                {t(lang, 'continueBrowsing')}
+              </EdButton>
+              <EdButton
+                onClick={() => {
+                  setConfirmedOrder(null);
+                  setTab('ORDERS');
+                }}
+              >
+                {t(lang, 'trackOrder')}
+              </EdButton>
+            </div>
           </div>
+        )}
+      </EdDialog>
+
+      {/* Wi-Fi Dialog */}
+      <EdDialog
+        open={wifiModalOpen}
+        onClose={() => setWifiModalOpen(false)}
+        title={`${restaurant.name} Wi-Fi`}
+        maxWidth="max-w-sm"
+      >
+        <div className="text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#FFF3E8] text-[#FC8019] flex items-center justify-center mx-auto">
+            <Wifi className="w-6 h-6" />
+          </div>
+          <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono space-y-1.5">
+            <div>
+              Network: <span className="text-[#202124] font-bold">{restaurant.wifiSsid}</span>
+            </div>
+            <div>
+              Password: <span className="text-[#C45100] font-bold">{restaurant.wifiPassword}</span>
+            </div>
+          </div>
+          <EdButton variant="outline" onClick={() => setWifiModalOpen(false)} className="w-full">
+            Close
+          </EdButton>
         </div>
-      )}
+      </EdDialog>
+
+      {/* Customer Help Dialog (Section 18) */}
+      <EdDialog
+        open={helpModalOpen}
+        onClose={() => setHelpModalOpen(false)}
+        title={`Table ${table.tableNumber} Help & Assistance`}
+        subtitle="Send a direct request to your assigned table waiter"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <form onSubmit={submitHelpRequest} className="space-y-3">
+            <input
+              type="text"
+              value={helpNote}
+              onChange={(e) => setHelpNote(e.target.value)}
+              placeholder="Optional note (e.g. menu question, extra chair, water)..."
+              aria-label="Help note"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124]"
+            />
+            <EdButton type="submit" disabled={sendingHelp || hasLiveServiceType('ASSISTANCE')} className="w-full">
+              {sendingHelp
+                ? 'Sending Request...'
+                : hasLiveServiceType('ASSISTANCE')
+                ? 'Help Request Already Active'
+                : 'Request Help'}
+            </EdButton>
+          </form>
+
+          {serviceRequests.filter((sr) => sr.type === 'ASSISTANCE').length > 0 && (
+            <div className="pt-3 border-t border-[#E5E7EB] space-y-2">
+              <div className="text-xs font-bold text-[#686B78]">Your Help Request Status</div>
+              {serviceRequests
+                .filter((sr) => sr.type === 'ASSISTANCE')
+                .slice(0, 3)
+                .map((sr) => (
+                  <div key={sr.id} className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#202124]">
+                        {sr.status === 'IN_PROGRESS'
+                          ? 'Assistance in Progress'
+                          : sr.status === 'ACCEPTED'
+                          ? 'Waiter Assigned'
+                          : sr.status === 'COMPLETED'
+                          ? 'Request Completed'
+                          : 'Request Sent'}
+                      </span>
+                      <EdBadge
+                        tone={
+                          sr.status === 'COMPLETED'
+                            ? 'green'
+                            : sr.status === 'IN_PROGRESS'
+                            ? 'info'
+                            : sr.status === 'ACCEPTED'
+                            ? 'warning'
+                            : 'orange'
+                        }
+                      >
+                        {sr.status.replace(/_/g, ' ')}
+                      </EdBadge>
+                    </div>
+                    {sr.note && <div className="text-[#686B78]">{sr.note}</div>}
+                    {sr.accepted_by_name && (
+                      <div className="text-[11px] font-semibold text-[#15803D]">Waiter: {sr.accepted_by_name}</div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      </EdDialog>
     </div>
   );
 }

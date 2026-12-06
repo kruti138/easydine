@@ -1,16 +1,22 @@
-import { jsPDF } from 'jspdf';
 import { io, type Socket } from 'socket.io-client';
 
 let authTokenMemory: string | null = null;
 let csrfTokenMemory: string | null = null;
 let customerSocketTableSessionId: string | null = null;
 let socketInstance: Socket | null = null;
+let apiSessionGeneration = 0;
+let staffSessionGeneration = 0;
+let refreshRequest: { generation: number; promise: Promise<boolean> } | undefined;
+const inFlightGetRequests = new Map<string, Promise<unknown>>();
 
 export function setAuthToken(token: string | null): void {
+  staffSessionGeneration += 1;
+  apiSessionGeneration += 1;
+  csrfTokenMemory = null;
   authTokenMemory = token;
   if (socketInstance) {
     socketInstance.disconnect();
-    socketInstance.connect();
+    if (authTokenMemory || customerSocketTableSessionId) socketInstance.connect();
   }
 }
 
@@ -19,10 +25,12 @@ export function getAuthToken(): string | null {
 }
 
 export function setCustomerSocketSession(tableSessionId: string | null): void {
+  if (customerSocketTableSessionId === tableSessionId) return;
+  apiSessionGeneration += 1;
   customerSocketTableSessionId = tableSessionId;
   if (socketInstance) {
     socketInstance.disconnect();
-    socketInstance.connect();
+    if (authTokenMemory || customerSocketTableSessionId) socketInstance.connect();
   }
 }
 
@@ -40,7 +48,17 @@ function getCsrfToken(): string | null {
   return csrfTokenMemory;
 }
 
-async function refreshAccessToken(): Promise<boolean> {
+function refreshAccessToken(): Promise<boolean> {
+  const generation = staffSessionGeneration;
+  if (refreshRequest?.generation === generation) return refreshRequest.promise;
+  const promise = rotateAccessToken(generation).finally(() => {
+    if (refreshRequest?.promise === promise) refreshRequest = undefined;
+  });
+  refreshRequest = { generation, promise };
+  return promise;
+}
+
+async function rotateAccessToken(generation: number): Promise<boolean> {
   const headers = new Headers();
   const csrfToken = getCsrfToken();
   if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
@@ -49,12 +67,14 @@ async function refreshAccessToken(): Promise<boolean> {
     credentials: 'include',
     headers,
   });
+  if (generation !== staffSessionGeneration) return false;
   if (!response.ok) {
     authTokenMemory = null;
     csrfTokenMemory = null;
     return false;
   }
   const payload = await response.json() as { token: string; csrfToken: string };
+  if (generation !== staffSessionGeneration) return false;
   authTokenMemory = payload.token;
   csrfTokenMemory = payload.csrfToken;
   return true;
@@ -101,7 +121,27 @@ export async function uploadManagedImage(kind: 'logo' | 'cover' | 'menu' | 'cate
   });
 }
 
-export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+export function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  if (method !== 'GET' || options.signal || options.body || options.headers) {
+    return performApiFetch<T>(path, options);
+  }
+
+  const key = `${apiSessionGeneration}:${options.credentials || 'include'}:${path}`;
+  const existing = inFlightGetRequests.get(key);
+  if (existing) return existing as Promise<T>;
+
+  const request = performApiFetch<T>(path, options);
+  inFlightGetRequests.set(key, request);
+  void request.finally(() => {
+    if (inFlightGetRequests.get(key) === request) inFlightGetRequests.delete(key);
+  }).catch(() => undefined);
+  return request;
+}
+
+async function performApiFetch<T>(path: string, options: RequestInit): Promise<T> {
+  const token = authTokenMemory;
+  const generation = apiSessionGeneration;
   const headers = new Headers(options.headers || {});
   const method = (options.method || 'GET').toUpperCase();
   if (!headers.has('Content-Type') && options.body && typeof options.body === 'string') {
@@ -118,12 +158,12 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   const res = await fetch(path, { ...options, headers, credentials: options.credentials || 'include' });
   if (
     res.status === 401 &&
-    authTokenMemory &&
+    token && authTokenMemory && generation === apiSessionGeneration &&
     !path.startsWith('/api/auth/refresh') &&
     !path.startsWith('/api/auth/login')
   ) {
-    if (await refreshAccessToken()) {
-      const retryHeaders = new Headers(options.headers || {});
+    if ((token !== authTokenMemory || await refreshAccessToken()) && generation === apiSessionGeneration) {
+      const retryHeaders = new Headers(headers);
       if (authTokenMemory) retryHeaders.set('Authorization', `Bearer ${authTokenMemory}`);
       if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
         const csrfToken = getCsrfToken();
@@ -171,105 +211,13 @@ export function getSocket(): Socket {
       transports: ['websocket', 'polling'],
       autoConnect: false,
       withCredentials: true,
-      auth: (callback) => callback(authTokenMemory
-        ? { token: authTokenMemory }
-        : customerSocketTableSessionId
-          ? { tableSessionId: customerSocketTableSessionId }
+      auth: (callback) => callback(customerSocketTableSessionId
+        ? { tableSessionId: customerSocketTableSessionId }
+        : authTokenMemory
+          ? { token: authTokenMemory }
           : {}),
     });
-    socketInstance.connect();
   }
+  if (!socketInstance.active) socketInstance.connect();
   return socketInstance;
-}
-
-export function downloadPdfReceipt(params: {
-  restaurantName: string;
-  address?: string;
-  gstNumber?: string;
-  billNumber: string;
-  tableNumber: string;
-  items: Array<{ item_name: string; quantity: number; total_price: number; variant_name?: string }>;
-  subtotal: number;
-  discount: number;
-  gst: number;
-  serviceCharge: number;
-  tip: number;
-  total: number;
-  currencySymbol?: string;
-  paymentMethod?: string;
-  receiptNumber?: string;
-}): void {
-  const doc = new jsPDF({ unit: 'pt', format: 'a5' });
-  const sym = params.currencySymbol === '₹' ? 'INR ' : params.currencySymbol || 'INR ';
-  let y = 40;
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
-  doc.text(params.restaurantName, 36, y);
-  y += 18;
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  if (params.address) {
-    doc.text(params.address.slice(0, 62), 36, y);
-    y += 14;
-  }
-  if (params.gstNumber) {
-    doc.text(`GSTIN: ${params.gstNumber}`, 36, y);
-    y += 14;
-  }
-
-  doc.line(36, y, 380, y);
-  y += 16;
-
-  doc.setFont('helvetica', 'bold');
-  doc.text(`Bill: ${params.billNumber}   |   Table: ${params.tableNumber}`, 36, y);
-  y += 14;
-  doc.setFont('helvetica', 'normal');
-  if (params.receiptNumber) {
-    doc.text(`Receipt: ${params.receiptNumber}   |   Method: ${params.paymentMethod || 'PAID'}`, 36, y);
-    y += 14;
-  }
-  doc.text(`Date: ${new Date().toLocaleString()}`, 36, y);
-  y += 16;
-  doc.line(36, y, 380, y);
-  y += 16;
-
-  for (const item of params.items) {
-    const label = `${item.quantity}x ${item.item_name}${item.variant_name ? ` (${item.variant_name})` : ''}`.slice(0, 42);
-    doc.text(label, 36, y);
-    doc.text(`${sym}${Number(item.total_price).toFixed(2)}`, 378, y, { align: 'right' });
-    y += 15;
-    if (y > 510) {
-      doc.addPage();
-      y = 40;
-    }
-  }
-
-  y += 6;
-  doc.line(36, y, 380, y);
-  y += 16;
-
-  const row = (label: string, val: number, bold = false) => {
-    doc.setFont('helvetica', bold ? 'bold' : 'normal');
-    doc.text(label, 36, y);
-    doc.text(`${sym}${val.toFixed(2)}`, 378, y, { align: 'right' });
-    y += 15;
-  };
-
-  row('Subtotal', params.subtotal);
-  if (params.discount > 0) row('Discount', -params.discount);
-  row('GST', params.gst);
-  if (params.serviceCharge > 0) row('Service Charge', params.serviceCharge);
-  if (params.tip > 0) row('Tip', params.tip);
-  y += 4;
-  doc.setFontSize(12);
-  row('Grand Total', params.total, true);
-
-  y += 20;
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.text('Powered by RestaurantOS · Nirvaan Tech', 36, y);
-
-  doc.save(`${params.billNumber}.pdf`);
 }

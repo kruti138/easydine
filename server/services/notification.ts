@@ -8,6 +8,8 @@ export interface NotificationPayload {
   targetUserId?: string | null;
   tableSessionId?: string | null;
   type: string;
+  dedupKey?: string;
+  customerSessionId?: string;
   title: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -15,52 +17,29 @@ export interface NotificationPayload {
 
 export async function dispatchNotification(input: NotificationPayload): Promise<void> {
   const db = getDb();
-  const notifId = `not_${crypto.randomBytes(6).toString('hex')}`;
-  const targetRole = input.targetRole ?? 'ALL';
+  const id = 'not_' + (input.dedupKey
+    ? crypto.createHash('sha256').update(JSON.stringify([input.restaurantId, input.type, input.dedupKey])).digest('hex')
+    : crypto.randomBytes(12).toString('hex'));
+  const role = input.targetRole ?? 'ALL';
 
-  await db.prepare(`
-    INSERT INTO notifications (id, restaurant_id, target_role, target_user_id, table_session_id, type, title, message, payload_json, channel)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_APP')
-  `).run(
-    notifId,
-    input.restaurantId,
-    targetRole,
-    input.targetUserId ?? null,
-    input.tableSessionId ?? null,
-    input.type,
-    input.title,
-    input.message,
-    JSON.stringify(input.payload ?? {})
-  );
+  try {
+    const persisted = await db.prepare(`
+      INSERT INTO notifications (id, restaurant_id, target_role, target_user_id, table_session_id, type, title, message, payload_json, channel)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'IN_APP') ON CONFLICT(id) DO NOTHING
+    `).run(id, input.restaurantId, role, input.targetUserId ?? null, input.tableSessionId ?? null,
+      input.type, input.title, input.message, JSON.stringify(input.payload ?? {}));
+    if (!persisted.changes) return;
 
-  const io = getIO();
-  if (io) {
-    const eventData = {
-      id: notifId,
-      restaurantId: input.restaurantId,
-      targetRole,
-      type: input.type,
-      title: input.title,
-      message: input.message,
-      payload: input.payload ?? {},
-      createdAt: new Date().toISOString(),
-    };
-
-    if (targetRole === 'ALL' || targetRole === 'OWNER' || targetRole === 'MANAGER') {
-      io.to(`restaurant:${input.restaurantId}:owner`).emit('notification:new', eventData);
-    }
-    if (targetRole === 'ALL' || targetRole === 'KITCHEN_STAFF') {
-      io.to(`restaurant:${input.restaurantId}:kitchen`).emit('notification:new', eventData);
-    }
-    if (targetRole === 'ALL' || targetRole === 'WAITER') {
-      io.to(`restaurant:${input.restaurantId}:waiter`).emit('notification:new', eventData);
-    }
-    if (targetRole === 'ALL' || targetRole === 'CASHIER') {
-      io.to(`restaurant:${input.restaurantId}:cashier`).emit('notification:new', eventData);
-    }
-    if (input.tableSessionId) {
-      io.to(`table:${input.tableSessionId}`).emit('notification:new', eventData);
-    }
+    const io = getIO();
+    if (!io) return;
+    const prefix = `restaurant:${input.restaurantId}:notifications`;
+    const room = input.targetUserId ? `${prefix}:user:${input.targetUserId}` : `${prefix}:role:${role}`;
+    const event = { id, type: input.type, title: input.title, message: input.message, createdAt: new Date().toISOString() };
+    io.to(room).emit('notification:new', event);
+    if (input.customerSessionId) io.to(`customer:${input.customerSessionId}`).emit('notification:new', event);
+  } catch {
+    // Operational state has already committed. An alert failure must not turn it into a failed API response.
+    console.error('In-app notification dispatch failed', { id, type: input.type });
   }
 }
 

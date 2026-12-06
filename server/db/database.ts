@@ -116,6 +116,7 @@ export class Database {
     text: string,
     values: unknown[] = []
   ): Promise<QueryResult<T>> {
+    databaseQueryCount += 1;
     const context = getDatabaseTenantContext();
     const setContext = (client: PoolClient) => client.query(
       `SELECT
@@ -202,6 +203,11 @@ export class Database {
 }
 
 let dbInstance: Database | null = null;
+let databaseQueryCount = 0;
+
+export function getDatabaseQueryCount(): number {
+  return databaseQueryCount;
+}
 
 export function getDatabaseUrl(): string {
   const url = process.env.DATABASE_URL?.trim();
@@ -225,6 +231,10 @@ export function createDatabase(connectionString: string): Database {
   if (!Number.isInteger(maxConnections) || maxConnections < 1) {
     throw new Error('DB_POOL_MAX must be a positive integer');
   }
+  const connectionTimeoutMillis = Number(process.env.DB_CONNECTION_TIMEOUT_MS ?? 30_000);
+  if (!Number.isInteger(connectionTimeoutMillis) || connectionTimeoutMillis < 1) {
+    throw new Error('DB_CONNECTION_TIMEOUT_MS must be a positive integer');
+  }
   const schema = process.env.DB_SCHEMA;
   if (schema && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) {
     throw new Error('DB_SCHEMA must be a valid PostgreSQL schema identifier');
@@ -234,7 +244,7 @@ export function createDatabase(connectionString: string): Database {
     connectionString,
     max: maxConnections,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis,
     keepAlive: true,
     application_name: 'easydine',
     options: schema

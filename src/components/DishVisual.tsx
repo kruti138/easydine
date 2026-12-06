@@ -1,5 +1,6 @@
 import { Cake, Coffee, Flame, Leaf, Soup, Sparkles, Utensils, Wheat } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import { cloudinaryImageSrcSet } from '../lib/image-delivery';
 
 interface DishVisualProps {
   imageUrl?: string;
@@ -7,22 +8,31 @@ interface DishVisualProps {
   name: string;
   isVeg?: number | boolean;
   className?: string;
+  sizes?: string;
+  eager?: boolean;
 }
 
-export function DishVisual({ imageUrl, svgIcon, name, isVeg = true, className = 'w-full h-40' }: DishVisualProps) {
-  const [imgError, setImgError] = useState(false);
+export const DishVisual = memo(function DishVisual({
+  imageUrl, svgIcon, name, isVeg = true, className = 'w-full h-40', sizes, eager = false,
+}: DishVisualProps) {
+  const [failedUrl, setFailedUrl] = useState<string>();
 
-  if (imageUrl && !imgError) {
+  if (imageUrl && imageUrl !== failedUrl) {
     return (
-      <div className={`relative overflow-hidden bg-zinc-900 ${className}`}>
+      <div className={`relative overflow-hidden bg-[#F7F8FA] ${className}`}>
         <img
           src={imageUrl}
+          srcSet={sizes ? cloudinaryImageSrcSet(imageUrl, [160, 320, 480, 640, 800]) : undefined}
+          sizes={sizes}
+          width={800}
+          height={800}
+          loading={eager ? 'eager' : 'lazy'}
+          decoding="async"
           alt={name}
           referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
+          onError={() => setFailedUrl(imageUrl)}
           className="w-full h-full object-cover"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent pointer-events-none" />
       </div>
     );
   }
@@ -44,18 +54,18 @@ export function DishVisual({ imageUrl, svgIcon, name, isVeg = true, className = 
       ? Sparkles
       : Utensils;
 
-  const gradient = isVeg
-    ? 'from-zinc-900 via-zinc-900 to-orange-950/50'
-    : 'from-zinc-900 via-zinc-900 to-rose-950/50';
+  const surface = isVeg
+    ? 'from-[#FFF9F3] via-[#FFF3E8] to-[#FFECD9]'
+    : 'from-[#FEF2F2] via-[#FEE2E2] to-[#FECACA]';
 
   return (
     <div
-      className={`relative overflow-hidden bg-gradient-to-br ${gradient} flex flex-col items-center justify-center p-4 border-b border-zinc-800/80 ${className}`}
+      className={`relative overflow-hidden bg-gradient-to-br ${surface} flex flex-col items-center justify-center p-3 border border-[#E5E7EB]/70 ${className}`}
     >
-      <div className="w-12 h-12 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-400 mb-2">
-        <Icon className="w-6 h-6" />
+      <div className="w-10 h-10 rounded-xl bg-white shadow-xs border border-[#FC8019]/20 flex items-center justify-center text-[#FC8019]">
+        <Icon className="w-5 h-5" aria-hidden="true" />
       </div>
-      <span className="text-xs font-medium text-zinc-400 text-center line-clamp-1 px-2">{name}</span>
+      <span className="text-[11px] font-medium text-[#686B78] text-center line-clamp-1 px-1 mt-1.5">{name}</span>
     </div>
   );
-}
+});

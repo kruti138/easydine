@@ -72,7 +72,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
         onDetected(targetPath);
         return true;
       }
-      setScanError('Scanned QR is not a valid RestaurantOS dining table code.');
+      setScanError('Scanned QR is not a valid EasyDine dining table code.');
       return false;
     };
 
@@ -160,22 +160,22 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-        <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
+    <div role="dialog" aria-modal="true" aria-label="Scan Table QR Code" className="fixed inset-0 z-50 bg-[#202124]/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white border border-[#E5E7EB] rounded-t-3xl sm:rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+        <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-400">
+            <div className="w-9 h-9 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center text-[#FC8019]">
               <QrCode className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-white">Scan Table QR Code</h3>
-              <p className="text-[11px] text-zinc-400">Instant contactless pure-veg dine-in ordering</p>
+              <h3 className="text-sm font-bold text-[#202124]">Scan Table QR Code</h3>
+              <p className="text-[11px] text-[#686B78]">Instant contactless pure-veg dine-in ordering</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800"
+            className="p-2 rounded-xl text-[#686B78] hover:text-[#202124] hover:bg-[#F7F8FA]"
             aria-label="Close scanner"
           >
             <X className="w-4 h-4" />
@@ -183,7 +183,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="relative aspect-square rounded-2xl bg-zinc-950 border border-zinc-800 overflow-hidden flex items-center justify-center">
+          <div className="relative aspect-square rounded-2xl bg-[#FFF9F3] border border-[#E5E7EB] overflow-hidden flex items-center justify-center">
             <video
               ref={videoRef}
               playsInline
@@ -194,20 +194,20 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
 
             {cameraStatus === 'scanning' && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="w-52 h-52 rounded-2xl border-2 border-orange-400/90 shadow-[0_0_0_9999px_rgba(9,9,11,0.45)]" />
+                <div className="w-52 h-52 rounded-2xl border-2 border-[#FC8019] shadow-[0_0_0_9999px_rgba(32,33,36,0.45)]" />
               </div>
             )}
 
             {cameraStatus !== 'scanning' && (
               <div className="p-6 text-center space-y-3">
-                <div className="w-12 h-12 rounded-2xl bg-zinc-900 border border-zinc-800 mx-auto flex items-center justify-center text-zinc-400">
+                <div className="w-12 h-12 rounded-2xl bg-white border border-[#E5E7EB] shadow-xs mx-auto flex items-center justify-center text-[#FC8019]">
                   <Camera className="w-6 h-6" />
                 </div>
-                <p className="text-xs text-zinc-300 leading-relaxed">{statusMessage}</p>
+                <p className="text-xs text-[#686B78] leading-relaxed">{statusMessage}</p>
                 <button
                   type="button"
                   onClick={onFallbackManual}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white font-semibold text-xs shadow-xs"
                 >
                   <Search className="w-3.5 h-3.5" /> Find Restaurant Manually
                 </button>
@@ -216,7 +216,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
           </div>
 
           {scanError && (
-            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs text-center">
+            <div className="p-2.5 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-[#D92D20] text-xs text-center font-medium">
               {scanError}
             </div>
           )}
@@ -228,12 +228,12 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
               if (target) {
                 onDetected(target);
               } else {
-                setScanError('Please enter a valid RestaurantOS table QR link (e.g. /r/saffron-ember/table/T01?qr=...).');
+                setScanError('Please enter a valid EasyDine table QR link (e.g. /r/saffron-ember/table/T01?qr=...).');
               }
             }}
-            className="space-y-2 pt-2 border-t border-zinc-800"
+            className="space-y-2 pt-3 border-t border-[#E5E7EB]"
           >
-            <label className="block text-[11px] font-medium text-zinc-400">
+            <label className="block text-[11px] font-semibold text-[#686B78]">
               Or paste table QR link
             </label>
             <div className="flex gap-2">
@@ -242,11 +242,11 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
                 value={manualQrUrl}
                 onChange={(e) => setManualQrUrl(e.target.value)}
                 placeholder="/r/saffron-ember/table/T01?qr=..."
-                className="flex-1 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-600"
+                className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-xs text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019]"
               />
               <button
                 type="submit"
-                className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white shrink-0"
+                className="px-4 py-2 rounded-xl bg-[#202124] hover:bg-[#32343a] text-xs font-semibold text-white shrink-0"
               >
                 Open
               </button>

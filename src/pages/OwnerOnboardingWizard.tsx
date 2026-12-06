@@ -7,9 +7,9 @@ import {
   CheckCircle2,
   CreditCard,
   Edit2,
-  Flame,
   Globe,
   Image as ImageIcon,
+  LogOut,
   Palette,
   Plus,
   Receipt,
@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { StaffManagementPanel, type StaffInvitation, type StaffMember, type StaffSection } from '../components/owner/StaffManagementPanel';
+import { BrandLogo } from '../components/ui/BrandLogo';
+import { EdBadge, EdButton, EdCard, EdSkeleton } from '../components/ui/Primitives';
 import { apiFetch, uploadManagedImage } from '../lib/api';
 import { VEGETARIAN_CUISINES, VEGETARIAN_DIETARY_TAGS, VEGETARIAN_RESTAURANT_TYPES } from '../lib/vegetarian';
 
@@ -34,12 +36,12 @@ interface OwnerOnboardingWizardProps {
 
 const STEPS = [
   { id: 1, title: 'Restaurant Info', icon: Store },
-  { id: 2, title: 'Restaurant Type', icon: Utensils },
-  { id: 3, title: 'Tax & Business', icon: Receipt },
-  { id: 4, title: 'Menu & Branding', icon: Palette },
+  { id: 2, title: 'Pure Veg Type', icon: Utensils },
+  { id: 3, title: 'Tax & Billing', icon: Receipt },
+  { id: 4, title: 'Menu & Theme', icon: Palette },
   { id: 5, title: 'Payments & Wi-Fi', icon: CreditCard },
   { id: 6, title: 'Languages', icon: Globe },
-  { id: 7, title: 'Food Categories', icon: Tag },
+  { id: 7, title: 'Categories', icon: Tag },
   { id: 8, title: 'Staff Setup', icon: Users },
 ];
 
@@ -61,6 +63,9 @@ const CURRENCY_OPTIONS = [
   { code: 'GBP', symbol: '£', label: 'GBP (£) British Pound' },
   { code: 'AED', symbol: 'AED ', label: 'AED UAE Dirham' },
 ];
+
+const inputCls =
+  'w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019] focus:ring-2 focus:ring-[#FC8019]/15';
 
 export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboardingWizardProps) {
   const [step, setStep] = useState(1);
@@ -88,9 +93,9 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
     taxInclusive: false,
     serviceChargeRate: 0,
     billingPrefs: { autoGenerateBill: false, printHeader: '', showGstBreakdown: true },
-    primaryColor: '#f97316',
-    secondaryColor: '#f59e0b',
-    themeMode: 'dark',
+    primaryColor: '#FC8019',
+    secondaryColor: '#C45100',
+    themeMode: 'light',
     menuAppearance: 'cards',
     showFoodImages: true,
     paymentMethods: ['CASH', 'UPI', 'CARD', 'RAZORPAY'] as string[],
@@ -160,9 +165,9 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
             printHeader: billing.printHeader || '',
             showGstBreakdown: billing.showGstBreakdown !== false,
           },
-          primaryColor: r.primary_color || '#f97316',
-          secondaryColor: r.secondary_color || '#f59e0b',
-          themeMode: r.theme_mode || 'dark',
+          primaryColor: r.primary_color || '#FC8019',
+          secondaryColor: r.secondary_color || '#C45100',
+          themeMode: r.theme_mode || 'light',
           menuAppearance: r.menu_appearance || 'cards',
           showFoodImages: r.show_food_images !== 0,
           paymentMethods: s ? JSON.parse(s.payment_methods_json || '["CASH","UPI"]') : ['CASH', 'UPI'],
@@ -285,50 +290,44 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-400 text-sm">
-        Loading Restaurant Setup Wizard...
+      <div className="min-h-screen bg-[#F7F8FA] p-6 max-w-4xl mx-auto space-y-4">
+        <EdSkeleton className="h-16" />
+        <EdSkeleton className="h-96" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 pb-16">
+    <div className="min-h-screen bg-[#F7F8FA] text-[#202124] pb-16">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800 bg-[#09090b]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-orange-500 flex items-center justify-center text-zinc-950">
-              <Flame className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="font-bold text-white text-sm sm:text-base">Restaurant Setup Wizard</div>
-              <div className="text-[11px] text-zinc-400">
-                {form.name || 'Your Restaurant'} · Step {step} of {STEPS.length} ({user.name})
-              </div>
-            </div>
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogo
+              size="sm"
+              subtitle={`${form.name || 'Restaurant Setup'} · Step ${step} of ${STEPS.length} (${user.name})`}
+            />
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => saveProgress(step, true)}
-              className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-300"
-            >
+          <div className="flex items-center gap-2 shrink-0">
+            <EdButton variant="outline" size="sm" onClick={() => saveProgress(step, true)}>
               Skip to Dashboard
-            </button>
+            </EdButton>
             <button
               type="button"
               onClick={onLogout}
-              className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-rose-400"
+              className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#D92D20] hover:bg-[#FEF2F2]"
+              title="Sign Out"
+              aria-label="Sign Out"
             >
-              Sign Out
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Step Progress Indicator */}
-        <div className="border-t border-zinc-900 bg-zinc-950/80">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto">
+        <div className="border-t border-[#E5E7EB] bg-[#FFF9F3]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
             {STEPS.map((s) => {
               const Icon = s.icon;
               const active = step === s.id;
@@ -338,12 +337,12 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   key={s.id}
                   type="button"
                   onClick={() => setStep(s.id)}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border transition-colors ${
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-orange-500 text-zinc-950 border-orange-400'
+                      ? 'bg-[#FC8019] text-white border-[#FC8019] shadow-xs'
                       : done
-                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                      : 'bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-white'
+                      ? 'bg-[#ECFDF5] text-[#15803D] border-[#16803C]/25'
+                      : 'bg-white text-[#686B78] border-[#E5E7EB] hover:text-[#202124]'
                   }`}
                 >
                   {done ? <Check className="w-3.5 h-3.5" /> : <Icon className="w-3.5 h-3.5" />}
@@ -357,181 +356,124 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 space-y-6">
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
         {toast && (
-          <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs">
+          <div role="status" className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-xs font-semibold">
             {toast}
           </div>
         )}
 
         {/* STEP 1: RESTAURANT INFORMATION */}
         {step === 1 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 1: Restaurant Information</h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <EdBadge tone="orange">Step 1 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Restaurant Information</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
                 Configure your restaurant identity, contact details, hours, logo, and cover image.
               </p>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Restaurant Name</label>
-                <input
-                  required
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Name *</label>
+                <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Business Email</label>
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Business Email</label>
+                <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Phone Number</label>
-                <input
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="+91 79 4008 9210"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Phone Number *</label>
+                <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 79 4008 9210" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Opening Hours</label>
-                <input
-                  value={form.openingHours}
-                  onChange={(e) => setForm({ ...form, openingHours: e.target.value })}
-                  placeholder="11:00 AM - 11:00 PM"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Opening Hours</label>
+                <input value={form.openingHours} onChange={(e) => setForm({ ...form, openingHours: e.target.value })} placeholder="11:00 AM - 11:00 PM" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Currency</label>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Currency</label>
                 <select
                   value={form.currency}
                   onChange={(e) => {
                     const c = CURRENCY_OPTIONS.find((x) => x.code === e.target.value);
                     setForm({ ...form, currency: e.target.value, currencySymbol: c?.symbol || '₹' });
                   }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+                  className={inputCls}
                 >
                   {CURRENCY_OPTIONS.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
+                    <option key={c.code} value={c.code}>{c.label}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Restaurant Type (Quick Select)</label>
-                <select
-                  value={form.restaurantType}
-                  onChange={(e) => setForm({ ...form, restaurantType: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                >
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Type (Quick Select)</label>
+                <select value={form.restaurantType} onChange={(e) => setForm({ ...form, restaurantType: e.target.value })} className={inputCls}>
                   {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
-                    <option key={rt.code} value={rt.code}>
-                      {rt.label}
-                    </option>
+                    <option key={rt.code} value={rt.code}>{rt.label}</option>
                   ))}
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs text-zinc-400 mb-1">Restaurant Address</label>
-                <input
-                  value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                  placeholder="Street, Area, City, PIN"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Address *</label>
+                <input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street, Area, City, PIN" className={inputCls} />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-xs text-zinc-400 mb-1">Restaurant Description / Tagline</label>
-                <textarea
-                  rows={2}
-                  value={form.tagline}
-                  onChange={(e) => setForm({ ...form, tagline: e.target.value })}
-                  placeholder="Describe your cuisine, ambiance, and specialties..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Description / Tagline</label>
+                <textarea rows={2} value={form.tagline} onChange={(e) => setForm({ ...form, tagline: e.target.value })} placeholder="Describe your cuisine, ambiance, and specialties..." className={inputCls} />
               </div>
             </div>
 
             {/* Logo & Cover Uploads */}
-            <div className="grid sm:grid-cols-2 gap-4 pt-2 border-t border-zinc-800">
-              <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3">
+            <div className="grid sm:grid-cols-2 gap-4 pt-4 border-t border-[#E5E7EB]">
+              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                    <ImageIcon className="w-4 h-4 text-orange-400" /> Restaurant Logo
+                  <span className="text-xs font-bold text-[#202124] flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-[#FC8019]" /> Restaurant Logo
                   </span>
-                  <label className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] font-semibold text-orange-300 cursor-pointer flex items-center gap-1">
+                  <label className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer flex items-center gap-1 hover:border-[#FC8019]">
                     <Upload className="w-3 h-3" /> Upload File
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleImageUpload('logoUrl', e.target.files?.[0])}
-                    />
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload('logoUrl', e.target.files?.[0])} />
                   </label>
                 </div>
                 {form.logoUrl && (
-                  <img src={form.logoUrl} alt="Logo preview" className="w-16 h-16 rounded-xl object-cover border border-zinc-800" />
+                  <img src={form.logoUrl} alt="Logo preview" className="w-16 h-16 rounded-xl object-cover border border-[#E5E7EB] bg-white" />
                 )}
-                <input
-                  value={form.logoUrl}
-                  onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-                  placeholder="Or paste logo URL..."
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white"
-                />
+                <input value={form.logoUrl} onChange={(e) => setForm({ ...form, logoUrl: e.target.value })} placeholder="Or paste logo URL..." className={inputCls} />
               </div>
 
-              <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3">
+              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-                    <ImageIcon className="w-4 h-4 text-orange-400" /> Cover Image
+                  <span className="text-xs font-bold text-[#202124] flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-[#FC8019]" /> Cover Image
                   </span>
-                  <label className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] font-semibold text-orange-300 cursor-pointer flex items-center gap-1">
+                  <label className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer flex items-center gap-1 hover:border-[#FC8019]">
                     <Upload className="w-3 h-3" /> Upload File
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleImageUpload('coverImageUrl', e.target.files?.[0])}
-                    />
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload('coverImageUrl', e.target.files?.[0])} />
                   </label>
                 </div>
                 {form.coverImageUrl && (
-                  <img src={form.coverImageUrl} alt="Cover preview" className="w-full h-20 rounded-xl object-cover border border-zinc-800" />
+                  <img src={form.coverImageUrl} alt="Cover preview" className="w-full h-24 rounded-xl object-cover border border-[#E5E7EB]" />
                 )}
-                <input
-                  value={form.coverImageUrl}
-                  onChange={(e) => setForm({ ...form, coverImageUrl: e.target.value })}
-                  placeholder="Or paste cover image URL..."
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white"
-                />
+                <input value={form.coverImageUrl} onChange={(e) => setForm({ ...form, coverImageUrl: e.target.value })} placeholder="Or paste cover image URL..." className={inputCls} />
               </div>
             </div>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 2: RESTAURANT TYPE & CATEGORY */}
         {step === 2 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 2: Pure Vegetarian Restaurant Type &amp; Cuisine</h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                RestaurantOS is exclusively for 100% vegetarian dine-in kitchens and hospitality venues.
+              <EdBadge tone="green">Step 2 of 8 · Pure Vegetarian Only</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Pure Vegetarian Restaurant Type &amp; Cuisine</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
+                EasyDine is exclusively for 100% vegetarian dine-in kitchens and hospitality venues.
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-2.5">Select Vegetarian Business Type</label>
+              <label className="block text-xs font-bold text-[#202124] mb-2.5">Select Vegetarian Business Type</label>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {VEGETARIAN_RESTAURANT_TYPES.map((rt) => {
                   const selected = form.restaurantType === rt.code;
@@ -540,75 +482,71 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       key={rt.code}
                       type="button"
                       onClick={() => setForm({ ...form, restaurantType: rt.code })}
-                      className={`p-4 rounded-2xl border text-left transition-all ${
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
                         selected
-                          ? 'bg-orange-500/15 border-orange-500 text-white'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                          ? 'bg-[#FFF3E8] border-[#FC8019] text-[#202124]'
+                          : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#202124] hover:border-[#FC8019]/40'
                       }`}
                     >
                       <div className="font-bold text-sm">{rt.label}</div>
-                      <div className="text-[11px] text-zinc-400 mt-1">{rt.desc}</div>
+                      <div className="text-[11px] text-[#686B78] mt-1">{rt.desc}</div>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="pt-4 border-t border-zinc-800 space-y-3">
-              <label className="block text-xs font-semibold text-zinc-300">Primary Vegetarian Cuisine / Category</label>
+            <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
+              <label className="block text-xs font-bold text-[#202124]">Primary Vegetarian Cuisine / Category</label>
               <div className="flex flex-wrap gap-2">
                 {VEGETARIAN_CUISINES.map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setForm({ ...form, foodCategory: cat })}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold border ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
                       form.foodCategory === cat
-                        ? 'bg-orange-500 border-orange-400 text-zinc-950'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                        ? 'bg-[#FC8019] border-[#FC8019] text-white'
+                        : 'bg-white border-[#E5E7EB] text-[#686B78]'
                     }`}
                   >
                     {cat}
                   </button>
                 ))}
               </div>
-              <input
-                value={form.foodCategory}
-                onChange={(e) => setForm({ ...form, foodCategory: e.target.value })}
-                placeholder="Or type a custom vegetarian cuisine..."
-                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-              />
+              <input value={form.foodCategory} onChange={(e) => setForm({ ...form, foodCategory: e.target.value })} placeholder="Or type a custom vegetarian cuisine..." className={inputCls} />
             </div>
 
-            <label className="flex items-start gap-3 p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 cursor-pointer">
+            <label className="flex items-start gap-3 p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
               <input
                 type="checkbox"
                 checked={form.vegetarianConfirmed}
                 onChange={(e) => setForm({ ...form, vegetarianConfirmed: e.target.checked })}
-                className="mt-0.5 accent-emerald-500 w-4 h-4 shrink-0"
+                className="mt-0.5 accent-[#16803C] w-4 h-4 shrink-0"
               />
-              <span className="text-xs text-emerald-100 leading-relaxed">
-                <strong className="block text-emerald-300 mb-0.5">Mandatory Pure-Vegetarian Confirmation</strong>
+              <span className="text-xs text-[#202124] leading-relaxed">
+                <strong className="block text-[#15803D] mb-0.5">Mandatory Pure-Vegetarian Confirmation</strong>
                 I confirm that my restaurant serves exclusively vegetarian food, including no meat, fish, seafood, or eggs.
               </span>
             </label>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 3: TAX AND BUSINESS SETTINGS */}
         {step === 3 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 3: Tax &amp; Business Settings</h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <EdBadge tone="orange">Step 3 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Tax &amp; Business Settings</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
                 Configure optional GST registration, tax rates, service charges, currency, and billing preferences.
               </p>
             </div>
 
-            <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-4">
+            <label className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between gap-4 cursor-pointer">
               <div>
-                <div className="text-sm font-bold text-white">GST Registered Business</div>
-                <div className="text-xs text-zinc-400">Optional — leave off if GST registration does not apply to your business.</div>
+                <div className="text-sm font-bold text-[#202124]">GST Registered Business</div>
+                <div className="text-xs text-[#686B78]">Optional — leave off if GST registration does not apply to your business.</div>
               </div>
               <input
                 type="checkbox"
@@ -620,195 +558,143 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     taxRate: e.target.checked ? form.taxRate || 5 : 0,
                   })
                 }
-                className="w-5 h-5 accent-orange-500"
+                className="w-5 h-5 accent-[#FC8019]"
               />
-            </div>
+            </label>
 
             <div className="grid sm:grid-cols-2 gap-4">
               {form.gstRegistered && (
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">GST Number (GSTIN)</label>
-                  <input
-                    value={form.gstNumber}
-                    onChange={(e) => setForm({ ...form, gstNumber: e.target.value.toUpperCase() })}
-                    placeholder="24AABCS1429B1ZS"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-                  />
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">GST Number (GSTIN)</label>
+                  <input value={form.gstNumber} onChange={(e) => setForm({ ...form, gstNumber: e.target.value.toUpperCase() })} placeholder="24AABCS1429B1ZS" className={`${inputCls} font-mono`} />
                 </div>
               )}
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Tax Percentage (%)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={30}
-                  step={0.5}
-                  value={form.taxRate}
-                  onChange={(e) => setForm({ ...form, taxRate: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Tax Percentage (%)</label>
+                <input type="number" min={0} max={30} step={0.5} value={form.taxRate} onChange={(e) => setForm({ ...form, taxRate: Number(e.target.value) })} className={`${inputCls} font-mono`} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Service Charge (%)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={25}
-                  step={0.5}
-                  value={form.serviceChargeRate}
-                  onChange={(e) => setForm({ ...form, serviceChargeRate: Number(e.target.value) })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Service Charge (%)</label>
+                <input type="number" min={0} max={25} step={0.5} value={form.serviceChargeRate} onChange={(e) => setForm({ ...form, serviceChargeRate: Number(e.target.value) })} className={`${inputCls} font-mono`} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Currency</label>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Currency</label>
                 <select
                   value={form.currency}
                   onChange={(e) => {
                     const c = CURRENCY_OPTIONS.find((x) => x.code === e.target.value);
                     setForm({ ...form, currency: e.target.value, currencySymbol: c?.symbol || '₹' });
                   }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+                  className={inputCls}
                 >
                   {CURRENCY_OPTIONS.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
+                    <option key={c.code} value={c.code}>{c.label}</option>
                   ))}
                 </select>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-zinc-800 space-y-3">
-              <div className="text-xs font-semibold text-zinc-300">Billing Preferences</div>
+            <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
+              <div className="text-xs font-bold text-[#202124]">Billing Preferences</div>
               <div className="grid sm:grid-cols-2 gap-3 text-xs">
-                <label className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-                  <span>Prices include tax (Tax Inclusive)</span>
-                  <input
-                    type="checkbox"
-                    checked={form.taxInclusive}
-                    onChange={(e) => setForm({ ...form, taxInclusive: e.target.checked })}
-                    className="accent-orange-500"
-                  />
+                <label className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between cursor-pointer">
+                  <span className="font-medium text-[#202124]">Prices include tax (Tax Inclusive)</span>
+                  <input type="checkbox" checked={form.taxInclusive} onChange={(e) => setForm({ ...form, taxInclusive: e.target.checked })} className="accent-[#FC8019]" />
                 </label>
-                <label className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-                  <span>Show itemized GST on receipts</span>
+                <label className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between cursor-pointer">
+                  <span className="font-medium text-[#202124]">Show itemized GST on receipts</span>
                   <input
                     type="checkbox"
                     checked={form.billingPrefs.showGstBreakdown}
-                    onChange={(e) =>
-                      setForm({ ...form, billingPrefs: { ...form.billingPrefs, showGstBreakdown: e.target.checked } })
-                    }
-                    className="accent-orange-500"
+                    onChange={(e) => setForm({ ...form, billingPrefs: { ...form.billingPrefs, showGstBreakdown: e.target.checked } })}
+                    className="accent-[#FC8019]"
                   />
                 </label>
               </div>
             </div>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 4: MENU APPEARANCE AND BRANDING */}
         {step === 4 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 4: Menu Appearance &amp; Branding</h2>
-              <p className="text-xs text-zinc-400 mt-1">Customize how your customer-facing QR menu looks and feels.</p>
+              <EdBadge tone="orange">Step 4 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Menu Appearance &amp; Branding</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">Customize your restaurant-specific theme colors and customer menu layout.</p>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-4">
-              <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3">
-                <label className="block text-xs font-semibold text-zinc-300">Primary Brand Color</label>
+              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-3">
+                <label className="block text-xs font-bold text-[#202124]">Primary Brand Color</label>
                 <div className="flex items-center gap-3">
-                  <input
-                    type="color"
-                    value={form.primaryColor}
-                    onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
-                    className="w-12 h-10 rounded-lg bg-transparent cursor-pointer"
-                  />
-                  <input
-                    value={form.primaryColor}
-                    onChange={(e) => setForm({ ...form, primaryColor: e.target.value })}
-                    className="flex-1 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
-                  />
+                  <input type="color" value={form.primaryColor} onChange={(e) => setForm({ ...form, primaryColor: e.target.value })} className="w-12 h-10 rounded-lg bg-transparent cursor-pointer" />
+                  <input value={form.primaryColor} onChange={(e) => setForm({ ...form, primaryColor: e.target.value })} className={`${inputCls} font-mono`} />
                 </div>
                 <div className="flex gap-2">
-                  {['#f97316', '#ef4444', '#10b981', '#0ea5e9', '#a855f7'].map((col) => (
+                  {['#FC8019', '#16803C', '#0EA5E9', '#8B5CF6', '#D92D20'].map((col) => (
                     <button
                       key={col}
                       type="button"
                       onClick={() => setForm({ ...form, primaryColor: col })}
                       style={{ backgroundColor: col }}
-                      className="w-7 h-7 rounded-full border-2 border-white/20"
+                      aria-label={`Select color ${col}`}
+                      className="w-7 h-7 rounded-full border-2 border-white shadow-xs cursor-pointer"
                     />
                   ))}
                 </div>
               </div>
 
-              <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-3">
-                <label className="block text-xs font-semibold text-zinc-300">Secondary Accent Color</label>
+              <div className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-3">
+                <label className="block text-xs font-bold text-[#202124]">Secondary Accent Color</label>
                 <div className="flex items-center gap-3">
-                  <input
-                    type="color"
-                    value={form.secondaryColor}
-                    onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
-                    className="w-12 h-10 rounded-lg bg-transparent cursor-pointer"
-                  />
-                  <input
-                    value={form.secondaryColor}
-                    onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })}
-                    className="flex-1 px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-mono text-white"
-                  />
+                  <input type="color" value={form.secondaryColor} onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })} className="w-12 h-10 rounded-lg bg-transparent cursor-pointer" />
+                  <input value={form.secondaryColor} onChange={(e) => setForm({ ...form, secondaryColor: e.target.value })} className={`${inputCls} font-mono`} />
                 </div>
               </div>
             </div>
 
             <div className="grid sm:grid-cols-3 gap-4">
               {[
-                { id: 'cards', label: 'Photo Cards', desc: 'Rich cards with dish photos & badges' },
-                { id: 'grid', label: 'Compact Grid', desc: 'Higher density 3-column menu grid' },
+                { id: 'cards', label: 'Photo Cards', desc: 'Rich food cards with photos & dietary badges' },
+                { id: 'grid', label: 'Compact Grid', desc: 'Higher density multi-column menu grid' },
                 { id: 'list', label: 'Classic List', desc: 'Fast-scan horizontal dish rows' },
               ].map((layout) => (
                 <button
                   key={layout.id}
                   type="button"
                   onClick={() => setForm({ ...form, menuAppearance: layout.id })}
-                  className={`p-4 rounded-2xl border text-left ${
-                    form.menuAppearance === layout.id
-                      ? 'bg-orange-500/15 border-orange-500 text-white'
-                      : 'bg-zinc-950 border-zinc-800 text-zinc-300'
+                  className={`p-4 rounded-2xl border text-left cursor-pointer ${
+                    form.menuAppearance === layout.id ? 'bg-[#FFF3E8] border-[#FC8019] text-[#202124]' : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#202124]'
                   }`}
                 >
                   <div className="text-sm font-bold">{layout.label}</div>
-                  <div className="text-[11px] text-zinc-400 mt-1">{layout.desc}</div>
+                  <div className="text-[11px] text-[#686B78] mt-1">{layout.desc}</div>
                 </button>
               ))}
             </div>
 
-            <label className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 flex items-center justify-between text-sm">
+            <label className="p-4 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between text-sm cursor-pointer">
               <div>
-                <div className="font-bold text-white">Display Food Images on Customer Menu</div>
-                <div className="text-xs text-zinc-400">Show dish photography &amp; visual icons in the menu grid</div>
+                <div className="font-bold text-[#202124]">Display Food Images on Customer Menu</div>
+                <div className="text-xs text-[#686B78]">Show dish photography &amp; visual icons in the menu</div>
               </div>
-              <input
-                type="checkbox"
-                checked={form.showFoodImages}
-                onChange={(e) => setForm({ ...form, showFoodImages: e.target.checked })}
-                className="w-5 h-5 accent-orange-500"
-              />
+              <input type="checkbox" checked={form.showFoodImages} onChange={(e) => setForm({ ...form, showFoodImages: e.target.checked })} className="w-5 h-5 accent-[#FC8019]" />
             </label>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 5: PAYMENT AND OTHER SETTINGS */}
         {step === 5 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 5: Payment, Wi-Fi &amp; Notifications</h2>
-              <p className="text-xs text-zinc-400 mt-1">Configure accepted payment modes, guest Wi-Fi, and staff notification channels.</p>
+              <EdBadge tone="orange">Step 5 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Payment, Wi-Fi &amp; Notifications</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">Configure accepted payment modes, guest Wi-Fi, and staff notification channels.</p>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-2">Accepted Payment Methods</label>
+              <label className="block text-xs font-bold text-[#202124] mb-2">Accepted Payment Methods</label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
                   { code: 'CASH', label: 'Cash at Table / Desk' },
@@ -824,15 +710,11 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       onClick={() =>
                         setForm((p) => ({
                           ...p,
-                          paymentMethods: enabled
-                            ? p.paymentMethods.filter((x) => x !== pm.code)
-                            : [...p.paymentMethods, pm.code],
+                          paymentMethods: enabled ? p.paymentMethods.filter((x) => x !== pm.code) : [...p.paymentMethods, pm.code],
                         }))
                       }
-                      className={`p-3.5 rounded-2xl border text-left text-xs font-semibold ${
-                        enabled
-                          ? 'bg-orange-500/15 border-orange-500 text-white'
-                          : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                      className={`p-3.5 rounded-2xl border text-left text-xs font-bold cursor-pointer ${
+                        enabled ? 'bg-[#FFF3E8] border-[#FC8019] text-[#C45100]' : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#686B78]'
                       }`}
                     >
                       {pm.label}
@@ -844,74 +726,48 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Merchant UPI ID (Optional)</label>
-                <input
-                  value={form.upiId}
-                  onChange={(e) => setForm({ ...form, upiId: e.target.value })}
-                  placeholder="restaurant@okicici"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Merchant UPI ID (Optional)</label>
+                <input value={form.upiId} onChange={(e) => setForm({ ...form, upiId: e.target.value })} placeholder="restaurant@okicici" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Razorpay Key ID (Optional)</label>
-                <input
-                  value={form.razorpayKeyId}
-                  onChange={(e) => setForm({ ...form, razorpayKeyId: e.target.value })}
-                  placeholder="rzp_live_..."
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-mono text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Razorpay Key ID (Optional)</label>
+                <input value={form.razorpayKeyId} onChange={(e) => setForm({ ...form, razorpayKeyId: e.target.value })} placeholder="rzp_test_..." className={`${inputCls} font-mono`} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Guest Wi-Fi Network Name (SSID)</label>
-                <input
-                  value={form.wifiSsid}
-                  onChange={(e) => setForm({ ...form, wifiSsid: e.target.value })}
-                  placeholder="MyRestaurant_5G"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Guest Wi-Fi Network Name (SSID)</label>
+                <input value={form.wifiSsid} onChange={(e) => setForm({ ...form, wifiSsid: e.target.value })} placeholder="MyRestaurant_5G" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Guest Wi-Fi Password</label>
-                <input
-                  value={form.wifiPassword}
-                  onChange={(e) => setForm({ ...form, wifiPassword: e.target.value })}
-                  placeholder="Guest password"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Guest Wi-Fi Password</label>
+                <input value={form.wifiPassword} onChange={(e) => setForm({ ...form, wifiPassword: e.target.value })} placeholder="Guest password" className={inputCls} />
               </div>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3 text-xs">
-              <label className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-                <span>Show Wi-Fi Password to Guests on QR Menu</span>
-                <input
-                  type="checkbox"
-                  checked={form.wifiVisible}
-                  onChange={(e) => setForm({ ...form, wifiVisible: e.target.checked })}
-                  className="accent-orange-500"
-                />
+              <label className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between cursor-pointer">
+                <span className="font-medium text-[#202124]">Show Wi-Fi Password to Guests on QR Menu</span>
+                <input type="checkbox" checked={form.wifiVisible} onChange={(e) => setForm({ ...form, wifiVisible: e.target.checked })} className="accent-[#FC8019]" />
               </label>
-              <label className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between">
-                <span>In-App Real-Time Order Alerts</span>
+              <label className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between cursor-pointer">
+                <span className="font-medium text-[#202124]">In-App Real-Time Order Alerts</span>
                 <input
                   type="checkbox"
                   checked={form.notificationPrefs.inApp}
-                  onChange={(e) =>
-                    setForm({ ...form, notificationPrefs: { ...form.notificationPrefs, inApp: e.target.checked } })
-                  }
-                  className="accent-orange-500"
+                  onChange={(e) => setForm({ ...form, notificationPrefs: { ...form.notificationPrefs, inApp: e.target.checked } })}
+                  className="accent-[#FC8019]"
                 />
               </label>
             </div>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 6: CUSTOMER LANGUAGES */}
         {step === 6 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 6: Customer Menu Languages</h2>
-              <p className="text-xs text-zinc-400 mt-1">
+              <EdBadge tone="orange">Step 6 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Customer Menu Languages</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
                 Choose which languages customers can switch between on your restaurant QR menu.
               </p>
             </div>
@@ -931,43 +787,39 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       if (enabled && form.enabledLanguages.length === 1) return;
                       setForm((p) => ({
                         ...p,
-                        enabledLanguages: enabled
-                          ? p.enabledLanguages.filter((x) => x !== l.code)
-                          : [...p.enabledLanguages, l.code],
+                        enabledLanguages: enabled ? p.enabledLanguages.filter((x) => x !== l.code) : [...p.enabledLanguages, l.code],
                       }));
                     }}
-                    className={`p-5 rounded-2xl border text-left space-y-2 transition-colors ${
-                      enabled
-                        ? 'bg-orange-500/15 border-orange-500 text-white'
-                        : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                    className={`p-5 rounded-2xl border text-left space-y-2 transition-colors cursor-pointer ${
+                      enabled ? 'bg-[#FFF3E8] border-[#FC8019] text-[#202124]' : 'bg-[#F9FAFB] border-[#E5E7EB] text-[#686B78]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-base font-bold">{l.native}</span>
-                      {enabled && <CheckCircle2 className="w-4 h-4 text-orange-400" />}
+                      <span className="text-base font-bold text-[#202124]">{l.native}</span>
+                      {enabled && <CheckCircle2 className="w-4 h-4 text-[#FC8019]" />}
                     </div>
-                    <div className="text-xs text-zinc-400">{l.name}</div>
-                    <div className="text-[11px] text-zinc-300 pt-1">{l.sample}</div>
+                    <div className="text-xs text-[#686B78]">{l.name}</div>
+                    <div className="text-[11px] text-[#202124] pt-1">{l.sample}</div>
                   </button>
                 );
               })}
             </div>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 7: FOOD CATEGORIES */}
         {step === 7 && (
-          <section className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 sm:p-8 space-y-6">
+          <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Step 7: Food Categories</h2>
-              <p className="text-xs text-zinc-400 mt-1">
-                Create, edit, delete, and reorder your menu categories. Optionally add suggested categories or create your own.
+              <EdBadge tone="orange">Step 7 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Food Categories</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
+                Create, edit, delete, and reorder your pure-vegetarian menu categories.
               </p>
             </div>
 
-            {/* Optional quick-add default categories */}
             <div className="space-y-2">
-              <div className="text-[11px] text-zinc-400">Optional quick-add categories (click to add):</div>
+              <div className="text-xs font-semibold text-[#686B78]">Quick-add suggested categories:</div>
               <div className="flex flex-wrap gap-2">
                 {SUGGESTED_FOOD_CATEGORIES.filter(
                   (sc) => !categories.some((c) => c.name.toLowerCase() === sc.name.toLowerCase())
@@ -976,75 +828,46 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     key={sc.name}
                     type="button"
                     onClick={() => addCategory(sc.name, sc.dietaryType)}
-                    className="px-3 py-1.5 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-xl bg-[#F9FAFB] hover:bg-[#FFF3E8] border border-[#E5E7EB] text-xs font-semibold text-[#202124] flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3 h-3 text-orange-400" /> {sc.name}
+                    <Plus className="w-3 h-3 text-[#FC8019]" /> {sc.name}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Custom Category Form */}
-            <div className="flex flex-wrap gap-3 items-end bg-zinc-950 border border-zinc-800 rounded-2xl p-4">
+            <div className="flex flex-wrap gap-3 items-end bg-[#F9FAFB] border border-[#E5E7EB] rounded-2xl p-4">
               <div className="flex-1 min-w-[200px]">
-                <label className="block text-[11px] text-zinc-400 mb-1">Custom Category Name</label>
-                <input
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="e.g. Kathiyawadi Specials"
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Custom Category Name</label>
+                <input value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="e.g. Kathiyawadi Specials" className={inputCls} />
               </div>
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Vegetarian Classification</label>
-                <select
-                  value={newCatDietary}
-                  onChange={(e) => setNewCatDietary(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white"
-                >
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Vegetarian Classification</label>
+                <select value={newCatDietary} onChange={(e) => setNewCatDietary(e.target.value)} className={inputCls}>
                   {VEGETARIAN_DIETARY_TAGS.map((tag) => (
-                    <option key={tag.code} value={tag.code}>
-                      {tag.label}
-                    </option>
+                    <option key={tag.code} value={tag.code}>{tag.label}</option>
                   ))}
                 </select>
               </div>
-              <button
-                type="button"
-                onClick={() => addCategory(newCatName, newCatDietary)}
-                className="px-4 py-2 rounded-xl bg-orange-500 text-zinc-950 font-bold text-xs flex items-center gap-1"
-              >
+              <EdButton type="button" onClick={() => addCategory(newCatName, newCatDietary)}>
                 <Plus className="w-3.5 h-3.5" /> Add Category
-              </button>
+              </EdButton>
             </div>
 
-            {/* Category List with Edit, Delete, Reorder */}
             <div className="space-y-2">
               {categories.map((cat, idx) => (
-                <div
-                  key={cat.id}
-                  className="p-3.5 rounded-2xl bg-zinc-950 border border-zinc-800 flex flex-wrap items-center justify-between gap-3"
-                >
+                <div key={cat.id} className="p-3.5 rounded-2xl bg-[#F9FAFB] border border-[#E5E7EB] flex flex-wrap items-center justify-between gap-3">
                   {editingCatId === cat.id ? (
                     <div className="flex flex-wrap items-center gap-2 flex-1">
-                      <input
-                        value={editingCatName}
-                        onChange={(e) => setEditingCatName(e.target.value)}
-                        className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-white"
-                      />
-                      <select
-                        value={editingCatDietary}
-                        onChange={(e) => setEditingCatDietary(e.target.value)}
-                        className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-white"
-                      >
+                      <input value={editingCatName} onChange={(e) => setEditingCatName(e.target.value)} className="px-3 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs text-[#202124]" />
+                      <select value={editingCatDietary} onChange={(e) => setEditingCatDietary(e.target.value)} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs text-[#202124]">
                         {VEGETARIAN_DIETARY_TAGS.map((tag) => (
-                          <option key={tag.code} value={tag.code}>
-                            {tag.label}
-                          </option>
+                          <option key={tag.code} value={tag.code}>{tag.label}</option>
                         ))}
                       </select>
-                      <button
-                        type="button"
+                      <EdButton
+                        size="sm"
+                        variant="success"
                         onClick={async () => {
                           await apiFetch(`/api/owner/categories/${cat.id}`, {
                             method: 'PATCH',
@@ -1054,17 +877,16 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                           await refreshCategories();
                           notify('Category updated');
                         }}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
                       >
                         Save
-                      </button>
+                      </EdButton>
                     </div>
                   ) : (
                     <div className="flex items-center gap-3">
-                      <span className="font-mono text-xs text-zinc-500 w-5">{idx + 1}.</span>
+                      <span className="font-mono text-xs text-[#686B78] w-5">{idx + 1}.</span>
                       <div>
-                        <div className="text-sm font-bold text-white">{cat.name}</div>
-                        <div className="text-[11px] text-emerald-400">
+                        <div className="text-sm font-bold text-[#202124]">{cat.name}</div>
+                        <div className="text-[11px] font-semibold text-[#15803D]">
                           {cat.dietary_type === 'BOTH' || cat.dietary_type === 'VEG' ? 'VEGETARIAN' : cat.dietary_type || 'VEGETARIAN'}
                         </div>
                       </div>
@@ -1072,22 +894,10 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   )}
 
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveCategory(idx, -1)}
-                      className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 disabled:opacity-30"
-                      title="Move Up"
-                    >
+                    <button type="button" disabled={idx === 0} onClick={() => moveCategory(idx, -1)} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Up">
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
-                    <button
-                      type="button"
-                      disabled={idx === categories.length - 1}
-                      onClick={() => moveCategory(idx, 1)}
-                      className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 disabled:opacity-30"
-                      title="Move Down"
-                    >
+                    <button type="button" disabled={idx === categories.length - 1} onClick={() => moveCategory(idx, 1)} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Down">
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                     <button
@@ -1097,7 +907,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                         setEditingCatName(cat.name);
                         setEditingCatDietary(cat.dietary_type === 'BOTH' || cat.dietary_type === 'NON_VEG' ? 'VEGETARIAN' : cat.dietary_type || 'VEGETARIAN');
                       }}
-                      className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white"
+                      className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
                       title="Edit Category"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
@@ -1109,7 +919,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                         await refreshCategories();
                         notify('Category removed');
                       }}
-                      className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-500 hover:text-rose-400"
+                      className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                       title="Delete Category"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -1118,18 +928,19 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 </div>
               ))}
             </div>
-          </section>
+          </EdCard>
         )}
 
         {/* STEP 8: STAFF SETUP */}
         {step === 8 && (
           <section className="space-y-4">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6">
-              <h2 className="text-xl font-bold text-white">Step 8: Staff &amp; Department Setup</h2>
-              <p className="text-xs text-zinc-400 mt-1">
+            <EdCard className="p-6">
+              <EdBadge tone="orange">Step 8 of 8</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Staff &amp; Department Setup</h2>
+              <p className="text-xs sm:text-sm text-[#686B78] mt-1">
                 Add your Managers, Cashiers, Waiters, Kitchen Staff, or custom departments and send invitations.
               </p>
-            </div>
+            </EdCard>
             <StaffManagementPanel
               staff={staff}
               sections={sections}
@@ -1141,37 +952,20 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
         )}
 
         {/* Wizard Navigation Footer */}
-        <div className="flex items-center justify-between pt-4 border-t border-zinc-800">
-          <button
-            type="button"
-            disabled={step === 1}
-            onClick={handleBack}
-            className="px-5 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 border border-zinc-800 text-xs font-semibold text-white flex items-center gap-2"
-          >
+        <div className="flex items-center justify-between pt-4 border-t border-[#E5E7EB]">
+          <EdButton variant="outline" disabled={step === 1} onClick={handleBack}>
             <ArrowLeft className="w-4 h-4" /> Previous Step
-          </button>
+          </EdButton>
 
-          <div className="flex items-center gap-3">
-            {step < 8 ? (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleNext}
-                className="px-6 py-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-zinc-950 font-bold text-xs flex items-center gap-2"
-              >
-                {saving ? 'Saving...' : 'Save & Continue'} <ArrowRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => saveProgress(8, true)}
-                className="px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-bold text-xs flex items-center gap-2"
-              >
-                <Sparkles className="w-4 h-4" /> {saving ? 'Finishing...' : 'Finish Setup & Open Owner Dashboard'}
-              </button>
-            )}
-          </div>
+          {step < 8 ? (
+            <EdButton disabled={saving} onClick={handleNext}>
+              {saving ? 'Saving...' : 'Save & Continue'} <ArrowRight className="w-4 h-4" />
+            </EdButton>
+          ) : (
+            <EdButton variant="success" disabled={saving} onClick={() => saveProgress(8, true)}>
+              <Sparkles className="w-4 h-4" /> {saving ? 'Finishing...' : 'Finish Setup & Open Owner Dashboard'}
+            </EdButton>
+          )}
         </div>
       </main>
     </div>

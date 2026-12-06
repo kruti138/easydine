@@ -1,0 +1,54 @@
+import express from 'express';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mountProductionAssets } from '../server/middleware/static-assets.ts';
+
+describe('production asset delivery', () => {
+  const app = express();
+  const filename = 'index-12345678.js';
+  const script = 'console.log("EasyDine");\n';
+  let dist: string;
+
+  beforeAll(async () => {
+    dist = await mkdtemp(path.join(tmpdir(), 'easydine-static-'));
+    await mkdir(path.join(dist, 'assets'));
+    await mkdir(path.join(dist, '.gzip', 'assets'), { recursive: true });
+    await Promise.all([
+      writeFile(path.join(dist, 'index.html'), '<!doctype html><title>EasyDine</title>'),
+      writeFile(path.join(dist, 'assets', filename), script),
+      writeFile(path.join(dist, '.gzip', 'assets', filename), gzipSync(script)),
+    ]);
+    mountProductionAssets(app, dist);
+  });
+
+  afterAll(async () => {
+    if (dist) await rm(dist, { recursive: true, force: true });
+  });
+
+  it('negotiates gzip with the original MIME type and immutable caching', async () => {
+    const compressed = await request(app).get('/assets/' + filename).set('Accept-Encoding', 'gzip').expect(200);
+    expect(compressed.headers['content-encoding']).toBe('gzip');
+    expect(compressed.headers.vary).toBe('Accept-Encoding');
+    expect(compressed.headers['content-type']).toMatch(/javascript/);
+    expect(compressed.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(compressed.text).toBe(script);
+    await request(app).get('/assets/' + filename).set('Accept-Encoding', 'gzip')
+      .set('If-None-Match', compressed.headers.etag).expect(304);
+
+    const identity = await request(app).get('/assets/' + filename).set('Accept-Encoding', 'gzip;q=0').expect(200);
+    expect(identity.headers['content-encoding']).toBeUndefined();
+    expect(identity.headers.vary).toBe('Accept-Encoding');
+    expect(identity.text).toBe(script);
+  });
+
+  it('revalidates SPA HTML and returns 404 for missing or private asset paths', async () => {
+    await request(app).get('/r/fixture/table/T01').expect('Cache-Control', 'no-cache').expect(200);
+    await request(app).get('/assets/missing-12345678.js').expect(404);
+    await request(app).get('/.gzip/assets/' + filename).expect(404);
+    await request(app).get('/api/private').expect(404);
+  });
+});

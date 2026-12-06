@@ -1,6 +1,9 @@
+import { splitBillAmounts } from '../lib/operations.ts';
+import { getOrCreateSessionBill } from '../services/session-billing.ts';
 import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { groupRowsBy } from '../db/group-rows.ts';
 import { getDb, withTransaction } from '../db/database.ts';
 import { authenticate, recordAuditLog, requireRole, resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
 import { dispatchNotification } from '../services/notification.ts';
@@ -23,37 +26,48 @@ router.get('/overview', async (req: AuthedRequest, res) => {
   const activeSessions = await db
     .prepare(
       `SELECT ts.id as table_session_id, ts.started_at, t.id as table_id, t.table_number, t.label, t.status as table_status,
-              (SELECT COALESCE(SUM(total_amount),0) FROM orders o WHERE o.table_session_id = ts.id AND o.status NOT IN ('REJECTED','CANCELLED')) as orders_total,
-              (SELECT COUNT(*) FROM orders o WHERE o.table_session_id = ts.id AND o.status NOT IN ('REJECTED','CANCELLED')) as orders_count
+              totals.orders_total, totals.orders_count
        FROM table_sessions ts
        JOIN tables t ON t.id = ts.table_id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(SUM(o.total_amount),0) as orders_total, COUNT(*) as orders_count
+         FROM orders o
+         WHERE o.table_session_id = ts.id AND o.status NOT IN ('REJECTED','CANCELLED')
+       ) totals
        WHERE ts.restaurant_id = ? AND ts.status = 'ACTIVE'
        ORDER BY t.table_number ASC`
     )
     .all(restaurantId);
 
-  const bills = await Promise.all((await db
-    .prepare(
-      `SELECT b.*, t.table_number, t.label as table_label
-       FROM bills b
-       JOIN tables t ON t.id = b.table_id
-       WHERE b.restaurant_id = ?
-       ORDER BY CASE b.status WHEN 'UNPAID' THEN 0 WHEN 'PARTIAL' THEN 1 ELSE 2 END, b.created_at DESC
-       LIMIT 50`
-    )
-    .all(restaurantId)).map(async (b: any) => ({
-      ...b,
-      splits: JSON.parse(b.splits_json || '[]'),
-      items: await db
-        .prepare(
-          `SELECT oi.item_name, oi.quantity, oi.unit_price, oi.total_price, oi.variant_name
-           FROM order_items oi
-           JOIN orders o ON o.id = oi.order_id
-           WHERE o.table_session_id = ? AND o.status NOT IN ('REJECTED','CANCELLED')`
-        )
-        .all(b.table_session_id),
-      payments: await db.prepare('SELECT * FROM payments WHERE bill_id = ? ORDER BY created_at DESC').all(b.id),
-    })));
+  const billRows = await db.prepare(`
+    SELECT b.*, t.table_number, t.label as table_label
+    FROM bills b
+    JOIN tables t ON t.id = b.table_id
+    WHERE b.restaurant_id = ?
+    ORDER BY CASE b.status WHEN 'UNPAID' THEN 0 WHEN 'PARTIAL' THEN 1 ELSE 2 END, b.created_at DESC
+    LIMIT 50
+  `).all(restaurantId);
+
+  const [billItems, billPayments] = billRows.length
+    ? await Promise.all([
+        db.prepare(`
+          SELECT o.table_session_id, oi.item_name, oi.quantity, oi.unit_price, oi.total_price, oi.variant_name
+          FROM order_items oi
+          JOIN orders o ON o.id = oi.order_id
+          WHERE o.table_session_id = ANY(?::text[]) AND o.status NOT IN ('REJECTED','CANCELLED')
+        `).all([...new Set(billRows.map((bill) => bill.table_session_id))]),
+        db.prepare('SELECT * FROM payments WHERE bill_id = ANY(?::text[]) ORDER BY created_at DESC')
+          .all(billRows.map((bill) => bill.id)),
+      ])
+    : [[], []];
+  const itemsBySession = groupRowsBy(billItems, (item) => item.table_session_id);
+  const paymentsByBill = groupRowsBy(billPayments, (payment) => payment.bill_id);
+  const bills = billRows.map((bill) => ({
+    ...bill,
+    splits: JSON.parse(bill.splits_json || '[]'),
+    items: (itemsBySession.get(bill.table_session_id) ?? []).map(({ table_session_id, ...item }) => item),
+    payments: paymentsByBill.get(bill.id) ?? [],
+  }));
 
   const payments = await db
     .prepare(
@@ -97,32 +111,11 @@ router.post('/bills/generate', async (req: AuthedRequest, res) => {
     return;
   }
 
-  const agg = await db
-    .prepare(
-      `SELECT COALESCE(SUM(subtotal),0) as sub, COALESCE(SUM(tax_amount),0) as tax,
-              COALESCE(SUM(service_charge),0) as sc, COALESCE(SUM(discount_amount),0) as disc,
-              COALESCE(SUM(total_amount),0) as tot
-       FROM orders WHERE table_session_id = ? AND status NOT IN ('REJECTED','CANCELLED')`
-    )
-    .get(session.id) as { sub: number; tax: number; sc: number; disc: number; tot: number };
-
-  if (agg.tot <= 0) {
-    res.status(400).json({ error: 'No active orders to bill' });
-    return;
-  }
-
-  let bill = await db.prepare('SELECT * FROM bills WHERE table_session_id = ? AND restaurant_id = ?').get(session.id, restaurantId) as
-    | Record<string, unknown>
-    | undefined;
-
+  const bill = await withTransaction((tx) =>
+    getOrCreateSessionBill(tx, restaurantId, session.id, session.table_id, req.user?.userId));
   if (!bill) {
-    const billId = `bill_${crypto.randomBytes(6).toString('hex')}`;
-    const billNum = `BILL-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 8999)}`;
-    await db.prepare(
-      `INSERT INTO bills (id, restaurant_id, table_id, table_session_id, bill_number, subtotal, gst_amount, service_charge, discount_amount, total_amount, generated_by_user_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(billId, restaurantId, session.table_id, session.id, billNum, agg.sub, agg.tax, agg.sc, agg.disc, agg.tot, req.user?.userId);
-    bill = await db.prepare('SELECT * FROM bills WHERE id = ?').get(billId) as Record<string, unknown>;
+    res.status(409).json({ error: 'No active orders to bill' });
+    return;
   }
 
   res.status(201).json({ bill });
@@ -147,18 +140,29 @@ router.post('/bills/:billId/split', async (req: AuthedRequest, res) => {
     return;
   }
 
-  const perPerson = Math.round((bill.total_amount / splitCount) * 100) / 100;
-  const splits = Array.from({ length: splitCount }, (_, idx) => ({
-    part: idx + 1,
-    amount:
-      idx === splitCount - 1
-        ? Math.round((bill.total_amount - perPerson * (splitCount - 1)) * 100) / 100
-        : perPerson,
-    paid: false,
-  }));
-
-  await db.prepare('UPDATE bills SET split_count = ?, splits_json = ? WHERE id = ?').run(splitCount, JSON.stringify(splits), bill.id);
-  res.json({ bill: await db.prepare('SELECT * FROM bills WHERE id = ?').get(bill.id), splits });
+  const result = await withTransaction(async (tx) => {
+    const locked = await tx.prepare('SELECT total_amount, status FROM bills WHERE id = ? AND restaurant_id = ? FOR UPDATE')
+      .get(bill.id, restaurantId);
+    if (!locked || locked.status !== 'UNPAID') return null;
+    const pending = await tx.prepare(`
+      SELECT id FROM payments WHERE bill_id = ? AND restaurant_id = ?
+        AND status IN ('PENDING_ONLINE','PENDING_COLLECTION','PAID')
+    `).get(bill.id, restaurantId);
+    if (pending) return null;
+    const parts = splitBillAmounts(locked.total_amount, splitCount)
+      .map((amount, index) => ({ part: index + 1, amount, paid: false }));
+    await tx.prepare('UPDATE bills SET split_count = ?, splits_json = ? WHERE id = ? AND restaurant_id = ?')
+      .run(splitCount, JSON.stringify(parts), bill.id, restaurantId);
+    return parts;
+  });
+  if (!result) {
+    res.status(409).json({ error: 'Split changes are unavailable after payment begins' });
+    return;
+  }
+  const splits = result;
+  const updated = await db.prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ?').get(bill.id, restaurantId);
+  getIO()?.to(`restaurant:${restaurantId}:cashier`).emit('bill:updated', { id: bill.id });
+  res.json({ bill: updated, splits });
 });
 
 router.post('/bills/:billId/discount', async (req: AuthedRequest, res) => {
@@ -189,15 +193,26 @@ router.post('/bills/:billId/discount', async (req: AuthedRequest, res) => {
     return;
   }
 
-  const cappedDiscount = Math.min(bill.subtotal, discountAmount);
-  const total = Math.round((bill.subtotal - cappedDiscount + bill.gst_amount + bill.service_charge + tipAmount) * 100) / 100;
-
-  await db.prepare('UPDATE bills SET discount_amount = ?, tip_amount = ?, total_amount = ? WHERE id = ?').run(
-    cappedDiscount,
-    tipAmount,
-    total,
-    bill.id
-  );
+  const change = await withTransaction(async (tx) => {
+    const locked = await tx.prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ? FOR UPDATE')
+      .get(bill.id, restaurantId);
+    if (!locked || locked.status !== 'UNPAID') return null;
+    const pending = await tx.prepare(`
+      SELECT id FROM payments WHERE bill_id = ? AND restaurant_id = ?
+        AND status IN ('PENDING_ONLINE','PENDING_COLLECTION','PAID')
+    `).get(bill.id, restaurantId);
+    if (pending) return null;
+    const cappedDiscount = Math.min(locked.subtotal, discountAmount);
+    const total = Math.round((locked.subtotal - cappedDiscount + locked.gst_amount + locked.service_charge + tipAmount) * 100) / 100;
+    await tx.prepare('UPDATE bills SET discount_amount = ?, tip_amount = ?, total_amount = ? WHERE id = ? AND restaurant_id = ?')
+      .run(cappedDiscount, tipAmount, total, bill.id, restaurantId);
+    return { cappedDiscount };
+  });
+  if (!change) {
+    res.status(409).json({ error: 'Bill totals cannot change after payment begins' });
+    return;
+  }
+  const { cappedDiscount } = change;
 
   await recordAuditLog({
     restaurantId,
@@ -273,6 +288,10 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
       | undefined;
     if (!lockedBill || lockedBill.status === 'PAID') return null;
 
+    const online = await txDb.prepare(`
+      SELECT id FROM payments WHERE restaurant_id = ? AND bill_id = ? AND status = 'PENDING_ONLINE'
+    `).get(restaurantId, bill.id);
+    if (online) return null;
     const tip = tipAmount !== undefined ? Math.max(0, Number(tipAmount)) : lockedBill.tip_amount;
     const computedTotal = Math.round((lockedBill.subtotal - lockedBill.discount_amount + lockedBill.gst_amount + lockedBill.service_charge + tip) * 100) / 100;
     const totalPaidRow = await txDb
@@ -291,8 +310,8 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
     await txDb
       .prepare(
         `INSERT INTO payments
-           (id, restaurant_id, bill_id, amount, method, status, receipt_number, collected_by_user_id, verification_source)
-         VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, 'OFFLINE_STAFF')`
+           (id, restaurant_id, bill_id, amount, method, status, receipt_number, collected_by_user_id, verification_source, verified_at)
+         VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, 'OFFLINE_STAFF', CURRENT_TIMESTAMP)`
       )
       .run(payId, restaurantId, bill.id, paidAmt, method, receiptNum, req.user?.userId);
 
@@ -302,10 +321,19 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
       .run(tip, computedTotal, isFullyPaid ? 'PAID' : 'PARTIAL', isFullyPaid ? 1 : 0, bill.id);
 
     if (isFullyPaid) {
+      await txDb.prepare(`
+        UPDATE payments SET status = 'COLLECTION_CONFIRMED'
+        WHERE bill_id = ? AND restaurant_id = ? AND status = 'PENDING_COLLECTION'
+      `).run(bill.id, restaurantId);
       await txDb
-        .prepare("UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = ? AND status NOT IN ('REJECTED','CANCELLED')")
+        .prepare("UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = ? AND status = 'SERVED'")
         .run(bill.table_session_id);
       await txDb.prepare("UPDATE tables SET status = 'CLEANING' WHERE id = ?").run(bill.table_id);
+      await txDb.prepare(`
+        UPDATE service_requests SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text, completed_by_user_id = ?
+        WHERE restaurant_id = ? AND table_session_id = ? AND type = 'REQUEST_BILL'
+          AND status IN ('PENDING','ACCEPTED','IN_PROGRESS')
+      `).run(req.user?.userId, restaurantId, bill.table_session_id);
       await deductInventoryForSession(txDb, restaurantId, bill.table_session_id);
     }
 
@@ -316,7 +344,7 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
   });
 
   if (!result) {
-    res.status(409).json({ error: 'Bill has already been fully paid' });
+    res.status(409).json({ error: 'Bill is already settled or has an online payment pending' });
     return;
   }
 
@@ -329,7 +357,7 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
       WHERE restaurant_id = ? AND table_session_id = ? AND customer_session_id IS NOT NULL
     `).all(restaurantId, bill.table_session_id) as Array<{ customer_session_id: string }>;
     for (const customerSession of customerSessions) {
-      io.to(`customer:${customerSession.customer_session_id}`).emit('bill:paid', result);
+      io.to(`customer:${customerSession.customer_session_id}`).emit('bill:updated');
     }
   }
 
@@ -337,7 +365,8 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
     restaurantId,
     targetRole: 'OWNER',
     type: 'PAYMENT_RECEIVED',
-    title: `Bill ${bill.bill_number} Settled`,
+    title: `Bill ${bill.bill_number} Payment Received`,
+    dedupKey: String((result.payment as any).id),
     message: `Collected ₹${paidAmt} via ${method}`,
   });
 
@@ -349,9 +378,10 @@ router.post('/bills/:billId/refund', async (req: AuthedRequest, res) => {
   if (!restaurantId) return;
   const parsed = z.object({
     amount: z.number().finite().positive().max(10000000).optional(),
+    reason: z.string().trim().min(3).max(300).optional(),
   }).safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid refund amount' });
+    res.status(400).json({ error: 'Invalid refund amount or reason' });
     return;
   }
   const db = getDb();
@@ -374,17 +404,48 @@ router.post('/bills/:billId/refund', async (req: AuthedRequest, res) => {
   const remainingPaise = maximumPaise - priorRefundPaise;
   const refundPaise = parsed.data.amount === undefined
     ? remainingPaise
-    : Math.min(Math.round(parsed.data.amount * 100), remainingPaise);
+    : Math.round(parsed.data.amount * 100);
   if (refundPaise <= 0) {
     res.status(409).json({ error: 'Payment is already fully refunded' });
     return;
   }
 
+  if (refundPaise > remainingPaise) {
+    res.status(400).json({ error: 'Refund exceeds the remaining refundable amount' });
+    return;
+  }
+  const claim = await db.prepare(`
+    UPDATE payments SET reconciliation_status = 'REFUND_REQUEST_IN_PROGRESS'
+    WHERE id = ? AND restaurant_id = ? AND refund_amount = ?
+      AND status IN ('PAID','PARTIALLY_REFUND_PROCESSED')
+      AND reconciliation_status NOT IN ('REFUND_REQUEST_IN_PROGRESS','REFUND_REVIEW_REQUIRED')
+  `).run(payment.id, restaurantId, priorRefundPaise / 100);
+  if (!claim.changes) {
+    res.status(409).json({ error: 'A refund is already in progress or the balance changed' });
+    return;
+  }
+  await recordAuditLog({
+    restaurantId, userId: req.user?.userId, actorEmail: req.user?.email,
+    action: 'REQUEST_RAZORPAY_REFUND', resource: 'PAYMENT', resourceId: payment.id,
+    details: { amountPaise: refundPaise, reason: parsed.data.reason ?? 'Staff requested refund' },
+  });
   let refund;
   try {
     refund = await createRazorpayRefund(payment.razorpay_payment_id, refundPaise);
   } catch {
-    res.status(502).json({ error: 'Unable to create Razorpay refund' });
+    await db.prepare(`
+      UPDATE payments SET reconciliation_status = 'REFUND_REVIEW_REQUIRED'
+      WHERE id = ? AND restaurant_id = ? AND reconciliation_status = 'REFUND_REQUEST_IN_PROGRESS'
+    `).run(payment.id, restaurantId);
+    res.status(502).json({ error: 'Refund outcome is uncertain. Reconcile with the provider before retrying.' });
+    return;
+  }
+  if (refund.status !== 'processed' || refund.payment_id !== payment.razorpay_payment_id || Number(refund.amount) !== refundPaise) {
+    await db.prepare(`
+      UPDATE payments SET razorpay_refund_id = ?, reconciliation_status = 'REFUND_REVIEW_REQUIRED'
+      WHERE id = ? AND restaurant_id = ? AND reconciliation_status = 'REFUND_REQUEST_IN_PROGRESS'
+    `).run(refund.id, payment.id, restaurantId);
+    res.status(202).json({ refunded: false, refundId: refund.id, status: 'REFUND_REVIEW_REQUIRED' });
     return;
   }
   const refundAmount = Number(refund.amount) / 100;
@@ -394,13 +455,13 @@ router.post('/bills/:billId/refund', async (req: AuthedRequest, res) => {
   await db.prepare(
     `UPDATE payments SET status = ?, refund_amount = ?, razorpay_refund_id = ?,
       refunded_at = CURRENT_TIMESTAMP::text, reconciliation_status = ?
-     WHERE id = ?`
+     WHERE id = ? AND restaurant_id = ? AND reconciliation_status = 'REFUND_REQUEST_IN_PROGRESS'`
   ).run(
     refundState.status,
     totalRefunded / 100,
     refund.id,
     refundState.reconciliationStatus,
-    payment.id
+    payment.id, restaurantId
   );
   await recordAuditLog({
     restaurantId,
@@ -410,6 +471,11 @@ router.post('/bills/:billId/refund', async (req: AuthedRequest, res) => {
     resource: 'PAYMENT',
     resourceId: payment.id,
     details: { refundId: refund.id, refundAmount },
+  });
+  await dispatchNotification({
+    restaurantId, targetRole: 'OWNER', type: 'PAYMENT_REFUND', dedupKey: refund.id,
+    title: refund.status === 'processed' ? 'Payment refund processed' : 'Payment refund submitted',
+    message: `Razorpay reported ${refund.status} for a refund of ₹${refundAmount}.`,
   });
   res.json({
     refunded: true,

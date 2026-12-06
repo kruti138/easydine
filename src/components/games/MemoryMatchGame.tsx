@@ -4,11 +4,11 @@ import { apiFetch } from '../../lib/api';
 import { soundFx } from '../../lib/sound';
 
 const CARD_POOL = [
-  { key: 'tikka', label: 'Paneer Tikka', bg: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
-  { key: 'biryani', label: 'Dum Biryani', bg: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+  { key: 'tikka', label: 'Paneer Tikka', bg: 'bg-orange-500/20 text-[#C45100] border-orange-500/40' },
+  { key: 'biryani', label: 'Dum Biryani', bg: 'bg-amber-500/20 text-[#B45309] border-amber-500/40' },
   { key: 'naan', label: 'Garlic Naan', bg: 'bg-yellow-500/20 text-yellow-300 border-yellow-500/40' },
-  { key: 'lassi', label: 'Mango Lassi', bg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-  { key: 'jamun', label: 'Gulab Jamun', bg: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+  { key: 'lassi', label: 'Mango Lassi', bg: 'bg-emerald-500/20 text-[#15803D] border-emerald-500/40' },
+  { key: 'jamun', label: 'Gulab Jamun', bg: 'bg-rose-500/20 text-[#D92D20] border-rose-500/40' },
   { key: 'chai', label: 'Masala Chai', bg: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
   { key: 'samosa', label: 'Samosa', bg: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
   { key: 'dhokla', label: 'Dhokla', bg: 'bg-lime-500/20 text-lime-300 border-lime-500/40' },
@@ -147,29 +147,29 @@ export function MemoryMatchGame({
 
   if (phase === 'SETUP') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-xl font-bold text-white">Memory Match</h3>
-          <button onClick={onBack} className="text-sm text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-800">
+          <h3 className="text-xl font-bold text-[#202124]">Memory Match</h3>
+          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
           </button>
         </div>
-        <p className="text-sm text-zinc-400 mb-5">Flip and pair matching signature dishes in as few moves as possible.</p>
+        <p className="text-sm text-[#686B78] mb-5">Flip and pair matching signature dishes in as few moves as possible.</p>
         <div className="grid grid-cols-3 gap-2 mb-6">
           {(['EASY', 'MEDIUM', 'HARD'] as const).map((lvl) => (
             <button
               key={lvl}
               onClick={() => setDifficulty(lvl)}
               className={`py-2.5 rounded-xl text-sm font-semibold border ${
-                difficulty === lvl ? 'bg-orange-500 text-white border-orange-400' : 'bg-zinc-950 text-zinc-300 border-zinc-800'
+                difficulty === lvl ? 'bg-[#FC8019] text-white border-orange-400' : 'bg-[#F9FAFB] text-[#4B5563] border-[#E5E7EB]'
               }`}
             >
               {lvl} ({lvl === 'EASY' ? '12' : lvl === 'MEDIUM' ? '16' : '20'})
             </button>
           ))}
         </div>
-        {error && <p className="text-sm text-rose-400 mb-3">{error}</p>}
-        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold">
+        {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
+        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Memory Match
         </button>
       </div>
@@ -178,27 +178,27 @@ export function MemoryMatchGame({
 
   if (phase === 'RESULT') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto text-center">
-        <Sparkles className="w-10 h-10 text-orange-400 mx-auto mb-3" />
-        <h3 className="text-2xl font-bold text-white mb-1">All Dishes Matched!</h3>
-        <p className="text-sm text-zinc-400 mb-5">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto text-center">
+        <Sparkles className="w-10 h-10 text-[#FC8019] mx-auto mb-3" />
+        <h3 className="text-2xl font-bold text-[#202124] mb-1">All Dishes Matched!</h3>
+        <p className="text-sm text-[#686B78] mb-5">
           Completed in {moves} moves and {elapsed}s
         </p>
         <div className="grid grid-cols-2 gap-3 mb-6">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Score</div>
-            <div className="text-2xl font-bold font-mono text-white">{result?.score ?? 0}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Score</div>
+            <div className="text-2xl font-bold font-mono text-[#202124]">{result?.score ?? 0}</div>
           </div>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Points Earned</div>
-            <div className="text-2xl font-bold font-mono text-emerald-400">+{result?.pointsAwarded ?? 0}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Points Earned</div>
+            <div className="text-2xl font-bold font-mono text-[#16803C]">+{result?.pointsAwarded ?? 0}</div>
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-orange-500 text-white font-semibold">
+          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
           </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-zinc-800 text-zinc-200 font-semibold">
+          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
           </button>
         </div>
@@ -207,15 +207,15 @@ export function MemoryMatchGame({
   }
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 max-w-xl mx-auto">
-      <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800">
-        <span className="text-sm font-semibold text-white">Memory Match · {difficulty}</span>
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 max-w-xl mx-auto">
+      <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#E5E7EB]">
+        <span className="text-sm font-semibold text-[#202124]">Memory Match · {difficulty}</span>
         <div className="flex items-center gap-4 text-xs font-mono">
-          <span className="text-zinc-300">Moves: {moves}</span>
-          <span className="flex items-center gap-1 text-emerald-400">
+          <span className="text-[#4B5563]">Moves: {moves}</span>
+          <span className="flex items-center gap-1 text-[#16803C]">
             <Clock className="w-3.5 h-3.5" /> {elapsed}s
           </span>
-          <button onClick={startGame} className="text-zinc-400 hover:text-white" title="Restart">
+          <button onClick={startGame} className="text-[#686B78] hover:text-[#202124]" title="Restart">
             <RotateCcw className="w-4 h-4" />
           </button>
         </div>
@@ -235,7 +235,7 @@ export function MemoryMatchGame({
                   isOpen ? 'rotate-y-180' : ''
                 }`}
               >
-                <div className="absolute inset-0 backface-hidden rounded-xl bg-zinc-950 border border-zinc-800 hover:border-orange-500/50 flex items-center justify-center text-orange-500/70 font-display font-bold text-lg">
+                <div className="absolute inset-0 backface-hidden rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] hover:border-orange-500/50 flex items-center justify-center text-orange-500/70 font-display font-bold text-lg">
                   ?
                 </div>
                 <div

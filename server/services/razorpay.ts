@@ -46,6 +46,7 @@ export async function createRazorpayOrder(params: {
   const { keyId, keySecret } = requireTestCredentials();
   const response = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: authorizationHeader(keyId, keySecret),
       'Content-Type': 'application/json',
@@ -92,6 +93,7 @@ export async function createRazorpayRefund(paymentId: string, amountPaise?: numb
   if (amountPaise !== undefined) body.amount = amountPaise;
   const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
     method: 'POST',
+    signal: AbortSignal.timeout(8_000),
     headers: {
       Authorization: authorizationHeader(keyId, keySecret),
       'Content-Type': 'application/json',

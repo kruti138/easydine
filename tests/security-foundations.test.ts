@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   createTotpSecret,
@@ -10,6 +12,7 @@ import {
 } from '../server/lib/secure-tokens.ts';
 import { hashPassword, isAcceptablePasswordLength, verifyPassword } from '../server/services/password.ts';
 import { signAuthToken, verifyAuthToken, type AuthUser } from '../server/middleware/auth.ts';
+import { createSecurityHeaders } from '../server/middleware/security.ts';
 
 const user: AuthUser = {
   userId: 'usr_test',
@@ -70,5 +73,24 @@ describe('security primitives', () => {
     expect(secureHexEqual('aabbcc', 'AABBCC')).toBe(true);
     expect(secureHexEqual('aabbcc', 'aabbcd')).toBe(false);
     expect(secureHexEqual('not-hex', 'not-hex')).toBe(false);
+  });
+});
+
+describe('security headers', () => {
+  it('allows Razorpay checkout resources while keeping scripts same-origin by default', async () => {
+    const app = express();
+    app.use(createSecurityHeaders());
+    app.get('/', (_req, res) => res.sendStatus(204));
+
+    const response = await request(app).get('/');
+    const policy = response.headers['content-security-policy'] as string;
+    const directives = Object.fromEntries(policy.split(/;\s*/).map((directive) => {
+      const [name, ...sources] = directive.split(' ');
+      return [name, sources.join(' ')];
+    }));
+
+    expect(directives['script-src']).toBe("'self' https://checkout.razorpay.com");
+    expect(directives['frame-src']).toBe("'self' https://api.razorpay.com https://checkout.razorpay.com");
+    expect(directives['connect-src']).toMatch(/(?:^| )https:\/\/api\.razorpay\.com$/);
   });
 });

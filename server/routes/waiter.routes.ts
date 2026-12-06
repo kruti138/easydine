@@ -1,5 +1,7 @@
+import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
+import { canTransitionOrder } from '../lib/operations.ts';
 import crypto from 'crypto';
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { getDb, withTransaction } from '../db/database.ts';
 import { authenticate, requireRole, resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
 import { dispatchNotification } from '../services/notification.ts';
@@ -54,10 +56,12 @@ router.get('/overview', async (req: AuthedRequest, res) => {
   const notifications = await db
     .prepare(
       `SELECT * FROM notifications
-       WHERE restaurant_id = ? AND target_role IN ('WAITER','ALL')
+       WHERE restaurant_id = ? AND (
+         target_user_id = ? OR (target_user_id IS NULL AND target_role IN ('WAITER','ALL'))
+       )
        ORDER BY created_at DESC LIMIT 20`
     )
-    .all(restaurantId);
+    .all(restaurantId, req.user?.userId);
 
   res.json({ tables, readyOrders, serviceRequests, notifications });
 });
@@ -78,14 +82,23 @@ router.post('/orders/:orderId/serve', async (req: AuthedRequest, res) => {
     return;
   }
 
-  await withTransaction(async (txDb) => {
+  const changed = await withTransaction(async (txDb) => {
+    const current = await txDb.prepare('SELECT status FROM orders WHERE id = ? AND restaurant_id = ? FOR UPDATE')
+      .get(order.id, restaurantId);
+    if (!current || !canTransitionOrder(current.status, 'SERVED')) return false;
+
     await txDb.prepare("UPDATE orders SET status = 'SERVED', served_at = CURRENT_TIMESTAMP::text WHERE id = ?").run(order.id);
     await txDb.prepare("UPDATE order_items SET status = 'SERVED' WHERE order_id = ?").run(order.id);
-    await txDb.prepare("UPDATE tables SET status = 'OCCUPIED' WHERE id = ?").run(order.table_id);
+    await txDb.prepare("UPDATE tables SET status = 'OCCUPIED' WHERE id = ? AND status NOT IN ('BILL_REQUESTED','CLEANING','INACTIVE')").run(order.table_id);
     await txDb
       .prepare("INSERT INTO order_status_history (id, order_id, restaurant_id, from_status, to_status, changed_by_user_id) VALUES (?, ?, ?, ?, 'SERVED', ?)")
-      .run(`osh_${crypto.randomBytes(5).toString('hex')}`, order.id, restaurantId, order.status, req.user?.userId);
+      .run(`osh_${crypto.randomBytes(5).toString('hex')}`, order.id, restaurantId, current.status, req.user?.userId);
+    return true;
   });
+  if (!changed) {
+    res.status(409).json({ error: 'Order status has changed. Refresh before trying again.' });
+    return;
+  }
 
   const updated = await db
     .prepare('SELECT o.*, t.table_number FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?')
@@ -125,162 +138,67 @@ function getHydratedServiceRequest(requestId: string) {
     .get(requestId);
 }
 
-router.post('/requests/:requestId/accept', async (req: AuthedRequest, res) => {
+const requestTransitions: Record<string, readonly string[]> = {
+  PENDING: ['ACCEPTED'],
+  ACCEPTED: ['PENDING'],
+  IN_PROGRESS: ['ACCEPTED'],
+  COMPLETED: ['ACCEPTED', 'IN_PROGRESS'],
+};
+
+async function changeServiceStatus(req: AuthedRequest, res: Response, status: string) {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
-  const db = getDb();
-
-  const sr = await db
-    .prepare('SELECT * FROM service_requests WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.requestId, restaurantId) as
-    | { id: string; table_session_id: string; customer_session_id: string | null; status: string; accepted_by_user_id: string | null }
-    | undefined;
-  if (!sr) {
-    res.status(404).json({ error: 'Service request not found' });
-    return;
-  }
-
-  // Atomic single-waiter assignment: only PENDING requests can be accepted
-  const result = await db
-    .prepare(
-      `UPDATE service_requests
-       SET status = 'ACCEPTED', accepted_by_user_id = ?, assigned_waiter_id = ?, accepted_at = CURRENT_TIMESTAMP::text
-       WHERE id = ? AND restaurant_id = ? AND status = 'PENDING'`
-    )
-    .run(req.user?.userId, req.user?.userId, sr.id, restaurantId);
-
-  if (result.changes === 0) {
-    res.status(409).json({ error: 'This request has already been accepted by another waiter' });
-    return;
-  }
-
-  const updated = await getHydratedServiceRequest(sr.id);
-
-  const io = getIO();
-  if (io) {
-    io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', updated);
-    if (sr.customer_session_id) io.to(`customer:${sr.customer_session_id}`).emit('service:updated', updated);
-  }
-  res.json({ serviceRequest: updated });
-});
-
-router.post('/requests/:requestId/in-progress', async (req: AuthedRequest, res) => {
-  const restaurantId = resolveTenantRestaurantId(req, res);
-  if (!restaurantId) return;
-  const db = getDb();
-
-  const sr = await db
-    .prepare('SELECT * FROM service_requests WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.requestId, restaurantId) as
-    | { id: string; table_session_id: string; customer_session_id: string | null; status: string; accepted_by_user_id: string | null }
-    | undefined;
-  if (!sr) {
-    res.status(404).json({ error: 'Service request not found' });
-    return;
-  }
-
-  if (sr.accepted_by_user_id && sr.accepted_by_user_id !== req.user?.userId && req.user?.role === 'WAITER') {
-    res.status(403).json({ error: 'This request is assigned to another waiter' });
-    return;
-  }
-
-  await db.prepare(
-    `UPDATE service_requests
-     SET status = 'IN_PROGRESS',
-         accepted_by_user_id = COALESCE(accepted_by_user_id, ?),
-         assigned_waiter_id = COALESCE(assigned_waiter_id, ?)
-     WHERE id = ?`
-  ).run(req.user?.userId, req.user?.userId, sr.id);
-
-  const updated = await getHydratedServiceRequest(sr.id);
-  const io = getIO();
-  if (io) {
-    io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', updated);
-    if (sr.customer_session_id) io.to(`customer:${sr.customer_session_id}`).emit('service:updated', updated);
-  }
-  res.json({ serviceRequest: updated });
-});
-
-router.post('/requests/:requestId/complete', async (req: AuthedRequest, res) => {
-  const restaurantId = resolveTenantRestaurantId(req, res);
-  if (!restaurantId) return;
-  const db = getDb();
-
-  const sr = await db
-    .prepare('SELECT * FROM service_requests WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.requestId, restaurantId) as
-    | { id: string; table_session_id: string; customer_session_id: string | null; accepted_by_user_id: string | null }
-    | undefined;
-  if (!sr) {
-    res.status(404).json({ error: 'Service request not found' });
-    return;
-  }
-
-  if (sr.accepted_by_user_id && sr.accepted_by_user_id !== req.user?.userId && req.user?.role === 'WAITER') {
-    res.status(403).json({ error: 'Only the assigned waiter can complete this request' });
-    return;
-  }
-
-  await db.prepare("UPDATE service_requests SET status = 'COMPLETED', completed_by_user_id = ?, completed_at = CURRENT_TIMESTAMP::text WHERE id = ?").run(
-    req.user?.userId,
-    sr.id
-  );
-  const updated = await getHydratedServiceRequest(sr.id);
-
-  const io = getIO();
-  if (io) {
-    io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', updated);
-    if (sr.customer_session_id) io.to(`customer:${sr.customer_session_id}`).emit('service:updated', updated);
-  }
-  res.json({ serviceRequest: updated });
-});
-
-router.post('/requests/:requestId/status', async (req: AuthedRequest, res) => {
-  const restaurantId = resolveTenantRestaurantId(req, res);
-  if (!restaurantId) return;
-  const nextStatus = req.body?.status as string;
-  if (!['PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED'].includes(nextStatus)) {
+  const predecessors = requestTransitions[status];
+  if (!Array.isArray(predecessors)) {
     res.status(400).json({ error: 'Invalid request status' });
     return;
   }
-  const db = getDb();
-  const sr = await db
-    .prepare('SELECT * FROM service_requests WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.requestId, restaurantId) as any;
-  if (!sr) {
-    res.status(404).json({ error: 'Service request not found' });
+  const userId = req.user!.userId;
+  const waiter = req.user!.role === 'WAITER';
+  const row = await getDb().prepare(`
+    UPDATE service_requests sr SET
+      status = ?,
+      accepted_by_user_id = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.accepted_by_user_id, ?) END,
+      assigned_waiter_id = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.assigned_waiter_id, ?) END,
+      accepted_at = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.accepted_at, CURRENT_TIMESTAMP::text) END,
+      completed_by_user_id = CASE WHEN ? = 'COMPLETED' THEN ? ELSE sr.completed_by_user_id END,
+      completed_at = CASE WHEN ? = 'COMPLETED' THEN CURRENT_TIMESTAMP::text ELSE sr.completed_at END
+    WHERE sr.id = ? AND sr.restaurant_id = ? AND sr.status = ANY(?::text[])
+      AND (NOT ?::boolean OR (
+        (sr.accepted_by_user_id IS NULL OR sr.accepted_by_user_id = ?)
+        AND sr.type <> 'REQUEST_BILL'
+        AND (sr.accepted_by_user_id = ? OR NOT EXISTS (
+          SELECT 1 FROM tables t JOIN users u ON u.id = t.assigned_waiter_id AND u.restaurant_id = t.restaurant_id
+          WHERE t.id = sr.table_id AND t.restaurant_id = sr.restaurant_id AND u.is_active = 1
+            AND u.role = 'WAITER' AND u.id <> ?
+        ))
+      ))
+    RETURNING id, customer_session_id
+  `).get(status, status, userId, status, userId, status, status, userId, status,
+    req.params.requestId, restaurantId, predecessors, waiter, userId, userId, userId);
+  if (!row) {
+    const current = await getDb().prepare('SELECT accepted_by_user_id FROM service_requests WHERE id = ? AND restaurant_id = ?')
+      .get(req.params.requestId, restaurantId);
+    if (waiter && status !== 'ACCEPTED' && current?.accepted_by_user_id && current.accepted_by_user_id !== userId) {
+      res.status(403).json({ error: 'This request belongs to another waiter' });
+      return;
+    }
+    res.status(409).json({ error: 'This request has changed or is assigned to another staff member' });
     return;
   }
-  if (sr.accepted_by_user_id && sr.accepted_by_user_id !== req.user?.userId && req.user?.role === 'WAITER') {
-    res.status(403).json({ error: 'This request is assigned to another waiter' });
-    return;
-  }
-  if (nextStatus === 'PENDING') {
-    await db.prepare(
-      "UPDATE service_requests SET status = 'PENDING', accepted_by_user_id = NULL, assigned_waiter_id = NULL, accepted_at = NULL, completed_by_user_id = NULL, completed_at = NULL WHERE id = ?"
-    ).run(sr.id);
-  } else if (nextStatus === 'ACCEPTED') {
-    await db.prepare(
-      "UPDATE service_requests SET status = 'ACCEPTED', accepted_by_user_id = ?, assigned_waiter_id = ?, accepted_at = COALESCE(accepted_at, CURRENT_TIMESTAMP::text) WHERE id = ?"
-    ).run(req.user?.userId, req.user?.userId, sr.id);
-  } else if (nextStatus === 'IN_PROGRESS') {
-    await db.prepare(
-      "UPDATE service_requests SET status = 'IN_PROGRESS', accepted_by_user_id = COALESCE(accepted_by_user_id, ?), assigned_waiter_id = COALESCE(assigned_waiter_id, ?) WHERE id = ?"
-    ).run(req.user?.userId, req.user?.userId, sr.id);
-  } else {
-    await db.prepare("UPDATE service_requests SET status = 'COMPLETED', completed_by_user_id = ?, completed_at = CURRENT_TIMESTAMP::text WHERE id = ?").run(
-      req.user?.userId,
-      sr.id
-    );
-  }
-  const updated = await getHydratedServiceRequest(sr.id);
+  const updated = await getHydratedServiceRequest(row.id);
   const io = getIO();
   if (io) {
     io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', updated);
-    if (sr.customer_session_id) io.to(`customer:${sr.customer_session_id}`).emit('service:updated', updated);
+    if (row.customer_session_id) io.to(`customer:${row.customer_session_id}`).emit('service:updated', updated);
   }
   res.json({ serviceRequest: updated });
-});
+}
+
+router.post('/requests/:requestId/accept', (req, res) => changeServiceStatus(req, res, 'ACCEPTED'));
+router.post('/requests/:requestId/in-progress', (req, res) => changeServiceStatus(req, res, 'IN_PROGRESS'));
+router.post('/requests/:requestId/complete', (req, res) => changeServiceStatus(req, res, 'COMPLETED'));
+router.post('/requests/:requestId/status', (req, res) => changeServiceStatus(req, res, req.body?.status));
 
 router.post('/tables/:tableId/status', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
@@ -299,23 +217,23 @@ router.post('/tables/:tableId/status', async (req: AuthedRequest, res) => {
     return;
   }
 
-  await withTransaction(async (txDb) => {
-    await txDb.prepare('UPDATE tables SET status = ? WHERE id = ? AND restaurant_id = ?')
-      .run(status, req.params.tableId, restaurantId);
+  const reset = await withTransaction(async (txDb) => {
+    await lockTableSession(txDb, restaurantId, req.params.tableId);
     if (status === 'AVAILABLE') {
-      await txDb.prepare(`
-        UPDATE table_sessions SET status = 'CLOSED', closed_at = CURRENT_TIMESTAMP::text
-        WHERE table_id = ? AND restaurant_id = ? AND status = 'ACTIVE'
-      `).run(req.params.tableId, restaurantId);
-      await txDb.prepare(`
-        UPDATE customer_sessions SET revoked_at = CURRENT_TIMESTAMP
-        WHERE table_session_id IN (
-          SELECT id FROM table_sessions
-          WHERE restaurant_id = ? AND table_id = ? AND status = 'CLOSED'
-        ) AND revoked_at IS NULL
-      `).run(restaurantId, req.params.tableId);
+      if (await hasUnresolvedTableWork(txDb, restaurantId, req.params.tableId)) return false;
+      await closeTableSessions(txDb, restaurantId, req.params.tableId);
     }
+    const changes = await txDb.prepare(`
+      UPDATE tables SET status = ? WHERE id = ? AND restaurant_id = ?
+        AND status <> 'INACTIVE'
+        AND (? = 'AVAILABLE' OR status NOT IN ('BILL_REQUESTED','CLEANING'))
+    `).run(status, req.params.tableId, restaurantId, status);
+    return changes.changes === 1;
   });
+  if (!reset) {
+    res.status(409).json({ error: 'The table has unresolved orders, payments or service requests, or its state cannot be changed' });
+    return;
+  }
 
   const updated = await db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.tableId);
   res.json({ table: updated });

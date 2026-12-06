@@ -1,10 +1,11 @@
-import { AlertTriangle, Check, CheckCircle2, ChefHat, Clock, LogOut, Settings, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AlertTriangle, Check, CheckCircle2, ChefHat, Clock, LogOut, Settings } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getDashboardThemeProps,
   PersonalSettingsModal,
   type UserPreferences,
 } from '../components/PersonalSettingsModal';
+import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState } from '../components/ui/Primitives';
 import { apiFetch, getSocket } from '../lib/api';
 import { soundFx } from '../lib/sound';
 
@@ -25,13 +26,22 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
   const [nowTick, setNowTick] = useState(Date.now());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const loadQueue = async (stationId = selectedStation) => {
+  const selectedStationRef = useRef('');
+  const selectStation = (stationId: string) => {
+    selectedStationRef.current = stationId;
+    setSelectedStation(stationId);
+  };
+
+  const loadQueue = async (stationId = selectedStation, includeCompleted = true) => {
     try {
-      const q = stationId ? `?stationId=${encodeURIComponent(stationId)}` : '';
-      const data = await apiFetch<{ stations: any[]; orders: any[]; completed: any[] }>(`/api/kitchen/queue${q}`);
+      const params = new URLSearchParams();
+      if (stationId) params.set('stationId', stationId);
+      if (!includeCompleted) params.set('includeCompleted', 'false');
+      const data = await apiFetch<{ stations: any[]; orders: any[]; completed: any[] }>(`/api/kitchen/queue?${params}`);
+      if (stationId !== selectedStationRef.current) return;
       setStations(data.stations);
       setOrders(data.orders);
-      setCompleted(data.completed);
+      if (includeCompleted) setCompleted(data.completed);
     } catch {
       // handled
     }
@@ -44,16 +54,20 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
 
     const onCreated = () => {
       soundFx.orderAlert();
-      loadQueue(selectedStation);
+      void loadQueue(selectedStation, false);
     };
-    const onUpdated = () => {
-      loadQueue(selectedStation);
+    const onUpdated = (order?: { status?: string }) => {
+      const changesCompleted = !order?.status || ['SERVED', 'COMPLETED', 'REJECTED'].includes(order.status);
+      void loadQueue(selectedStation, changesCompleted);
     };
+    const onConnect = () => void loadQueue(selectedStation);
 
+    socket.on('connect', onConnect);
     socket.on('order:created', onCreated);
     socket.on('order:updated', onUpdated);
     return () => {
       clearInterval(timer);
+      socket.off('connect', onConnect);
       socket.off('order:created', onCreated);
       socket.off('order:updated', onUpdated);
     };
@@ -69,140 +83,154 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
   const preparingOrders = orders.filter((o) => o.status === 'PREPARING' || o.status === 'PARTIALLY_READY');
   const readyOrders = orders.filter((o) => o.status === 'READY');
 
-  const elapsedMins = (iso: string) => Math.max(0, Math.floor((nowTick - new Date(iso + 'Z').getTime()) / 60000));
+  const elapsedMins = (iso: string) => Math.max(0, Math.floor((nowTick - new Date(iso + (iso.endsWith('Z') ? '' : 'Z')).getTime()) / 60000));
 
   const renderOrderCard = (ord: any) => {
     const mins = elapsedMins(ord.created_at);
-    const isDelayed = mins >= (ord.estimated_prep_mins || 18);
+    const isActiveTicket = ord.status !== 'READY' && ord.status !== 'SERVED' && ord.status !== 'COMPLETED';
+    const isDelayed = isActiveTicket && mins >= (ord.estimated_prep_mins || 18);
+    const isPending = ord.status === 'PENDING';
 
     return (
-      <div
+      <EdCard
         key={ord.id}
-        className={`rounded-2xl border p-4 space-y-3 bg-zinc-900 ${
-          isDelayed ? 'border-rose-500/70' : 'border-zinc-800'
+        className={`p-4 space-y-3 border-t-4 ${
+          isDelayed
+            ? 'border-t-[#D92D20] border-[#D92D20]/40'
+            : isPending
+            ? 'border-t-[#FC8019] bg-[#FFF9F3]/40'
+            : ord.status === 'READY'
+            ? 'border-t-[#16803C]'
+            : 'border-t-[#B45309]'
         }`}
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-base font-bold text-white">{ord.order_number}</span>
-              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-orange-500/20 text-orange-300">
-                Table {ord.table_number}
-              </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-mono text-base font-extrabold text-[#202124] ed-ink">{ord.order_number}</span>
+              <EdBadge tone="orange">Table {ord.table_number}</EdBadge>
             </div>
-            <div className="text-xs text-zinc-400 mt-0.5 font-mono flex items-center gap-2">
-              <span className={`flex items-center gap-1 ${isDelayed ? 'text-rose-400 font-bold' : ''}`}>
+            <div className="text-xs text-[#686B78] ed-muted mt-1 font-mono flex items-center gap-2">
+              <span className={`flex items-center gap-1 ${isDelayed ? 'text-[#D92D20] font-bold' : ''}`}>
                 <Clock className="w-3.5 h-3.5" /> {mins}m elapsed
               </span>
               {isDelayed && (
-                <span className="text-rose-400 flex items-center gap-1 font-semibold">
+                <span className="text-[#D92D20] flex items-center gap-1 font-bold">
                   <AlertTriangle className="w-3.5 h-3.5" /> DELAYED
                 </span>
               )}
             </div>
           </div>
-          <span className="text-[11px] font-mono text-zinc-400">{ord.status}</span>
+          <EdBadge tone={ord.status === 'READY' ? 'green' : isPending ? 'orange' : 'warning'}>
+            {ord.status.replace(/_/g, ' ')}
+          </EdBadge>
         </div>
 
         {ord.special_instructions && (
-          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+          <div className="p-2.5 rounded-xl bg-[#FFFBEB] border border-[#B45309]/25 text-xs text-[#B45309] font-medium">
             Note: {ord.special_instructions}
           </div>
         )}
 
-        <div className="space-y-2 border-t border-zinc-800 pt-3">
+        <div className="space-y-2 border-t border-[#E5E7EB] pt-3">
           {ord.items.map((item: any) => (
             <div
               key={item.id}
-              className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+              className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
                 item.status === 'READY'
-                  ? 'bg-emerald-500/10 border-emerald-500/30'
-                  : 'bg-zinc-950 border-zinc-800'
+                  ? 'bg-[#ECFDF5] border-[#16803C]/25'
+                  : 'ed-surface-subtle bg-[#F9FAFB] border-[#E5E7EB]'
               }`}
             >
               <div className="min-w-0">
-                <div className="text-sm font-bold text-white">
+                <div className="text-sm font-bold text-[#202124] ed-ink">
                   {item.quantity}× {item.item_name}
                 </div>
-                <div className="text-[11px] text-zinc-400">
+                <div className="text-[11px] text-[#686B78] ed-muted">
                   {item.variant_name && `${item.variant_name} · `}
                   {item.spice_level} · {item.station_name || 'Main Kitchen'}
                 </div>
                 {item.special_instructions && (
-                  <div className="text-[11px] text-amber-300 mt-0.5">{item.special_instructions}</div>
+                  <div className="text-[11px] text-[#C45100] font-medium mt-0.5">{item.special_instructions}</div>
                 )}
               </div>
               {item.status !== 'READY' && (ord.status === 'PREPARING' || ord.status === 'PARTIALLY_READY') && (
-                <button
+                <EdButton
+                  variant="success"
+                  size="sm"
                   onClick={() => act(`/api/kitchen/items/${item.id}/ready`)}
-                  className="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold shrink-0 min-h-[38px]"
+                  className="shrink-0 min-h-[40px]"
                 >
                   Item Ready
-                </button>
+                </EdButton>
               )}
-              {item.status === 'READY' && <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />}
+              {item.status === 'READY' && <CheckCircle2 className="w-5 h-5 text-[#16803C] shrink-0" />}
             </div>
           ))}
         </div>
 
-        <div className="flex flex-wrap gap-2 pt-2">
+        <div className="flex flex-wrap gap-2 pt-1">
           {ord.status === 'PENDING' && (
             <>
-              <button
+              <EdButton
+                variant="success"
                 onClick={() => act(`/api/kitchen/orders/${ord.id}/accept`)}
-                className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                className="flex-1 min-h-[44px]"
               >
                 ACCEPT ORDER
-              </button>
-              <button
+              </EdButton>
+              <EdButton
+                variant="danger"
                 onClick={() => setRejectModalOrder(ord)}
-                className="px-4 py-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-xs font-bold"
+                className="min-h-[44px]"
               >
                 REJECT
-              </button>
+              </EdButton>
             </>
           )}
           {ord.status === 'ACCEPTED' && (
-            <button
+            <EdButton
               onClick={() => act(`/api/kitchen/orders/${ord.id}/start-prep`)}
-              className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold"
+              className="w-full min-h-[44px]"
             >
               START PREPARATION
-            </button>
+            </EdButton>
           )}
           {(ord.status === 'PREPARING' || ord.status === 'PARTIALLY_READY') && (
-            <button
+            <EdButton
+              variant="success"
               onClick={() => act(`/api/kitchen/orders/${ord.id}/ready`)}
-              className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px]"
             >
               <Check className="w-4 h-4" /> MARK ORDER READY
-            </button>
+            </EdButton>
           )}
         </div>
-      </div>
+      </EdCard>
     );
   };
 
   const themeProps = getDashboardThemeProps(user.preferences);
 
   return (
-    <div {...themeProps} className={`min-h-screen bg-zinc-950 text-zinc-100 ${themeProps.className}`}>
-      <header className="border-b border-zinc-800 bg-zinc-950 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+    <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] ${themeProps.className}`}>
+      <header className="ed-surface sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-400">
+          <div className="w-10 h-10 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center text-[#FC8019]">
             <ChefHat className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-white">Kitchen Display System</h1>
-            <p className="text-xs text-zinc-400">{user.name} · Real-time station queue</p>
+            <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">Kitchen Display System</h1>
+            <p className="text-xs text-[#686B78] ed-muted">{user.name} · Real-time KOT queue</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
           <button
-            onClick={() => setSelectedStation('')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-              selectedStation === '' ? 'bg-orange-500 text-white' : 'bg-zinc-900 border border-zinc-800 text-zinc-300'
+            type="button"
+            onClick={() => selectStation('')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border ${
+              selectedStation === '' ? 'bg-[#FC8019] border-[#FC8019] text-white' : 'bg-[#F7F8FA] border-[#E5E7EB] text-[#686B78]'
             }`}
           >
             All Stations
@@ -210,9 +238,10 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           {stations.map((st) => (
             <button
               key={st.id}
-              onClick={() => setSelectedStation(st.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                selectedStation === st.id ? 'bg-orange-500 text-white' : 'bg-zinc-900 border border-zinc-800 text-zinc-300'
+              type="button"
+              onClick={() => selectStation(st.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border ${
+                selectedStation === st.id ? 'bg-[#FC8019] border-[#FC8019] text-white' : 'bg-[#F7F8FA] border-[#E5E7EB] text-[#686B78]'
               }`}
             >
               {st.name}
@@ -222,31 +251,31 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
 
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
-            className="p-2 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white"
+            className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
             title="Personal Settings"
+            aria-label="Personal Settings"
           >
             <Settings className="w-4 h-4" />
           </button>
-          <button onClick={onNavigateHome} className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
+          <EdButton variant="outline" size="sm" onClick={onNavigateHome}>
             Hub
-          </button>
-          <button onClick={onLogout} className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-rose-400 flex items-center gap-1">
+          </EdButton>
+          <EdButton variant="danger" size="sm" onClick={onLogout}>
             <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
+          </EdButton>
         </div>
       </header>
 
-      <main className="p-5 grid lg:grid-cols-3 gap-5">
+      <main className="p-4 sm:p-6 max-w-[1600px] mx-auto grid lg:grid-cols-3 gap-5">
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-bold text-orange-400 tracking-wide">NEW ORDERS</h2>
-            <span className="font-mono text-xs text-zinc-400">{newOrders.length}</span>
+            <h2 className="text-sm font-extrabold text-[#C45100] tracking-wide">NEW ORDERS</h2>
+            <EdBadge tone="orange">{newOrders.length}</EdBadge>
           </div>
           {newOrders.length === 0 ? (
-            <div className="p-8 rounded-2xl border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
-              No incoming tickets
-            </div>
+            <EdEmptyState icon={<ChefHat className="w-5 h-5" />} title="No incoming tickets" description="New table orders will appear here automatically." />
           ) : (
             newOrders.map(renderOrderCard)
           )}
@@ -254,13 +283,11 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
 
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-bold text-amber-400 tracking-wide">PREPARING</h2>
-            <span className="font-mono text-xs text-zinc-400">{preparingOrders.length}</span>
+            <h2 className="text-sm font-extrabold text-[#B45309] tracking-wide">PREPARING</h2>
+            <EdBadge tone="warning">{preparingOrders.length}</EdBadge>
           </div>
           {preparingOrders.length === 0 ? (
-            <div className="p-8 rounded-2xl border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
-              No orders on the pass
-            </div>
+            <EdEmptyState icon={<Clock className="w-5 h-5" />} title="No orders on the pass" description="Accepted tickets move here when cooking begins." />
           ) : (
             preparingOrders.map(renderOrderCard)
           )}
@@ -268,27 +295,25 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
 
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-bold text-emerald-400 tracking-wide">READY FOR PICKUP</h2>
-            <span className="font-mono text-xs text-zinc-400">{readyOrders.length}</span>
+            <h2 className="text-sm font-extrabold text-[#15803D] tracking-wide">READY FOR PICKUP</h2>
+            <EdBadge tone="green">{readyOrders.length}</EdBadge>
           </div>
           {readyOrders.length === 0 ? (
-            <div className="p-8 rounded-2xl border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
-              No orders waiting for server
-            </div>
+            <EdEmptyState icon={<CheckCircle2 className="w-5 h-5" />} title="No orders waiting for waiter" description="Orders marked ready will alert floor waiters." />
           ) : (
             readyOrders.map(renderOrderCard)
           )}
 
           {completed.length > 0 && (
             <div className="pt-4">
-              <h3 className="text-xs font-semibold text-zinc-400 mb-2">Recently Completed</h3>
+              <h3 className="text-xs font-bold text-[#686B78] ed-muted mb-2">Recently Completed</h3>
               <div className="space-y-1.5">
                 {completed.slice(0, 6).map((c) => (
-                  <div key={c.id} className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 flex justify-between text-xs">
-                    <span className="font-mono text-zinc-300">
+                  <div key={c.id} className="ed-surface px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] flex justify-between text-xs">
+                    <span className="font-mono font-semibold text-[#202124] ed-ink">
                       {c.order_number} · Table {c.table_number}
                     </span>
-                    <span className={c.status === 'REJECTED' ? 'text-rose-400' : 'text-emerald-400'}>{c.status}</span>
+                    <EdBadge tone={c.status === 'REJECTED' ? 'danger' : 'green'}>{c.status}</EdBadge>
                   </div>
                 ))}
               </div>
@@ -297,34 +322,34 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
         </section>
       </main>
 
-      {rejectModalOrder && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-base font-bold text-white">Reject {rejectModalOrder.order_number}</h3>
-              <button onClick={() => setRejectModalOrder(null)} className="text-zinc-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <input
-              type="text"
-              value={rejectReason}
-              onChange={(e) => setRejectReason(e.target.value)}
-              placeholder="Reason for rejection"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-            />
-            <button
-              onClick={async () => {
-                await act(`/api/kitchen/orders/${rejectModalOrder.id}/reject`, { reason: rejectReason });
-                setRejectModalOrder(null);
-              }}
-              className="w-full py-3 rounded-xl bg-rose-600 text-white text-xs font-bold"
-            >
-              Confirm Rejection
-            </button>
-          </div>
+      <EdDialog
+        open={Boolean(rejectModalOrder)}
+        onClose={() => setRejectModalOrder(null)}
+        title={`Reject ${rejectModalOrder?.order_number || ''}`}
+        subtitle="Provide a clear reason for rejecting this ticket"
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-4">
+          <input
+            type="text"
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            placeholder="Reason for rejection"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#202124]"
+          />
+          <EdButton
+            variant="danger"
+            onClick={async () => {
+              await act(`/api/kitchen/orders/${rejectModalOrder.id}/reject`, { reason: rejectReason });
+              setRejectModalOrder(null);
+            }}
+            className="w-full"
+          >
+            Confirm Rejection
+          </EdButton>
         </div>
-      )}
+      </EdDialog>
+
       <PersonalSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

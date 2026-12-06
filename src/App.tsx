@@ -2,18 +2,20 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useCallback, useEffect, useState } from 'react';
-import { apiFetch, getSocket, restoreAuthSession, setAuthToken } from './lib/api';
-import { CashierWorkspace } from './pages/CashierWorkspace';
-import { CustomerApp } from './pages/CustomerApp';
-import { KitchenWorkspace } from './pages/KitchenWorkspace';
-import { LandingHub, roleDefaultPath, type AuthUser } from './pages/LandingHub';
-import { ManagerDashboard } from './pages/ManagerDashboard';
-import { OwnerDashboard } from './pages/OwnerDashboard';
-import { OwnerOnboardingWizard } from './pages/OwnerOnboardingWizard';
-import { StaffInvitePage } from './pages/StaffInvitePage';
-import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
-import { WaiterWorkspace } from './pages/WaiterWorkspace';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch, restoreAuthSession, setAuthToken } from './lib/api';
+import { roleDefaultPath, type AuthUser } from './lib/auth-user';
+
+const CashierWorkspace = lazy(() => import('./pages/CashierWorkspace').then((module) => ({ default: module.CashierWorkspace })));
+const CustomerApp = lazy(() => import('./pages/CustomerApp').then((module) => ({ default: module.CustomerApp })));
+const KitchenWorkspace = lazy(() => import('./pages/KitchenWorkspace').then((module) => ({ default: module.KitchenWorkspace })));
+const LandingHub = lazy(() => import('./pages/LandingHub').then((module) => ({ default: module.LandingHub })));
+const ManagerDashboard = lazy(() => import('./pages/ManagerDashboard').then((module) => ({ default: module.ManagerDashboard })));
+const OwnerDashboard = lazy(() => import('./pages/OwnerDashboard').then((module) => ({ default: module.OwnerDashboard })));
+const OwnerOnboardingWizard = lazy(() => import('./pages/OwnerOnboardingWizard').then((module) => ({ default: module.OwnerOnboardingWizard })));
+const StaffInvitePage = lazy(() => import('./pages/StaffInvitePage').then((module) => ({ default: module.StaffInvitePage })));
+const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard').then((module) => ({ default: module.SuperAdminDashboard })));
+const WaiterWorkspace = lazy(() => import('./pages/WaiterWorkspace').then((module) => ({ default: module.WaiterWorkspace })));
 
 interface RouteMatch {
   view:
@@ -106,6 +108,7 @@ export default function App() {
   }));
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authRestaurant, setAuthRestaurant] = useState<any>(null);
+  const authAttempt = useRef(0);
   const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
@@ -132,13 +135,20 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const route = parseRoute(locationState.pathname, locationState.search);
+  const shouldRestoreStaffSession = route.view !== 'CUSTOMER' && route.view !== 'INVITE';
+
   // Restore the short-lived access token from the HttpOnly refresh session.
   useEffect(() => {
+    if (!shouldRestoreStaffSession || authChecked) return;
+
+    const attempt = ++authAttempt.current;
     restoreAuthSession()
-      .then((token) => token
+      .then((token) => token && attempt === authAttempt.current
         ? apiFetch<{ user: any; restaurant: any }>('/api/auth/me')
         : Promise.reject(new Error('No active session')))
       .then((res) => {
+        if (attempt !== authAttempt.current) return;
         const normalizedUser: AuthUser = {
           id: res.user.userId || res.user.id,
           name: res.user.name,
@@ -151,24 +161,25 @@ export default function App() {
         };
         setAuthUser(normalizedUser);
         setAuthRestaurant(res.restaurant ?? null);
-        getSocket();
       })
       .catch(() => {
+        if (attempt !== authAttempt.current) return;
         setAuthToken(null);
         setAuthUser(null);
         setAuthRestaurant(null);
       })
       .finally(() => {
-        setAuthChecked(true);
+        if (attempt === authAttempt.current) setAuthChecked(true);
       });
-  }, []);
+  }, [shouldRestoreStaffSession, authChecked]);
 
   const handleAuthSuccess = useCallback(
     (payload: { token: string; user: AuthUser; restaurant: any }, redirectTo?: string) => {
+      authAttempt.current += 1;
       setAuthToken(payload.token);
+      setAuthChecked(true);
       setAuthUser(payload.user);
       setAuthRestaurant(payload.restaurant ?? null);
-      getSocket();
       const target = redirectTo || roleDefaultPath(payload.user.role, payload.restaurant);
       navigate(target);
     },
@@ -190,8 +201,6 @@ export default function App() {
   const handleUserUpdated = useCallback((updated: Partial<AuthUser>) => {
     setAuthUser((prev) => (prev ? { ...prev, ...updated } : prev));
   }, []);
-
-  const route = parseRoute(locationState.pathname, locationState.search);
 
   // Enforce strict role-based URL redirection if an authenticated user hits an unauthorized workspace URL
   useEffect(() => {
@@ -242,7 +251,7 @@ export default function App() {
   // Wait for /api/auth/me check on protected routes
   if (route.view !== 'HUB' && route.view !== 'LOGIN' && route.view !== 'REGISTER' && !authChecked) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-400 text-sm">
+      <div className="min-h-screen bg-[#FFF9F3] flex items-center justify-center text-[#686B78] text-sm font-medium">
         Verifying session...
       </div>
     );
@@ -353,7 +362,7 @@ export default function App() {
     );
   }
 
-  // 5. Public RestaurantOS Homepage (Default Entry Route)
+  // 5. Public EasyDine Homepage (Default Entry Route)
   return (
     <LandingHub
       authUser={authUser}

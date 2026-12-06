@@ -1,13 +1,18 @@
-import { ArrowRight, CheckCircle2, Flame, Lock, ShieldCheck, Store } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Lock, ShieldCheck, Store } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { BrandLogo } from '../components/ui/BrandLogo';
+import { EdBadge, EdButton, EdCard, EdSkeleton } from '../components/ui/Primitives';
 import { apiFetch } from '../lib/api';
-import { roleDefaultPath, type AuthUser } from './LandingHub';
+import { roleDefaultPath, type AuthUser } from '../lib/auth-user';
 
 interface StaffInvitePageProps {
   token: string;
   onAuthSuccess: (payload: { token: string; user: AuthUser; restaurant: any }, redirectTo?: string) => void;
   onNavigateHome: () => void;
 }
+
+const inputCls =
+  'w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019] focus:ring-2 focus:ring-[#FC8019]/15';
 
 export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffInvitePageProps) {
   const [loading, setLoading] = useState(true);
@@ -29,6 +34,7 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -74,142 +80,144 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-zinc-400 text-sm">
-        Verifying your restaurant staff invitation...
+      <div className="min-h-screen bg-[#FFF9F3] flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          <EdSkeleton className="h-24" />
+          <EdSkeleton className="h-80" />
+        </div>
       </div>
     );
   }
 
   if (error && !inviteData) {
     return (
-      <div className="min-h-screen bg-[#09090b] flex flex-col items-center justify-center p-6 text-center space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+      <div className="min-h-screen bg-[#FFF9F3] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-[#FEF2F2] border border-[#D92D20]/25 flex items-center justify-center text-[#D92D20]">
           <Lock className="w-6 h-6" />
         </div>
-        <h1 className="text-xl font-bold text-white">Invitation Unavailable</h1>
-        <p className="text-sm text-zinc-400 max-w-md">{error}</p>
-        <button
-          onClick={onNavigateHome}
-          className="px-5 py-2.5 rounded-xl bg-orange-500 text-zinc-950 font-bold text-sm"
-        >
-          Back to RestaurantOS Home
-        </button>
+        <h1 className="text-xl font-extrabold text-[#202124]">Invitation Unavailable</h1>
+        <p className="text-sm text-[#686B78] max-w-md">{error}</p>
+        <EdButton onClick={onNavigateHome}>Back to EasyDine Home</EdButton>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-3xl p-7 space-y-6 shadow-2xl">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-orange-500 flex items-center justify-center text-zinc-950">
-              <Flame className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-white">RestaurantOS</div>
-              <div className="text-[11px] text-zinc-400">Staff Onboarding</div>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
+    <div className="min-h-screen bg-[#FFF9F3] text-[#202124] flex items-center justify-center p-4">
+      <EdCard className="w-full max-w-md p-6 sm:p-7 space-y-6 shadow-[0_14px_40px_rgba(32,33,36,0.08)]">
+        <div className="flex items-center justify-between gap-2">
+          <BrandLogo size="sm" subtitle="Staff Onboarding" showPureVeg={false} />
+          <EdBadge tone="green">
             <ShieldCheck className="w-3.5 h-3.5" /> Verified Invite
-          </span>
+          </EdBadge>
         </div>
 
         {inviteData && (
-          <div className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-2">
-            <div className="flex items-center gap-2.5">
-              <Store className="w-4 h-4 text-orange-400 shrink-0" />
-              <div className="font-bold text-white text-sm">{inviteData.restaurant.name}</div>
+          <div className="p-4 rounded-2xl bg-[#FFF9F3] border border-[#E5E7EB] space-y-2">
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-[#FC8019] shrink-0" />
+              <div className="font-bold text-[#202124] text-sm">{inviteData.restaurant.name}</div>
             </div>
-            <div className="text-xs text-zinc-400">
+            <div className="text-xs text-[#686B78]">
               Assigned Department:{' '}
-              <span className="text-white font-semibold">{inviteData.invitation.departmentName || inviteData.invitation.role}</span>
-            </div>
-            <div className="text-xs text-zinc-400 flex items-center justify-between">
-              <span>Assigned Role (Locked):</span>
-              <span className="font-mono text-orange-400 font-bold px-2 py-0.5 rounded bg-orange-500/10 border border-orange-500/30">
-                {inviteData.invitation.role}
+              <span className="text-[#202124] font-semibold">
+                {inviteData.invitation.departmentName || inviteData.invitation.role}
               </span>
+            </div>
+            <div className="text-xs text-[#686B78] flex items-center justify-between">
+              <span>Assigned Role (Locked):</span>
+              <EdBadge tone="orange">{inviteData.invitation.role}</EdBadge>
             </div>
           </div>
         )}
 
-        {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs">{error}</div>}
+        {error && (
+          <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-[#D92D20] text-xs font-medium">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleAccept} className="space-y-3.5">
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Invited Email</label>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Invited Email</label>
             <input
               readOnly
               value={inviteData?.invitation.email || ''}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800 text-xs font-mono text-zinc-400"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-xs font-mono text-[#686B78]"
             />
           </div>
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Full Name</label>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Full Name</label>
             <input
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Phone Number</label>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Phone Number</label>
             <input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+91 98765 43210"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Create Account Password</label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 6 characters"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
-            />
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Create Account Password (min 12 chars)</label>
+            <div className="relative">
+              <input
+                type={showPw ? 'text' : 'password'}
+                required
+                minLength={12}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 12 characters"
+                className={`${inputCls} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
+              >
+                {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Confirm Password</label>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Confirm Password</label>
             <input
               type="password"
               required
-              minLength={6}
+              minLength={12}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter password"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+              className={inputCls}
             />
           </div>
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">Existing account password (if already registered)</label>
+            <label className="block text-xs font-semibold text-[#686B78] mb-1">
+              Existing account password (if already registered)
+            </label>
             <input
               type="password"
               autoComplete="current-password"
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm text-white"
+              className={inputCls}
             />
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-zinc-950 font-bold text-sm flex items-center justify-center gap-2"
-          >
+          <EdButton type="submit" disabled={submitting} className="w-full" size="lg">
             <CheckCircle2 className="w-4 h-4" />
             {submitting ? 'Activating Account...' : 'Accept Invitation & Open Workspace'}
             <ArrowRight className="w-4 h-4" />
-          </button>
+          </EdButton>
         </form>
-      </div>
+      </EdCard>
     </div>
   );
 }

@@ -185,19 +185,19 @@ export function QuizGames({
 
   if (phase === 'SETUP') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-xl font-bold text-white">{title}</h3>
-          <button onClick={onBack} className="text-sm text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-800">
+          <h3 className="text-xl font-bold text-[#202124]">{title}</h3>
+          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back to Arcade
           </button>
         </div>
-        <p className="text-sm text-zinc-400 mb-6">
+        <p className="text-sm text-[#686B78] mb-6">
           Answer fast to build streaks and earn loyalty points for restaurant discounts and free treats.
         </p>
 
         <div className="mb-6">
-          <span className="block text-xs font-medium text-zinc-400 mb-2">Select Difficulty</span>
+          <span className="block text-xs font-medium text-[#686B78] mb-2">Select Difficulty</span>
           <div className="grid grid-cols-3 gap-2">
             {(['EASY', 'MEDIUM', 'HARD'] as const).map((lvl) => (
               <button
@@ -205,8 +205,8 @@ export function QuizGames({
                 onClick={() => setDifficulty(lvl)}
                 className={`py-2.5 px-3 rounded-xl text-sm font-semibold border transition-colors ${
                   difficulty === lvl
-                    ? 'bg-orange-500 text-white border-orange-400'
-                    : 'bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700'
+                    ? 'bg-[#FC8019] text-white border-orange-400'
+                    : 'bg-[#F9FAFB] text-[#4B5563] border-[#E5E7EB] hover:border-[#D1D5DB]'
                 }`}
               >
                 {lvl}
@@ -215,11 +215,11 @@ export function QuizGames({
           </div>
         </div>
 
-        {error && <p className="text-sm text-rose-400 mb-4">{error}</p>}
+        {error && <p className="text-sm text-[#D92D20] mb-4">{error}</p>}
 
         <button
           onClick={startQuiz}
-          className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold transition-colors"
+          className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold transition-colors"
         >
           Start {title}
         </button>
@@ -229,23 +229,23 @@ export function QuizGames({
 
   if (phase === 'RESULT') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto text-center">
-        <div className="w-14 h-14 rounded-2xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-orange-400 mx-auto mb-4">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto text-center">
+        <div className="w-14 h-14 rounded-2xl bg-orange-500/15 border border-orange-500/30 flex items-center justify-center text-[#FC8019] mx-auto mb-4">
           <Sparkles className="w-7 h-7" />
         </div>
-        <h3 className="text-2xl font-bold text-white mb-1">Challenge Complete!</h3>
-        <p className="text-sm text-zinc-400 mb-6">
+        <h3 className="text-2xl font-bold text-[#202124] mb-1">Challenge Complete!</h3>
+        <p className="text-sm text-[#686B78] mb-6">
           You answered {correctCount} of {questions.length} correctly
         </p>
 
         <div className="grid grid-cols-2 gap-3 mb-6">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Final Score</div>
-            <div className="text-2xl font-bold font-mono text-white mt-1">{resultSummary?.score ?? score}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Final Score</div>
+            <div className="text-2xl font-bold font-mono text-[#202124] mt-1">{resultSummary?.score ?? score}</div>
           </div>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Points Earned</div>
-            <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Points Earned</div>
+            <div className="text-2xl font-bold font-mono text-[#16803C] mt-1">
               +{resultSummary?.pointsAwarded ?? 0}
             </div>
           </div>
@@ -253,9 +253,9 @@ export function QuizGames({
 
         {resultSummary?.unlockedAchievements && resultSummary.unlockedAchievements.length > 0 && (
           <div className="mb-6 bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-left">
-            <div className="text-xs font-semibold text-amber-300 mb-1">Achievement Unlocked!</div>
+            <div className="text-xs font-semibold text-[#B45309] mb-1">Achievement Unlocked!</div>
             {resultSummary.unlockedAchievements.map((a) => (
-              <div key={a.title} className="text-sm text-white">
+              <div key={a.title} className="text-sm text-[#202124]">
                 {a.title} (+{a.pointsBonus} bonus pts)
               </div>
             ))}
@@ -265,11 +265,11 @@ export function QuizGames({
         <div className="flex gap-3">
           <button
             onClick={startQuiz}
-            className="flex-1 py-3 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold"
+            className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold"
           >
             Play Again
           </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold">
+          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] font-semibold">
             Back to Arcade
           </button>
         </div>
@@ -280,19 +280,19 @@ export function QuizGames({
   const q = questions[currentIdx];
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 max-w-xl mx-auto">
-      <div className="flex items-center justify-between gap-4 pb-4 border-b border-zinc-800 mb-4">
-        <div className="text-xs text-zinc-400 font-mono">
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 max-w-xl mx-auto">
+      <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#E5E7EB] mb-4">
+        <div className="text-xs text-[#686B78] font-mono">
           Q {currentIdx + 1}/{questions.length} · {q.category}
         </div>
         <div className="flex items-center gap-4">
-          <span className="flex items-center gap-1 text-xs font-mono text-amber-400">
+          <span className="flex items-center gap-1 text-xs font-mono text-[#B45309]">
             <Flame className="w-3.5 h-3.5" /> {streak}x
           </span>
-          <span className="text-sm font-bold font-mono text-white">{score} pts</span>
+          <span className="text-sm font-bold font-mono text-[#202124]">{score} pts</span>
           <span
             className={`flex items-center gap-1 text-sm font-mono font-bold ${
-              timeLeft <= 10 ? 'text-rose-400' : 'text-emerald-400'
+              timeLeft <= 10 ? 'text-[#D92D20]' : 'text-[#16803C]'
             }`}
           >
             <Clock className="w-4 h-4" /> {timeLeft}s
@@ -301,19 +301,19 @@ export function QuizGames({
       </div>
 
       {q.imageUrl && (
-        <div className="mb-4 rounded-xl overflow-hidden border border-zinc-800 h-48 bg-zinc-950">
+        <div className="mb-4 rounded-xl overflow-hidden border border-[#E5E7EB] h-48 bg-[#F9FAFB]">
           <img src={q.imageUrl} alt="Guess the dish" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
         </div>
       )}
 
-      <h4 className="text-lg font-semibold text-white mb-4 leading-snug">{q.prompt}</h4>
+      <h4 className="text-lg font-semibold text-[#202124] mb-4 leading-snug">{q.prompt}</h4>
 
       {q.hint && !feedback && (
         <div className="mb-4">
           {!showHint ? (
             <button
               onClick={() => setShowHint(true)}
-              className="inline-flex items-center gap-1.5 text-xs text-amber-400 hover:text-amber-300"
+              className="inline-flex items-center gap-1.5 text-xs text-[#B45309] hover:text-[#B45309]"
             >
               <HelpCircle className="w-3.5 h-3.5" /> Reveal Chef Hint (-5 pts)
             </button>
@@ -327,14 +327,14 @@ export function QuizGames({
 
       <div className="space-y-2.5">
         {q.options.map((opt, idx) => {
-          let cls = 'bg-zinc-950 border-zinc-800 text-zinc-200 hover:border-orange-500/60';
+          let cls = 'bg-[#F9FAFB] border-[#E5E7EB] text-[#202124] hover:border-orange-500/60';
           if (feedback) {
             if (idx === feedback.correctIndex) {
               cls = 'bg-emerald-500/15 border-emerald-500 text-emerald-200';
             } else if (idx === feedback.selectedIdx && !feedback.correct) {
               cls = 'bg-rose-500/15 border-rose-500 text-rose-200';
             } else {
-              cls = 'bg-zinc-950 border-zinc-800 text-zinc-500 opacity-60';
+              cls = 'bg-[#F9FAFB] border-[#E5E7EB] text-[#8A8D98] opacity-60';
             }
           }
           return (
@@ -345,12 +345,12 @@ export function QuizGames({
               className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm font-medium transition-colors flex items-center justify-between min-h-[48px] ${cls}`}
             >
               <span>
-                <span className="font-mono text-xs text-zinc-500 mr-2.5">{String.fromCharCode(65 + idx)}.</span>
+                <span className="font-mono text-xs text-[#8A8D98] mr-2.5">{String.fromCharCode(65 + idx)}.</span>
                 {opt}
               </span>
-              {feedback && idx === feedback.correctIndex && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />}
+              {feedback && idx === feedback.correctIndex && <CheckCircle2 className="w-4 h-4 text-[#16803C] shrink-0" />}
               {feedback && idx === feedback.selectedIdx && !feedback.correct && (
-                <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <XCircle className="w-4 h-4 text-[#D92D20] shrink-0" />
               )}
             </button>
           );
@@ -358,8 +358,8 @@ export function QuizGames({
       </div>
 
       {feedback && (
-        <div className="mt-4 p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-300 leading-relaxed">
-          <span className={`font-semibold mr-1.5 ${feedback.correct ? 'text-emerald-400' : 'text-rose-400'}`}>
+        <div className="mt-4 p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#4B5563] leading-relaxed">
+          <span className={`font-semibold mr-1.5 ${feedback.correct ? 'text-[#16803C]' : 'text-[#D92D20]'}`}>
             {feedback.correct ? 'Correct!' : 'Not quite!'}
           </span>
           {feedback.explanation}

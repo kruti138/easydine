@@ -1,3 +1,4 @@
+import { getSecurityConfig } from '../config/security.ts';
 import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -30,8 +31,9 @@ import {
   sha256,
   verifyTotp,
 } from '../lib/secure-tokens.ts';
+import { dispatchNotification } from '../services/notification.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
-import { setDatabaseAuthLookup } from '../db/tenant-context.ts';
+import { setDatabaseAuthLookup, withDatabaseTenant } from '../db/tenant-context.ts';
 import { hashPassword, isAcceptablePasswordLength, needsPasswordRehash, verifyPassword } from '../services/password.ts';
 
 const router = Router();
@@ -91,20 +93,36 @@ async function createMfaChallenge(userId: string, purpose: 'LOGIN' | 'ENROLL'): 
   return token;
 }
 
-async function createVerificationToken(userId: string, email: string): Promise<void> {
+async function queueAccountLink(
+  userId: string, email: string, restaurantId: string | null, purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET',
+): Promise<void> {
   const token = randomToken();
-  await getDb().prepare(`
-    INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
-    VALUES (?, ?, ?, 'EMAIL_VERIFICATION', CURRENT_TIMESTAMP + INTERVAL '24 hours')
-  `).run(`aot_${crypto.randomBytes(12).toString('hex')}`, userId, sha256(token));
-  const verifyUrl = new URL('/verify-email', process.env.APP_URL || 'http://localhost:3000');
-  verifyUrl.searchParams.set('token', token);
-  await enqueueSecurityEmail({
-    dedupKey: `email-verification:${userId}:${Math.floor(Date.now() / 900000)}`,
-    to: email,
-    subject: 'Verify your EasyDine email',
-    text: `Verify your EasyDine email by opening: ${verifyUrl.toString()}\n\nThis link expires in 24 hours.`,
+  const verification = purpose === 'EMAIL_VERIFICATION';
+  const minutes = verification ? 1440 : 30;
+  const url = new URL(verification ? '/verify-email' : '/reset-password', getSecurityConfig().appUrl);
+  url.searchParams.set('token', token);
+  await withTransaction(async (db) => {
+    const queued = await enqueueSecurityEmail({
+      dedupKey: `${purpose}:${userId}:${Math.floor(Date.now() / 900000)}`,
+      restaurantId,
+      to: email,
+      subject: verification ? 'Verify your EasyDine email' : 'Reset your EasyDine password',
+      text: verification
+        ? `Verify your EasyDine email by opening: ${url}\n\nThis link expires in 24 hours.`
+        : `Reset your EasyDine password by opening: ${url}\n\nThis link expires in 30 minutes.`,
+      actionUrl: url.toString(),
+      expiresInMinutes: minutes,
+    }, db);
+    if (!queued) return;
+    await db.prepare(`
+      INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
+      VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + (?::int * INTERVAL '1 minute'))
+    `).run('aot_' + crypto.randomBytes(12).toString('hex'), userId, sha256(token), purpose, minutes);
   });
+}
+
+async function createVerificationToken(userId: string, email: string, restaurantId: string | null = null) {
+  await queueAccountLink(userId, email, restaurantId, 'EMAIL_VERIFICATION');
 }
 
 function toAuthenticatedUser(user: {
@@ -361,6 +379,17 @@ router.post('/email/verify', async (req, res) => {
     requestId: String(res.locals.requestId || ''),
     ipAddress: req.ip,
   });
+  if (user.role === 'OWNER' && user.restaurant_id) {
+    await enqueueSecurityEmail({
+      dedupKey: 'owner-welcome:' + user.id,
+      restaurantId: user.restaurant_id,
+      to: user.email,
+      subject: 'Welcome to EasyDine',
+      category: 'onboarding',
+      text: 'Your restaurant registration and email verification are confirmed. Sign in to your owner dashboard to set up your restaurant, create your menu and table QR codes, invite staff, and manage kitchen, waiter, and billing operations.',
+      actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
+    }).catch(() => console.error('Unable to enqueue owner welcome email'));
+  }
   if (privilegedRoles.includes(user.role)) {
     res.json({
       mfaSetupRequired: true,
@@ -387,9 +416,13 @@ router.post('/email/verify', async (req, res) => {
 router.post('/email/verification/resend', async (req, res) => {
   const parsed = z.object({ email: z.string().trim().email().transform((value) => value.toLowerCase()) }).safeParse(req.body);
   if (parsed.success) {
-    const user = await getDb().prepare('SELECT id, email, email_verified FROM users WHERE lower(email) = lower(?)')
-      .get(parsed.data.email) as { id: string; email: string; email_verified: number } | undefined;
-    if (user && user.email_verified !== 1) await createVerificationToken(user.id, user.email);
+    const user = await getDb().prepare('SELECT id, email, email_verified, restaurant_id FROM users WHERE lower(email) = lower(?)')
+      .get(parsed.data.email) as { id: string; email: string; email_verified: number; restaurant_id: string | null } | undefined;
+    if (user && user.email_verified !== 1) {
+      await createVerificationToken(user.id, user.email, user.restaurant_id).catch(() => {
+        console.error('Unable to enqueue email verification');
+      });
+    }
   }
   res.status(202).json({ message: 'If the account requires verification, a message will be sent.' });
 });
@@ -400,18 +433,8 @@ router.post('/password/forgot', async (req, res) => {
     const user = await getDb().prepare('SELECT id, email, restaurant_id FROM users WHERE lower(email) = lower(?)')
       .get(parsed.data.email) as { id: string; email: string; restaurant_id: string | null } | undefined;
     if (user) {
-      const token = randomToken();
-      await getDb().prepare(`
-        INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
-        VALUES (?, ?, ?, 'PASSWORD_RESET', CURRENT_TIMESTAMP + INTERVAL '30 minutes')
-      `).run(`aot_${crypto.randomBytes(12).toString('hex')}`, user.id, sha256(token));
-      const resetUrl = new URL('/reset-password', process.env.APP_URL || 'http://localhost:3000');
-      resetUrl.searchParams.set('token', token);
-      await enqueueSecurityEmail({
-        dedupKey: `password-reset-request:${user.id}:${Math.floor(Date.now() / 900000)}`,
-        to: user.email,
-        subject: 'Reset your EasyDine password',
-        text: `Reset your EasyDine password by opening: ${resetUrl.toString()}\n\nThis link expires in 30 minutes.`,
+      await queueAccountLink(user.id, user.email, user.restaurant_id, 'PASSWORD_RESET').catch(() => {
+        console.error('Unable to enqueue password reset');
       });
       await recordSecurityEvent({
         restaurantId: user.restaurant_id ?? null,
@@ -471,6 +494,7 @@ router.post('/password/reset', async (req, res) => {
   });
   await enqueueSecurityEmail({
     dedupKey: `password-reset:${user.id}:${Math.floor(Date.now() / 900000)}`,
+    restaurantId: user.restaurant_id,
     to: user.email,
     subject: 'Your EasyDine password was reset',
     text: 'For your security, your EasyDine password was reset and all active sessions were revoked. If you did not make this change, contact support immediately.',
@@ -566,6 +590,7 @@ router.post('/mfa/confirm', async (req, res) => {
   });
   await enqueueSecurityEmail({
     dedupKey: `mfa-enabled:${user.userId}:${Math.floor(Date.now() / 900000)}`,
+    restaurantId: user.restaurantId,
     to: user.email,
     subject: 'Multi-factor authentication enabled',
     text: 'Multi-factor authentication was enabled for your EasyDine account. If you did not make this change, contact support immediately.',
@@ -616,6 +641,7 @@ router.post('/mfa/verify', async (req, res) => {
     if (!challenge || challenge.is_active !== 1 || (challenge.restaurant_id && challenge.restaurant_active !== 1)) {
       return undefined;
     }
+    let usedRecovery = false;
     let verified = verifyTotp(decryptTotpSecret(challenge.secret_encrypted), parsed.data.code);
     if (!verified) {
       const recovery = await txDb.prepare(`
@@ -629,13 +655,14 @@ router.post('/mfa/verify', async (req, res) => {
           WHERE id = ? AND used_at IS NULL
         `).run(recovery.id);
         verified = updated.changes === 1;
+        usedRecovery = verified;
       }
     }
     if (!verified) return undefined;
     await txDb.prepare('UPDATE auth_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?')
       .run(challenge.challenge_id);
     await txDb.prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP::text WHERE id = ?').run(challenge.id);
-    return challenge as Record<string, any>;
+    return { ...challenge, usedRecovery } as Record<string, any>;
   });
   if (!result) {
     await recordSecurityEvent({
@@ -665,6 +692,14 @@ router.post('/mfa/verify', async (req, res) => {
     ipAddress: req.ip,
     details: { mfa: true },
   });
+  if (result.usedRecovery) {
+    await enqueueSecurityEmail({
+      dedupKey: 'mfa-recovery:' + result.challenge_id,
+      restaurantId: user.restaurantId, to: user.email,
+      subject: 'EasyDine recovery code used',
+      text: 'A recovery code was used to sign in to your EasyDine account. If you did not sign in, review your account security and revoke your active sessions.',
+    }).catch(() => console.error('Unable to enqueue MFA recovery notice'));
+  }
   res.json({
     token: tokens.token,
     csrfToken: tokens.csrfToken,
@@ -821,7 +856,7 @@ router.post('/register-restaurant', async (req, res) => {
     }
   });
 
-  await createVerificationToken(ownerId, parsed.data.email);
+  await createVerificationToken(ownerId, parsed.data.email, restId);
   await recordSecurityEvent({
     restaurantId: restId,
     userId: ownerId,
@@ -933,6 +968,7 @@ router.post('/logout-all', authenticate, async (req: AuthedRequest, res) => {
   });
   await enqueueSecurityEmail({
     dedupKey: `logout-all:${req.user!.userId}:${Math.floor(Date.now() / 900000)}`,
+    restaurantId: req.user!.restaurantId,
     to: req.user!.email,
     subject: 'All EasyDine sessions were revoked',
     text: 'For your security, all active EasyDine sessions for your account were revoked. If you did not initiate this action, contact support immediately.',
@@ -969,6 +1005,13 @@ router.delete('/sessions/:sessionId', authenticate, async (req: AuthedRequest, r
     ipAddress: req.ip,
     details: { revokedSessionId: req.params.sessionId },
   });
+  await enqueueSecurityEmail({
+    dedupKey: 'session-revoked:' + req.params.sessionId,
+    restaurantId: req.user!.restaurantId,
+    to: req.user!.email,
+    subject: 'An EasyDine session was revoked',
+    text: 'A signed-in session was revoked from your EasyDine account. If you did not make this change, review your account security.',
+  }).catch(() => console.error('Unable to enqueue session revocation notice'));
   res.json({ revoked: true });
 });
 
@@ -1033,6 +1076,7 @@ router.put('/password', authenticate, async (req: AuthedRequest, res) => {
   });
   await enqueueSecurityEmail({
     dedupKey: `password-changed:${req.user!.userId}:${Math.floor(Date.now() / 900000)}`,
+    restaurantId: req.user!.restaurantId,
     to: row.email,
     subject: 'Your EasyDine password changed',
     text: 'Your EasyDine password was changed. If you did not make this change, contact support immediately.',
@@ -1251,6 +1295,15 @@ router.post('/accept-invitation', async (req, res) => {
     ipAddress: req.ip,
     details: { role: inv.role },
   });
+
+  await withDatabaseTenant(inv.restaurant_id, () => Promise.all(['OWNER', 'MANAGER'].map((role) => dispatchNotification({
+    restaurantId: inv.restaurant_id,
+    type: 'STAFF_INVITATION_ACCEPTED',
+    targetRole: role,
+    dedupKey: inv.id + ':' + role,
+    title: 'Staff invitation accepted',
+    message: `${finalName} accepted the ${inv.role} invitation.`,
+  }))));
 
   res.status(200).json({
     token: tokens.token,

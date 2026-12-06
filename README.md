@@ -81,6 +81,7 @@ Important environment variables:
 - `TEST_DATABASE_URL` (separate disposable PostgreSQL database for workflow tests; must not match `DATABASE_URL`)
 - `TEST_APP_DATABASE_URL` (restricted `NOBYPASSRLS` role used by tests to exercise RLS)
 - `DB_POOL_MAX=10` (optional PostgreSQL connection-pool size)
+- `REDIS_ENABLED=false` by default; enable Redis with a TLS-only `REDIS_URL=rediss://...` endpoint. Public menu data is cached for up to 180 seconds, Redis-backed rate limits are shared across app instances, and read caching falls back to PostgreSQL if Redis is unavailable. Plaintext `redis://` URLs are refused.
 - `SQLITE_IMPORT_PATH=data/restaurantos.db` (optional SQLite import source path)
 - `JWT_SECRET`, `RLS_CONTEXT_SECRET`, `TABLE_PIN_PEPPER`, `TOTP_ENCRYPTION_KEY` (independent cryptographically random secrets; see `.env.example`)
 - `RESEND_API_KEY`, `EMAIL_FROM` (required for production verification, recovery, and invitation email)

@@ -174,18 +174,18 @@ function QuickTapChallenge({
 
   if (phase === 'SETUP') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-xl font-bold text-white">Quick Tap Challenge</h3>
-          <button onClick={onBack} className="text-sm text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-800">
+          <h3 className="text-xl font-bold text-[#202124]">Quick Tap Challenge</h3>
+          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
           </button>
         </div>
-        <p className="text-sm text-zinc-400 mb-6">
+        <p className="text-sm text-[#686B78] mb-6">
           30-second chef reflex sprint! Tap only the requested dish as fast as possible to boost your reaction score.
         </p>
-        {error && <p className="text-sm text-rose-400 mb-3">{error}</p>}
-        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold">
+        {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
+        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start 30s Sprint
         </button>
       </div>
@@ -194,25 +194,25 @@ function QuickTapChallenge({
 
   if (phase === 'RESULT') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto text-center">
-        <Zap className="w-10 h-10 text-orange-400 mx-auto mb-3" />
-        <h3 className="text-2xl font-bold text-white mb-1">Lightning Reflexes!</h3>
-        <p className="text-sm text-zinc-400 mb-5">Average reaction speed: {avgReaction} ms</p>
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto text-center">
+        <Zap className="w-10 h-10 text-[#FC8019] mx-auto mb-3" />
+        <h3 className="text-2xl font-bold text-[#202124] mb-1">Lightning Reflexes!</h3>
+        <p className="text-sm text-[#686B78] mb-5">Average reaction speed: {avgReaction} ms</p>
         <div className="grid grid-cols-2 gap-3 mb-6">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Final Score</div>
-            <div className="text-2xl font-bold font-mono text-white">{result?.score ?? score}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Final Score</div>
+            <div className="text-2xl font-bold font-mono text-[#202124]">{result?.score ?? score}</div>
           </div>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Points Earned</div>
-            <div className="text-2xl font-bold font-mono text-emerald-400">+{result?.pointsAwarded ?? 0}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Points Earned</div>
+            <div className="text-2xl font-bold font-mono text-[#16803C]">+{result?.pointsAwarded ?? 0}</div>
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-orange-500 text-white font-semibold">
+          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
           </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-zinc-800 text-zinc-200 font-semibold">
+          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
           </button>
         </div>
@@ -221,21 +221,21 @@ function QuickTapChallenge({
   }
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 max-w-xl mx-auto">
-      <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800">
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 max-w-xl mx-auto">
+      <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#E5E7EB]">
         <div>
-          <span className="text-xs text-zinc-400">TAP NOW:</span>
-          <div className="text-lg font-bold text-orange-400">{targetName}</div>
+          <span className="text-xs text-[#686B78]">TAP NOW:</span>
+          <div className="text-lg font-bold text-[#FC8019]">{targetName}</div>
         </div>
         <div className="flex items-center gap-4 font-mono">
-          <span className="text-base font-bold text-white">{score} pts</span>
-          <span className={`flex items-center gap-1 font-bold ${timeLeft <= 7 ? 'text-rose-400' : 'text-emerald-400'}`}>
+          <span className="text-base font-bold text-[#202124]">{score} pts</span>
+          <span className={`flex items-center gap-1 font-bold ${timeLeft <= 7 ? 'text-[#D92D20]' : 'text-[#16803C]'}`}>
             <Clock className="w-4 h-4" /> {timeLeft}s
           </span>
         </div>
       </div>
 
-      <div className="relative h-72 bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden">
+      <div className="relative h-72 bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl overflow-hidden">
         {tiles.map((tile) => (
           <button
             key={tile.id}
@@ -244,7 +244,7 @@ function QuickTapChallenge({
             className={`absolute px-3.5 py-2.5 rounded-xl text-xs font-bold border shadow-lg active:scale-95 transition-transform ${
               tile.isTarget
                 ? 'bg-orange-500/20 border-orange-500 text-orange-200'
-                : 'bg-zinc-900 border-zinc-700 text-zinc-300'
+                : 'bg-white border-[#D1D5DB] text-[#4B5563]'
             }`}
           >
             {tile.label}
@@ -465,18 +465,18 @@ function CatchTheFoodCanvas({
 
   if (phase === 'SETUP') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto">
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-xl font-bold text-white">Catch the Food</h3>
-          <button onClick={onBack} className="text-sm text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg bg-zinc-800">
+          <h3 className="text-xl font-bold text-[#202124]">Catch the Food</h3>
+          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
           </button>
         </div>
-        <p className="text-sm text-zinc-400 mb-6">
+        <p className="text-sm text-[#686B78] mb-6">
           Slide your copper handi with touch, mouse, or arrow keys to catch delicious dishes and dodge spoiled hazards!
         </p>
-        {error && <p className="text-sm text-rose-400 mb-3">{error}</p>}
-        <button onClick={startCatch} className="w-full py-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold">
+        {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
+        <button onClick={startCatch} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Arcade Game
         </button>
       </div>
@@ -485,24 +485,24 @@ function CatchTheFoodCanvas({
 
   if (phase === 'RESULT') {
     return (
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-xl mx-auto text-center">
-        <Sparkles className="w-10 h-10 text-orange-400 mx-auto mb-3" />
-        <h3 className="text-2xl font-bold text-white mb-1">Arcade Run Complete!</h3>
+      <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto text-center">
+        <Sparkles className="w-10 h-10 text-[#FC8019] mx-auto mb-3" />
+        <h3 className="text-2xl font-bold text-[#202124] mb-1">Arcade Run Complete!</h3>
         <div className="grid grid-cols-2 gap-3 my-5">
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Final Score</div>
-            <div className="text-2xl font-bold font-mono text-white">{result?.score ?? score}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Final Score</div>
+            <div className="text-2xl font-bold font-mono text-[#202124]">{result?.score ?? score}</div>
           </div>
-          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4">
-            <div className="text-xs text-zinc-400">Points Earned</div>
-            <div className="text-2xl font-bold font-mono text-emerald-400">+{result?.pointsAwarded ?? 0}</div>
+          <div className="bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4">
+            <div className="text-xs text-[#686B78]">Points Earned</div>
+            <div className="text-2xl font-bold font-mono text-[#16803C]">+{result?.pointsAwarded ?? 0}</div>
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startCatch} className="flex-1 py-3 rounded-xl bg-orange-500 text-white font-semibold">
+          <button onClick={startCatch} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
           </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-zinc-800 text-zinc-200 font-semibold">
+          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
           </button>
         </div>
@@ -511,15 +511,15 @@ function CatchTheFoodCanvas({
   }
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 max-w-xl mx-auto">
-      <div className="flex items-center justify-between pb-3 mb-3 border-b border-zinc-800 text-xs font-mono">
-        <span className="flex items-center gap-1 text-rose-400">
+    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 max-w-xl mx-auto">
+      <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#E5E7EB] text-xs font-mono">
+        <span className="flex items-center gap-1 text-[#D92D20]">
           <Heart className="w-4 h-4 fill-rose-400" /> {lives} Lives
         </span>
-        <span className="flex items-center gap-1 text-orange-400 font-bold text-sm">
+        <span className="flex items-center gap-1 text-[#FC8019] font-bold text-sm">
           <Flame className="w-4 h-4" /> {score} pts
         </span>
-        <span className="flex items-center gap-1 text-emerald-400">
+        <span className="flex items-center gap-1 text-[#16803C]">
           <Clock className="w-3.5 h-3.5" /> {timeLeft}s
         </span>
       </div>
@@ -532,9 +532,9 @@ function CatchTheFoodCanvas({
         onTouchMove={(e) => {
           if (e.touches[0]) movePointer(e.touches[0].clientX);
         }}
-        className="w-full max-w-[360px] mx-auto block rounded-xl border border-zinc-800 touch-none cursor-ew-resize"
+        className="w-full max-w-[360px] mx-auto block rounded-xl border border-[#E5E7EB] touch-none cursor-ew-resize"
       />
-      <p className="text-[11px] text-zinc-500 text-center mt-2">Drag finger/mouse across canvas or use Left/Right keys</p>
+      <p className="text-[11px] text-[#8A8D98] text-center mt-2">Drag finger/mouse across canvas or use Left/Right keys</p>
     </div>
   );
 }

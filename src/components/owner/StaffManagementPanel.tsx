@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { EdBadge, EdButton, EdCard, EdDialog } from '../ui/Primitives';
 import { apiFetch } from '../../lib/api';
 
 export interface StaffSection {
@@ -76,6 +77,9 @@ const ROLE_ICON: Record<string, any> = {
   WAITER: HandPlatter,
   KITCHEN_STAFF: ChefHat,
 };
+
+const inputCls =
+  'w-full px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019]';
 
 export function StaffManagementPanel({
   staff,
@@ -234,41 +238,38 @@ export function StaffManagementPanel({
   const pendingInvites = invitations.filter((i) => i.status === 'PENDING');
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+      <EdCard className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
-            <Users className="w-4 h-4 text-orange-400" /> Restaurant Staff &amp; Departments
+          <h3 className="text-base font-bold text-[#202124] ed-ink flex items-center gap-2">
+            <Users className="w-4 h-4 text-[#FC8019]" /> Restaurant Staff &amp; Departments
           </h3>
-          <p className="text-xs text-zinc-400 mt-0.5">
+          <p className="text-xs text-[#686B78] ed-muted mt-0.5">
             Organize Managers, Cashiers, Waiters, Kitchen Staff, and custom departments with role-locked invitations.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
+          <EdButton
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               setErrorMsg('');
               setCustomSectionOpen(true);
             }}
-            className="px-3.5 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center gap-1.5"
           >
-            <FolderPlus className="w-3.5 h-3.5 text-orange-400" /> + Add Custom Section
-          </button>
-          <button
-            type="button"
-            onClick={() => openAddForSection()}
-            className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 text-xs font-bold flex items-center gap-1.5"
-          >
-            <UserPlus className="w-3.5 h-3.5" /> Add Staff
-          </button>
+            <FolderPlus className="w-3.5 h-3.5 text-[#FC8019]" /> + Add Custom Section
+          </EdButton>
+          <EdButton type="button" size="sm" onClick={() => openAddForSection()}>
+            <UserPlus className="w-3.5 h-3.5" /> Invite / Add Staff
+          </EdButton>
         </div>
-      </div>
+      </EdCard>
 
       {/* Quick Custom Section Presets */}
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
-        <span className="text-zinc-500">Quick-add custom department:</span>
+        <span className="text-[#686B78] font-semibold">Quick-add department:</span>
         {[
           { name: 'Head Chef', mappedRole: 'KITCHEN_STAFF' },
           { name: 'Assistant Chef', mappedRole: 'KITCHEN_STAFF' },
@@ -276,7 +277,6 @@ export function StaffManagementPanel({
           { name: 'Beverage Department', mappedRole: 'KITCHEN_STAFF' },
           { name: 'Supervisor', mappedRole: 'MANAGER' },
           { name: 'Cleaning Staff', mappedRole: 'WAITER' },
-          { name: 'Delivery Department', mappedRole: 'WAITER' },
         ]
           .filter((p) => !sections.some((s) => s.name.toLowerCase() === p.name.toLowerCase()))
           .map((preset) => (
@@ -291,7 +291,7 @@ export function StaffManagementPanel({
                 notify(`Added ${preset.name} section`);
                 onRefresh();
               }}
-              className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-orange-500/50 text-zinc-300"
+              className="px-2.5 py-1 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#FC8019] text-[#202124] font-semibold cursor-pointer"
             >
               + {preset.name}
             </button>
@@ -310,31 +310,25 @@ export function StaffManagementPanel({
           );
 
           return (
-            <div key={sec.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+            <EdCard key={sec.id} className="p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-orange-400">
+                  <div className="w-10 h-10 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center text-[#FC8019] shrink-0">
                     <Icon className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-sm font-bold text-white uppercase tracking-wide">{sec.name}</h4>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-400">
-                        {sec.mapped_role}
-                      </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-[#202124] ed-ink uppercase tracking-wide">{sec.name}</h4>
+                      <EdBadge>{sec.mapped_role}</EdBadge>
                     </div>
-                    <p className="text-xs text-zinc-400">{sec.description || `${sec.name} department`}</p>
+                    <p className="text-xs text-[#686B78] ed-muted mt-0.5">{sec.description || `${sec.name} department`}</p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openAddForSection(sec)}
-                    className="px-3 py-1.5 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 border border-orange-500/40 text-orange-300 text-xs font-semibold flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add {sec.name}
-                  </button>
+                  <EdButton type="button" variant="secondary" size="sm" onClick={() => openAddForSection(sec)}>
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </EdButton>
                   {sec.is_default !== 1 && (
                     <button
                       type="button"
@@ -343,7 +337,7 @@ export function StaffManagementPanel({
                         notify(`Removed ${sec.name} section`);
                         onRefresh();
                       }}
-                      className="p-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-500 hover:text-rose-400"
+                      className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                       title="Delete Custom Section"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -352,31 +346,23 @@ export function StaffManagementPanel({
                 </div>
               </div>
 
-              {/* Active Staff Members in Section */}
               <div className="space-y-2">
                 {sectionMembers.length === 0 && sectionInvites.length === 0 ? (
-                  <div className="p-4 rounded-xl bg-zinc-950/60 border border-dashed border-zinc-800 text-center text-xs text-zinc-500">
+                  <div className="p-4 rounded-xl bg-[#F9FAFB] border border-dashed border-[#E5E7EB] text-center text-xs text-[#686B78]">
                     No staff assigned to {sec.name} yet.
                   </div>
                 ) : (
                   <>
                     {sectionMembers.map((m) => (
-                      <div
-                        key={m.id}
-                        className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-3"
-                      >
+                      <div key={m.id} className="ed-surface-subtle p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-white truncate">{m.name}</span>
-                            <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-                                m.is_active === 1 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-800 text-zinc-400'
-                              }`}
-                            >
+                            <span className="text-xs font-bold text-[#202124] ed-ink truncate">{m.name}</span>
+                            <EdBadge tone={m.is_active === 1 ? 'green' : 'neutral'}>
                               {m.is_active === 1 ? 'Active' : 'Inactive'}
-                            </span>
+                            </EdBadge>
                           </div>
-                          <div className="text-[11px] text-zinc-400 truncate">
+                          <div className="text-[11px] text-[#686B78] ed-muted truncate">
                             {m.email} {m.phone ? `· ${m.phone}` : ''}
                           </div>
                         </div>
@@ -396,7 +382,7 @@ export function StaffManagementPanel({
                                 isActive: m.is_active === 1,
                               });
                             }}
-                            className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-white"
+                            className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
                             title="Edit Staff"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -408,7 +394,7 @@ export function StaffManagementPanel({
                               notify(`Removed ${m.name}`);
                               onRefresh();
                             }}
-                            className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-500 hover:text-rose-400"
+                            className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                             title="Delete Staff"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -418,28 +404,38 @@ export function StaffManagementPanel({
                     ))}
 
                     {sectionInvites.map((inv) => (
-                      <div
-                        key={inv.id}
-                        className="p-3 rounded-xl bg-amber-500/5 border border-amber-500/25 flex items-center justify-between gap-2"
-                      >
+                      <div key={inv.id} className="p-3 rounded-xl bg-[#FFFBEB] border border-[#B45309]/25 flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <Mail className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                            <span className="text-xs font-semibold text-white truncate">{inv.full_name}</span>
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
-                              INVITED
-                            </span>
+                            <Mail className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                            <span className="text-xs font-bold text-[#202124] truncate">{inv.full_name}</span>
+                            <EdBadge tone="warning">INVITED</EdBadge>
                           </div>
-                          <div className="text-[11px] text-zinc-400 truncate">{inv.email}</div>
+                          <div className="text-[11px] text-[#686B78] truncate">{inv.email}</div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => copyLink(inv.token, inv.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px] text-orange-300 flex items-center gap-1"
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#C45100] flex items-center gap-1"
                           >
                             {copiedToken === inv.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                            {copiedToken === inv.id ? 'Copied' : 'Copy Invite'}
+                            {copiedToken === inv.id ? 'Copied' : 'Copy'}
+                          </button>
+                          <button
+                            type="button"
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#202124]"
+                            onClick={async () => {
+                              try {
+                                await apiFetch(`/api/owner/staff/invitations/${inv.id}/resend`, { method: 'POST' });
+                                notify('Invitation email queued');
+                                onRefresh();
+                              } catch (error) {
+                                notify(error instanceof Error ? error.message : 'Unable to resend invitation');
+                              }
+                            }}
+                          >
+                            Resend
                           </button>
                           <button
                             type="button"
@@ -448,7 +444,7 @@ export function StaffManagementPanel({
                               notify('Invitation revoked');
                               onRefresh();
                             }}
-                            className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-500 hover:text-rose-400"
+                            className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                             title="Revoke Invitation"
                           >
                             <X className="w-3.5 h-3.5" />
@@ -459,335 +455,235 @@ export function StaffManagementPanel({
                   </>
                 )}
               </div>
-            </div>
+            </EdCard>
           );
         })}
       </div>
 
       {/* Add Staff Modal */}
-      {addStaffOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-lg p-6 space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-orange-400" />
-                {addModalSection ? `Add Staff · ${addModalSection.name}` : 'Add Staff Member'}
-              </h3>
-              <button onClick={() => setAddStaffOpen(false)} className="text-zinc-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
+      <EdDialog
+        open={addStaffOpen}
+        onClose={() => setAddStaffOpen(false)}
+        title={addModalSection ? `Add Staff · ${addModalSection.name}` : 'Add Staff Member'}
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4">
+          {errorMsg && (
+            <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-[#D92D20] text-xs font-medium">
+              {errorMsg}
             </div>
+          )}
 
-            {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs">{errorMsg}</div>
-            )}
-
-            {lastInviteUrl && (
-              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-                <div className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                  <UserCheck className="w-4 h-4" /> Staff Invitation Ready!
-                </div>
-                <p className="text-[11px] text-zinc-300">
-                  Share this secure onboarding link with the staff member. Their restaurant and role ({staffForm.role}) are pre-locked.
-                </p>
-                <div className="flex gap-2">
-                  <input
-                    readOnly
-                    value={lastInviteUrl}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-[11px] font-mono text-zinc-200"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => copyLink(lastInviteUrl, 'new')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                  >
-                    {copiedToken === 'new' ? 'Copied!' : 'Copy'}
-                  </button>
-                </div>
+          {lastInviteUrl && (
+            <div className="p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 space-y-2">
+              <div className="text-xs font-bold text-[#15803D] flex items-center gap-1.5">
+                <UserCheck className="w-4 h-4" /> Staff Invitation Ready!
               </div>
-            )}
-
-            <form onSubmit={handleSubmitStaff} className="space-y-3.5">
-              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-zinc-950 border border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => setStaffForm((p) => ({ ...p, mode: 'INVITE' }))}
-                  className={`py-2 rounded-lg text-xs font-semibold ${
-                    staffForm.mode === 'INVITE' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400'
-                  }`}
-                >
-                  Send Staff Invitation
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStaffForm((p) => ({ ...p, mode: 'DIRECT' }))}
-                  className={`py-2 rounded-lg text-xs font-semibold ${
-                    staffForm.mode === 'DIRECT' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400'
-                  }`}
-                >
-                  Create with Password
-                </button>
+              <p className="text-[11px] text-[#202124]">
+                Share this secure onboarding link with the staff member. Their restaurant and role ({staffForm.role}) are pre-locked.
+              </p>
+              <div className="flex gap-2">
+                <input readOnly value={lastInviteUrl} className="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-mono text-[#202124]" />
+                <EdButton type="button" size="sm" variant="success" onClick={() => copyLink(lastInviteUrl, 'new')}>
+                  {copiedToken === 'new' ? 'Copied!' : 'Copy'}
+                </EdButton>
               </div>
+            </div>
+          )}
 
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Full Name</label>
-                  <input
-                    required
-                    value={staffForm.fullName}
-                    onChange={(e) => setStaffForm((p) => ({ ...p, fullName: e.target.value }))}
-                    placeholder="e.g. Rohan Verma"
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Phone Number</label>
-                  <input
-                    value={staffForm.phone}
-                    onChange={(e) => setStaffForm((p) => ({ ...p, phone: e.target.value }))}
-                    placeholder="+91 98250 00000"
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  required
-                  value={staffForm.email}
-                  onChange={(e) => setStaffForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="staff@restaurant.com"
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                />
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Department / Section</label>
-                  <select
-                    value={staffForm.sectionId}
-                    onChange={(e) => {
-                      const sec = sections.find((s) => s.id === e.target.value);
-                      setStaffForm((p) => ({
-                        ...p,
-                        sectionId: e.target.value,
-                        departmentName: sec?.name || p.departmentName,
-                        role: (sec?.mapped_role as any) || p.role,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  >
-                    {sections.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">System Role</label>
-                  <select
-                    value={staffForm.role}
-                    onChange={(e) => setStaffForm((p) => ({ ...p, role: e.target.value as any }))}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  >
-                    <option value="MANAGER">MANAGER</option>
-                    <option value="CASHIER">CASHIER</option>
-                    <option value="WAITER">WAITER</option>
-                    <option value="KITCHEN_STAFF">KITCHEN_STAFF</option>
-                  </select>
-                </div>
-              </div>
-
-              {staffForm.mode === 'DIRECT' && (
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Initial Password (min 6 chars)</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={staffForm.password}
-                    onChange={(e) => setStaffForm((p) => ({ ...p, password: e.target.value }))}
-                    placeholder="Create staff password"
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1.5">Permissions</label>
-                <div className="flex flex-wrap gap-1.5">
-                  {AVAILABLE_PERMISSIONS.map((perm) => {
-                    const checked = staffForm.permissions.includes(perm.id);
-                    return (
-                      <button
-                        key={perm.id}
-                        type="button"
-                        onClick={() =>
-                          setStaffForm((p) => ({
-                            ...p,
-                            permissions: checked
-                              ? p.permissions.filter((x) => x !== perm.id)
-                              : [...p.permissions, perm.id],
-                          }))
-                        }
-                        className={`px-2.5 py-1 rounded-lg text-[11px] border ${
-                          checked
-                            ? 'bg-orange-500/15 border-orange-500 text-orange-300'
-                            : 'bg-zinc-950 border-zinc-800 text-zinc-400'
-                        }`}
-                      >
-                        {perm.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
+          <form onSubmit={handleSubmitStaff} className="space-y-3.5">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
               <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs"
+                type="button"
+                onClick={() => setStaffForm((p) => ({ ...p, mode: 'INVITE' }))}
+                className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                  staffForm.mode === 'INVITE' ? 'bg-[#FC8019] text-white' : 'text-[#686B78]'
+                }`}
               >
-                {staffForm.mode === 'INVITE' ? 'Generate & Send Invitation' : 'Create Staff Account'}
+                Send Staff Invitation
               </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Custom Section Modal */}
-      {customSectionOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Create Custom Staff Section</h3>
-              <button onClick={() => setCustomSectionOpen(false)} className="text-zinc-400 hover:text-white">
-                <X className="w-4 h-4" />
+              <button
+                type="button"
+                onClick={() => setStaffForm((p) => ({ ...p, mode: 'DIRECT' }))}
+                className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
+                  staffForm.mode === 'DIRECT' ? 'bg-[#FC8019] text-white' : 'text-[#686B78]'
+                }`}
+              >
+                Create with Password
               </button>
             </div>
-            <form onSubmit={handleCreateCustomSection} className="space-y-3">
+
+            <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Section / Department Name</label>
-                <input
-                  required
-                  value={sectionForm.name}
-                  onChange={(e) => setSectionForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="e.g. Head Chef, Bakery, Cleaning Staff"
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Full Name</label>
+                <input required value={staffForm.fullName} onChange={(e) => setStaffForm((p) => ({ ...p, fullName: e.target.value }))} placeholder="e.g. Rohan Verma" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Dashboard Access Level</label>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Phone Number</label>
+                <input value={staffForm.phone} onChange={(e) => setStaffForm((p) => ({ ...p, phone: e.target.value }))} placeholder="+91 98250 00000" className={inputCls} />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#202124] mb-1">Email Address</label>
+              <input type="email" required value={staffForm.email} onChange={(e) => setStaffForm((p) => ({ ...p, email: e.target.value }))} placeholder="staff@restaurant.com" className={inputCls} />
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Department / Section</label>
                 <select
-                  value={sectionForm.mappedRole}
-                  onChange={(e) => setSectionForm((p) => ({ ...p, mappedRole: e.target.value as any }))}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  value={staffForm.sectionId}
+                  onChange={(e) => {
+                    const sec = sections.find((s) => s.id === e.target.value);
+                    setStaffForm((p) => ({
+                      ...p,
+                      sectionId: e.target.value,
+                      departmentName: sec?.name || p.departmentName,
+                      role: (sec?.mapped_role as any) || p.role,
+                    }));
+                  }}
+                  className={inputCls}
                 >
-                  <option value="KITCHEN_STAFF">Kitchen Workspace (Chefs, Bakery, Beverage)</option>
-                  <option value="WAITER">Waiter Workspace (Floor, Cleaning, Delivery)</option>
-                  <option value="CASHIER">Cashier Workspace (Billing &amp; POS)</option>
-                  <option value="MANAGER">Manager Workspace (Supervisors)</option>
+                  {sections.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Description</label>
-                <input
-                  value={sectionForm.description}
-                  onChange={(e) => setSectionForm((p) => ({ ...p, description: e.target.value }))}
-                  placeholder="Department responsibilities..."
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                />
+                <label className="block text-xs font-semibold text-[#202124] mb-1">System Role</label>
+                <select value={staffForm.role} onChange={(e) => setStaffForm((p) => ({ ...p, role: e.target.value as any }))} className={inputCls}>
+                  <option value="MANAGER">MANAGER</option>
+                  <option value="CASHIER">CASHIER</option>
+                  <option value="WAITER">WAITER</option>
+                  <option value="KITCHEN_STAFF">KITCHEN_STAFF</option>
+                </select>
               </div>
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-orange-500 text-zinc-950 font-bold text-xs">
-                Create Section
-              </button>
-            </form>
-          </div>
+            </div>
+
+            {staffForm.mode === 'DIRECT' && (
+              <div>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Initial Password (min 12 chars)</label>
+                <input type="password" required minLength={12} value={staffForm.password} onChange={(e) => setStaffForm((p) => ({ ...p, password: e.target.value }))} placeholder="Create staff password" className={inputCls} />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-[#202124] mb-1.5">Permissions</label>
+              <div className="flex flex-wrap gap-1.5">
+                {AVAILABLE_PERMISSIONS.map((perm) => {
+                  const checked = staffForm.permissions.includes(perm.id);
+                  return (
+                    <button
+                      key={perm.id}
+                      type="button"
+                      onClick={() =>
+                        setStaffForm((p) => ({
+                          ...p,
+                          permissions: checked ? p.permissions.filter((x) => x !== perm.id) : [...p.permissions, perm.id],
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        checked ? 'bg-[#FFF3E8] border-[#FC8019] text-[#C45100]' : 'bg-[#F7F8FA] border-[#E5E7EB] text-[#686B78]'
+                      }`}
+                    >
+                      {perm.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <EdButton type="submit" className="w-full" size="lg">
+              {staffForm.mode === 'INVITE' ? 'Generate & Send Invitation' : 'Create Staff Account'}
+            </EdButton>
+          </form>
         </div>
-      )}
+      </EdDialog>
+
+      {/* Custom Section Modal */}
+      <EdDialog
+        open={customSectionOpen}
+        onClose={() => setCustomSectionOpen(false)}
+        title="Create Custom Staff Section"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleCreateCustomSection} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Section / Department Name</label>
+            <input required value={sectionForm.name} onChange={(e) => setSectionForm((p) => ({ ...p, name: e.target.value }))} placeholder="e.g. Head Chef, Bakery, Cleaning Staff" className={inputCls} />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Dashboard Access Level</label>
+            <select value={sectionForm.mappedRole} onChange={(e) => setSectionForm((p) => ({ ...p, mappedRole: e.target.value as any }))} className={inputCls}>
+              <option value="KITCHEN_STAFF">Kitchen Workspace (Chefs, Bakery, Beverage)</option>
+              <option value="WAITER">Waiter Workspace (Floor, Cleaning)</option>
+              <option value="CASHIER">Cashier Workspace (Billing &amp; POS)</option>
+              <option value="MANAGER">Manager Workspace (Supervisors)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Description</label>
+            <input value={sectionForm.description} onChange={(e) => setSectionForm((p) => ({ ...p, description: e.target.value }))} placeholder="Department responsibilities..." className={inputCls} />
+          </div>
+          <EdButton type="submit" className="w-full">Create Section</EdButton>
+        </form>
+      </EdDialog>
 
       {/* Edit Staff Member Modal */}
-      {editingMember && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Edit Staff Assignment</h3>
-              <button onClick={() => setEditingMember(null)} className="text-zinc-400 hover:text-white">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveEdit} className="space-y-3">
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Full Name</label>
-                <input
-                  required
-                  value={editForm.name}
-                  onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1">Phone</label>
-                <input
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Section</label>
-                  <select
-                    value={editForm.sectionId}
-                    onChange={(e) => {
-                      const sec = sections.find((s) => s.id === e.target.value);
-                      setEditForm((p) => ({
-                        ...p,
-                        sectionId: e.target.value,
-                        departmentName: sec?.name || p.departmentName,
-                        role: sec?.mapped_role || p.role,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  >
-                    {sections.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Role</label>
-                  <select
-                    value={editForm.role}
-                    onChange={(e) => setEditForm((p) => ({ ...p, role: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
-                  >
-                    <option value="MANAGER">MANAGER</option>
-                    <option value="CASHIER">CASHIER</option>
-                    <option value="WAITER">WAITER</option>
-                    <option value="KITCHEN_STAFF">KITCHEN_STAFF</option>
-                  </select>
-                </div>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={editForm.isActive}
-                  onChange={(e) => setEditForm((p) => ({ ...p, isActive: e.target.checked }))}
-                />
-                Account Active
-              </label>
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-orange-500 text-zinc-950 font-bold text-xs">
-                Save Changes
-              </button>
-            </form>
+      <EdDialog
+        open={Boolean(editingMember)}
+        onClose={() => setEditingMember(null)}
+        title="Edit Staff Assignment"
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Full Name</label>
+            <input required value={editForm.name} onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))} className={inputCls} />
           </div>
-        </div>
-      )}
+          <div>
+            <label className="block text-xs font-semibold text-[#202124] mb-1">Phone</label>
+            <input value={editForm.phone} onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))} className={inputCls} />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#202124] mb-1">Section</label>
+              <select
+                value={editForm.sectionId}
+                onChange={(e) => {
+                  const sec = sections.find((s) => s.id === e.target.value);
+                  setEditForm((p) => ({
+                    ...p,
+                    sectionId: e.target.value,
+                    departmentName: sec?.name || p.departmentName,
+                    role: sec?.mapped_role || p.role,
+                  }));
+                }}
+                className={inputCls}
+              >
+                {sections.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#202124] mb-1">Role</label>
+              <select value={editForm.role} onChange={(e) => setEditForm((p) => ({ ...p, role: e.target.value }))} className={inputCls}>
+                <option value="MANAGER">MANAGER</option>
+                <option value="CASHIER">CASHIER</option>
+                <option value="WAITER">WAITER</option>
+                <option value="KITCHEN_STAFF">KITCHEN_STAFF</option>
+              </select>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-[#202124]">
+            <input type="checkbox" checked={editForm.isActive} onChange={(e) => setEditForm((p) => ({ ...p, isActive: e.target.checked }))} className="accent-[#FC8019]" />
+            Account Active
+          </label>
+          <EdButton type="submit" className="w-full">Save Changes</EdButton>
+        </form>
+      </EdDialog>
     </div>
   );
 }

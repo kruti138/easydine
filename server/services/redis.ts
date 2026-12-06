@@ -1,0 +1,211 @@
+import Redis from 'ioredis';
+import { randomUUID } from 'node:crypto';
+import { RedisStore, type RedisReply } from 'rate-limit-redis';
+
+interface CacheStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, expiry: 'EX', ttlSeconds: number): Promise<unknown>;
+  del(key: string): Promise<number>;
+}
+
+export interface CacheMetrics {
+  hits: number;
+  misses: number;
+  redisFailures: number;
+}
+
+export function createJsonCache(getStore: () => CacheStore | null) {
+  const inFlight = new Map<string, Promise<unknown>>();
+  const metrics: CacheMetrics = { hits: 0, misses: 0, redisFailures: 0 };
+
+  async function getOrLoad<T>(key: string, ttlSeconds: number, load: () => Promise<T>): Promise<T> {
+    const active = inFlight.get(key);
+    if (active) return active as Promise<T>;
+
+    const pending = (async () => {
+      const store = getStore();
+      if (store) {
+        try {
+          const cached = await store.get(key);
+          if (cached !== null) {
+            try {
+              metrics.hits += 1;
+              return JSON.parse(cached) as T;
+            } catch {
+              metrics.redisFailures += 1;
+            }
+          }
+        } catch {
+          metrics.redisFailures += 1;
+        }
+      }
+
+      metrics.misses += 1;
+      const value = await load();
+      if (store) {
+        try {
+          await store.set(key, JSON.stringify(value), 'EX', ttlSeconds);
+        } catch {
+          metrics.redisFailures += 1;
+        }
+      }
+      return value;
+    })();
+
+    inFlight.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      if (inFlight.get(key) === pending) inFlight.delete(key);
+    }
+  }
+
+  async function invalidate(key: string): Promise<void> {
+    const store = getStore();
+    inFlight.delete(key);
+    if (!store) return;
+    try {
+      await store.del(key);
+    } catch {
+      metrics.redisFailures += 1;
+    }
+  }
+
+  return { getOrLoad, invalidate, metrics };
+}
+
+let redisClient: Redis | null = null;
+let lastFailureLogAt = 0;
+
+function logRedisFailure(error: unknown): void {
+  const now = Date.now();
+  if (now - lastFailureLogAt < 30_000) return;
+  lastFailureLogAt = now;
+  console.error('Redis operation failed; using uncached PostgreSQL reads', {
+    errorType: error instanceof Error ? error.name : 'UnknownError',
+  });
+}
+
+function redisOptions() {
+  return {
+    lazyConnect: true,
+    connectTimeout: 3_000,
+    commandTimeout: 2_500,
+    maxRetriesPerRequest: 1,
+    enableOfflineQueue: false,
+    retryStrategy: (attempt: number) => attempt <= 3 ? Math.min(attempt * 250, 750) : null,
+    tls: process.env.REDIS_URL?.startsWith('rediss://') ? { rejectUnauthorized: true } : undefined,
+  };
+}
+
+export async function initializeRedis(): Promise<Redis | null> {
+  if (process.env.REDIS_ENABLED !== 'true') return null;
+  const url = process.env.REDIS_URL?.trim();
+  if (!url) {
+    console.error('Redis disabled: REDIS_URL is required when REDIS_ENABLED=true');
+    return null;
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    console.error('Redis disabled: REDIS_URL is invalid');
+    return null;
+  }
+  if (!['redis:', 'rediss:'].includes(parsedUrl.protocol)) {
+    console.error('Redis disabled: REDIS_URL must use redis:// or rediss://');
+    return null;
+  }
+  if (parsedUrl.protocol !== 'rediss:') {
+    console.error('Redis disabled: REDIS_URL must use rediss:// to protect credentials in transit');
+    return null;
+  }
+
+  const client = new Redis(url, redisOptions());
+  client.on('error', (error) => logRedisFailure(error));
+  try {
+    await client.connect();
+    await client.ping();
+    redisClient = client;
+    return client;
+  } catch (error) {
+    logRedisFailure(error);
+    client.disconnect();
+    return null;
+  }
+}
+
+export function getRedisClient(): Redis | null {
+  return redisClient?.status === 'ready' ? redisClient : null;
+}
+
+export function getRedisNamespace(): string {
+  const environment = process.env.NODE_ENV === 'production'
+    ? 'production'
+    : process.env.NODE_ENV === 'test'
+      ? 'test'
+      : 'development';
+  return `easydine:${environment}`;
+}
+
+export function publicMenuCacheKey(restaurantId: string): string {
+  return `${getRedisNamespace()}:restaurant:${encodeURIComponent(restaurantId)}:public-menu`;
+}
+
+export function createDistributedRateLimitStore(prefix: string): RedisStore | undefined {
+  if (process.env.REDIS_ENABLED !== 'true' || !getRedisClient()) return undefined;
+  return new RedisStore({
+    prefix: `${getRedisNamespace()}:rate-limit:${prefix}:`,
+    sendCommand: async (...args: string[]): Promise<RedisReply> => {
+      const client = getRedisClient();
+      if (!client || !args[0]) throw new Error('Redis unavailable for distributed rate limiting');
+      return await client.call(args[0], args.slice(1)) as RedisReply;
+    },
+  });
+}
+
+export const publicMenuCache = createJsonCache(getRedisClient);
+
+export function getPublicMenuCacheMetrics(): CacheMetrics {
+  return { ...publicMenuCache.metrics };
+}
+
+export async function closeRedis(): Promise<void> {
+  const client = redisClient;
+  redisClient = null;
+  if (!client || client.status === 'end') return;
+  if (client.status === 'ready') await client.quit();
+  else client.disconnect();
+}
+
+export async function verifyRedisPubSub(client: Redis): Promise<void> {
+  const subscriber = client.duplicate(redisOptions());
+  const channel = `${getRedisNamespace()}:health:${randomUUID()}`;
+  const expected = randomUUID();
+  let onMessage: ((message: string, receivedChannel: string) => void) | undefined;
+  let timeout: NodeJS.Timeout | undefined;
+
+  try {
+    await subscriber.connect();
+    const received = new Promise<void>((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error('Redis Pub/Sub verification timed out')), 2_000);
+      onMessage = (receivedChannel, message) => {
+        if (receivedChannel !== channel || message !== expected) return;
+        if (timeout) clearTimeout(timeout);
+        resolve();
+      };
+      subscriber.on('message', onMessage);
+    });
+    await subscriber.subscribe(channel);
+    await Promise.all([client.publish(channel, expected), received]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+    if (onMessage) subscriber.off('message', onMessage);
+    if (subscriber.status === 'ready') {
+      await subscriber.unsubscribe(channel).catch(() => undefined);
+      await subscriber.quit();
+    } else {
+      subscriber.disconnect();
+    }
+  }
+}

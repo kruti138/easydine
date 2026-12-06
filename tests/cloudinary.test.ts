@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { cloudinaryImageSrcSet } from '../src/lib/image-delivery.ts';
 
 vi.mock('cloudinary', () => ({
   v2: {
@@ -38,6 +39,18 @@ describe('Cloudinary integration foundations', () => {
   it('adds optimized delivery transformations to Cloudinary URLs', () => {
     const source = 'https://res.cloudinary.com/demo/image/upload/v1/easydine/test/restaurants/r1/menu/a';
     expect(getDeliveryUrl(source, 'menu')).toContain('/image/upload/f_auto,q_auto,c_fill,w_800,h_800/');
+  });
+
+  it('preserves the managed Cloudinary crop and skips custom or signed URLs', () => {
+    const original = 'https://res.cloudinary.com/demo/image/upload/v1/easydine/restaurants/r1/cover/a.jpg';
+    const deliveryUrl = getDeliveryUrl(original, 'cover');
+    expect(cloudinaryImageSrcSet(deliveryUrl, [480, 800])).toBe(
+      `${deliveryUrl.replace('w_1600,h_900', 'w_480,h_270')} 480w, ` +
+      `${deliveryUrl.replace('w_1600,h_900', 'w_800,h_450')} 800w`,
+    );
+    expect(cloudinaryImageSrcSet(deliveryUrl + '?token=fixture', [480])).toBeUndefined();
+    expect(cloudinaryImageSrcSet(deliveryUrl.replace('/upload/', '/upload/s--signature--/'), [480])).toBeUndefined();
+    expect(cloudinaryImageSrcSet('/src/assets/images/dish.jpg', [480])).toBeUndefined();
   });
 
   it('refuses deletion of assets outside the managed folder', async () => {

@@ -1,3 +1,4 @@
+import { OperatingControls } from '../components/owner/OperatingControls';
 import {
   BarChart3,
   ClipboardList,
@@ -20,8 +21,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   getDashboardThemeProps,
   PersonalSettingsModal,
@@ -41,6 +41,8 @@ import {
   extractItemDietaryTags,
   formatDietaryTagLabel,
 } from '../lib/vegetarian';
+
+const BestsellersChart = lazy(() => import('../components/owner/BestsellersChart'));
 
 interface OwnerDashboardProps {
   user: { id?: string; name: string; role: string; email: string; phone?: string; preferences?: UserPreferences };
@@ -63,6 +65,8 @@ export function OwnerDashboard({
 }: OwnerDashboardProps) {
   const [section, setSection] = useState<Section>('OVERVIEW');
   const [overview, setOverview] = useState<any>(null);
+  const [detailedOrders, setDetailedOrders] = useState<any[]>([]);
+  const [paymentOverview, setPaymentOverview] = useState<any>(null);
   const [tablesData, setTablesData] = useState<any>(null);
   const [menuData, setMenuData] = useState<any>(null);
   const [invData, setInvData] = useState<any>(null);
@@ -124,32 +128,11 @@ export function OwnerDashboard({
     setTimeout(() => setToast(''), 3500);
   };
 
-  const loadAll = async () => {
+  const loadOverview = useCallback(async (populateSettings = false) => {
     try {
-      const [ov, tb, mn, inv, st, crm, gm, sub] = await Promise.all([
-        apiFetch<any>('/api/owner/overview'),
-        apiFetch<any>('/api/owner/tables'),
-        apiFetch<any>('/api/owner/menu'),
-        apiFetch<any>('/api/owner/inventory'),
-        apiFetch<any>('/api/owner/staff'),
-        apiFetch<any>('/api/owner/crm'),
-        apiFetch<any>('/api/owner/games'),
-        apiFetch<any>('/api/owner/subscription'),
-      ]);
+      const ov = await apiFetch<any>('/api/owner/overview?view=summary');
       setOverview(ov);
-      setTablesData(tb);
-      setMenuData(mn);
-      setInvData(inv);
-      setStaffData(st.staff || []);
-      setStaffSections(st.sections || []);
-      setStaffInvitations(st.invitations || []);
-      setCrmData(crm);
-      setGamesData(gm);
-      setSubData(sub);
-      if (mn.categories?.[0] && !newItemForm.categoryId) {
-        setNewItemForm((f) => ({ ...f, categoryId: mn.categories[0].id }));
-      }
-      if (ov.restaurant) {
+      if (populateSettings && ov.restaurant) {
         setSettingsForm({
           name: ov.restaurant.name,
           tagline: ov.restaurant.tagline,
@@ -165,29 +148,121 @@ export function OwnerDashboard({
             ov.restaurant.restaurant_type && ov.restaurant.restaurant_type !== 'BOTH' && ov.restaurant.restaurant_type !== 'PURE_NON_VEG'
               ? ov.restaurant.restaurant_type
               : 'PURE_VEG',
+          receiptEmailEnabled: ov.receiptEmailEnabled !== false,
           foodCategory: ov.restaurant.food_category || 'Multi-Cuisine',
         });
       }
     } catch {
-      // ignore
+      // Keep the current overview if a refresh fails.
     }
-  };
-
-  useEffect(() => {
-    loadAll();
-    const socket = getSocket();
-    socket.on('order:created', loadAll);
-    socket.on('order:updated', loadAll);
-    socket.on('bill:paid', loadAll);
-    return () => {
-      socket.off('order:created', loadAll);
-      socket.off('order:updated', loadAll);
-      socket.off('bill:paid', loadAll);
-    };
   }, []);
 
+  const loadSection = useCallback(async (target: Section) => {
+    try {
+      switch (target) {
+        case 'ORDERS': {
+          const { activeOrders } = await apiFetch('/api/owner/overview?view=orders');
+          setDetailedOrders(activeOrders);
+          break;
+        }
+        case 'PAYMENTS':
+          setPaymentOverview(await apiFetch('/api/owner/overview?view=payments'));
+          break;
+        case 'TABLES':
+          setTablesData(await apiFetch('/api/owner/tables'));
+          break;
+        case 'MENU': {
+          const menu = await apiFetch<any>('/api/owner/menu');
+          setMenuData(menu);
+          if (menu.categories?.[0]) {
+            setNewItemForm((form) => form.categoryId ? form : { ...form, categoryId: menu.categories[0].id });
+          }
+          break;
+        }
+        case 'INVENTORY':
+          setInvData(await apiFetch('/api/owner/inventory'));
+          break;
+        case 'STAFF': {
+          const staff = await apiFetch<any>('/api/owner/staff');
+          setStaffData(staff.staff || []);
+          setStaffSections(staff.sections || []);
+          setStaffInvitations(staff.invitations || []);
+          break;
+        }
+        case 'CRM':
+          setCrmData(await apiFetch('/api/owner/crm'));
+          break;
+        case 'GAMES':
+          setGamesData(await apiFetch('/api/owner/games'));
+          break;
+        case 'SETTINGS':
+          await Promise.all([
+            loadOverview(true),
+            apiFetch('/api/owner/subscription').then(setSubData),
+          ]);
+          break;
+      }
+    } catch {
+      // Keep the current section data if a refresh fails.
+    }
+  }, [loadOverview]);
+
+  const refreshNotifications = useCallback(async (offset = 0, read?: { id: string } | { all: true }) => {
+    try {
+      const page = read
+        ? await apiFetch('/api/owner/notifications/read', { method: 'POST', body: JSON.stringify(read) })
+        : await apiFetch('/api/owner/notifications?offset=' + offset);
+      setOverview((current: any) => {
+        if (!current) return current;
+        const seen = new Set(current.notifications.map((notification: any) => notification.id));
+        return { ...current, ...page, notifications: offset
+          ? [...current.notifications, ...page.notifications.filter((notification: any) => !seen.has(notification.id))]
+          : page.notifications };
+      });
+    } catch {
+      // The existing list remains visible until the next successful refresh.
+    }
+  }, []);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const refresh = () => void refreshNotifications();
+    socket.on('notification:new', refresh);
+    return () => { socket.off('notification:new', refresh); };
+  }, [refreshNotifications]);
+
+  const reloadSection = () => loadSection(section);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    void loadSection(section);
+  }, [section, loadSection]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const refreshOperations = () => {
+      void loadOverview();
+      if (section === 'ORDERS' || section === 'TABLES' || section === 'PAYMENTS' || section === 'INVENTORY') {
+        void loadSection(section);
+      }
+    };
+    socket.on('connect', refreshOperations);
+    socket.on('order:created', refreshOperations);
+    socket.on('order:updated', refreshOperations);
+    socket.on('bill:paid', refreshOperations);
+    return () => {
+      socket.off('connect', refreshOperations);
+      socket.off('order:created', refreshOperations);
+      socket.off('order:updated', refreshOperations);
+      socket.off('bill:paid', refreshOperations);
+    };
+  }, [section, loadOverview, loadSection]);
+
   if (!overview) {
-    return <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-zinc-400 text-sm">Loading Owner Console...</div>;
+    return <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center text-[#686B78] text-sm">Loading Owner Console...</div>;
   }
 
   const sym = overview.restaurant?.currency_symbol || '₹';
@@ -224,13 +299,13 @@ export function OwnerDashboard({
   const themeProps = getDashboardThemeProps(user.preferences);
 
   return (
-    <div {...themeProps} className={`min-h-screen bg-zinc-950 text-zinc-100 flex ${themeProps.className}`}>
+    <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] flex ${themeProps.className}`}>
       {/* Sidebar */}
-      <aside className="w-64 shrink-0 border-r border-zinc-800 bg-zinc-950 hidden md:flex flex-col justify-between p-4">
+      <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
         <div className="space-y-6">
           <div>
-            <div className="text-base font-extrabold text-white tracking-tight">RestaurantOS</div>
-            <div className="text-xs text-orange-400 font-medium truncate mt-0.5">{overview.restaurant.name}</div>
+            <div className="text-base font-extrabold text-[#202124] ed-ink tracking-tight">EasyDine</div>
+            <div className="text-xs text-[#FC8019] font-medium truncate mt-0.5">{overview.restaurant.name}</div>
           </div>
 
           <nav className="space-y-1">
@@ -242,8 +317,8 @@ export function OwnerDashboard({
                   onClick={() => setSection(n.id)}
                   className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition-colors ${
                     section === n.id
-                      ? 'bg-orange-500 text-white'
-                      : 'text-zinc-400 hover:text-white hover:bg-zinc-900'
+                      ? 'bg-[#FC8019] text-white'
+                      : 'text-[#686B78] ed-muted hover:text-[#202124] hover:bg-[#F3F4F6]'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -253,37 +328,37 @@ export function OwnerDashboard({
             })}
           </nav>
 
-          <div className="pt-4 border-t border-zinc-800 space-y-1.5">
-            <div className="text-[11px] text-zinc-500 px-2">Restaurant Tools</div>
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5">
+            <div className="text-[11px] text-[#8A8D98] ed-muted px-2">Restaurant Tools</div>
             <button
               onClick={onOpenSetupWizard}
-              className="w-full px-3 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900 text-left flex items-center gap-2"
+              className="w-full px-3 py-2 rounded-lg text-xs text-[#4B5563] hover:bg-[#F3F4F6] text-left flex items-center gap-2"
             >
-              <Sparkles className="w-3.5 h-3.5 text-orange-400" /> Restaurant Setup Wizard
+              <Sparkles className="w-3.5 h-3.5 text-[#FC8019]" /> Restaurant Setup Wizard
             </button>
             <button
               onClick={() => onOpenCustomerTable(overview.restaurant.slug, 'T01')}
-              className="w-full px-3 py-2 rounded-lg text-xs text-zinc-300 hover:bg-zinc-900 text-left flex items-center gap-2"
+              className="w-full px-3 py-2 rounded-lg text-xs text-[#4B5563] hover:bg-[#F3F4F6] text-left flex items-center gap-2"
             >
-              <QrCode className="w-3.5 h-3.5 text-emerald-400" /> Preview Customer Menu
+              <QrCode className="w-3.5 h-3.5 text-[#16803C]" /> Preview Customer Menu
             </button>
           </div>
         </div>
 
-          <div className="pt-4 border-t border-zinc-800 space-y-2">
-          <div className="text-xs text-zinc-400 truncate">{user.name} (OWNER)</div>
+          <div className="pt-4 border-t border-[#E5E7EB] space-y-2">
+          <div className="text-xs text-[#686B78] ed-muted truncate">{user.name} (OWNER)</div>
           <button
             type="button"
             onClick={() => setPersonalSettingsOpen(true)}
-            className="w-full py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-200 flex items-center justify-center gap-1.5 hover:border-orange-500/40"
+            className="w-full py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center justify-center gap-1.5 hover:border-orange-500/40"
           >
-            <UserCog className="w-3.5 h-3.5 text-orange-400" /> Personal Settings
+            <UserCog className="w-3.5 h-3.5 text-[#FC8019]" /> Personal Settings
           </button>
           <div className="flex gap-2">
-            <button onClick={onNavigateHome} className="flex-1 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
+            <button onClick={onNavigateHome} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#4B5563]">
               Home
             </button>
-            <button onClick={onLogout} className="flex-1 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-rose-400">
+            <button onClick={onLogout} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#D92D20]">
               Sign Out
             </button>
           </div>
@@ -292,10 +367,10 @@ export function OwnerDashboard({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="border-b border-zinc-800 px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-lg font-bold text-white">{navItems.find((n) => n.id === section)?.label}</h1>
-            <p className="text-xs text-zinc-400">
+            <h1 className="text-lg font-bold text-[#202124] ed-ink">{navItems.find((n) => n.id === section)?.label}</h1>
+            <p className="text-xs text-[#686B78] ed-muted">
               Plan: {overview.plan?.name || 'Enterprise'} · {overview.restaurant.subscription_status}
             </p>
           </div>
@@ -304,7 +379,7 @@ export function OwnerDashboard({
               aria-label="Mobile Section Switcher"
               value={section}
               onChange={(e) => setSection(e.target.value as Section)}
-              className="md:hidden bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-2 text-xs text-white"
+              className="md:hidden ed-surface bg-white border border-[#E5E7EB] rounded-lg px-2.5 py-2 text-xs text-[#202124] ed-ink"
             >
               {navItems.map((n) => (
                 <option key={n.id} value={n.id}>
@@ -314,103 +389,117 @@ export function OwnerDashboard({
             </select>
             <button
               onClick={downloadCsv}
-              className="px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl ed-surface bg-white border border-[#E5E7EB] hover:border-[#D1D5DB] text-xs font-semibold text-[#202124] ed-ink flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" /> Export Orders CSV
             </button>
             <button
               onClick={() => setPersonalSettingsOpen(true)}
-              className="md:hidden p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300"
+              className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#4B5563]"
               title="Personal Settings"
             >
               <UserCog className="w-4 h-4" />
             </button>
-            <button onClick={onLogout} className="md:hidden p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-rose-400">
+            <button onClick={onLogout} className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#D92D20]">
               <LogOut className="w-4 h-4" />
             </button>
           </div>
         </header>
 
         {toast && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs">
+          <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-[#15803D] text-xs">
             {toast}
           </div>
         )}
 
         <main className="p-6 space-y-6">
+          {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
           {section === 'OVERVIEW' && (
             <>
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-                  <div className="text-xs text-zinc-400">Today / Monthly Revenue</div>
-                  <div className="text-2xl font-bold font-mono text-white mt-1">
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
+                  <div className="text-xs text-[#686B78] ed-muted">Today / Monthly Revenue</div>
+                  <div className="text-2xl font-bold font-mono text-[#202124] ed-ink mt-1">
                     {sym}
                     {Number(overview.kpis.today_revenue).toFixed(0)}{' '}
-                    <span className="text-xs text-zinc-400">/ {sym}{Number(overview.kpis.monthly_revenue).toFixed(0)}</span>
+                    <span className="text-xs text-[#686B78] ed-muted">/ {sym}{Number(overview.kpis.monthly_revenue).toFixed(0)}</span>
                   </div>
                 </div>
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-                  <div className="text-xs text-zinc-400">Total Orders · Avg Order</div>
-                  <div className="text-2xl font-bold font-mono text-orange-400 mt-1">
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
+                  <div className="text-xs text-[#686B78] ed-muted">Total Orders · Avg Order</div>
+                  <div className="text-2xl font-bold font-mono text-[#FC8019] mt-1">
                     {overview.kpis.total_orders}{' '}
-                    <span className="text-xs text-zinc-400">· {sym}{Number(overview.kpis.avg_order_value).toFixed(0)}</span>
+                    <span className="text-xs text-[#686B78] ed-muted">· {sym}{Number(overview.kpis.avg_order_value).toFixed(0)}</span>
                   </div>
                 </div>
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-                  <div className="text-xs text-zinc-400">Tables Occupied · Avg Prep</div>
-                  <div className="text-2xl font-bold font-mono text-white mt-1">
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
+                  <div className="text-xs text-[#686B78] ed-muted">Tables Occupied · Avg Prep</div>
+                  <div className="text-2xl font-bold font-mono text-[#202124] ed-ink mt-1">
                     {overview.kpis.occupied_tables}/{overview.kpis.total_tables}{' '}
-                    <span className="text-xs text-zinc-400">· {Math.round(overview.kpis.avg_prep_mins)}m</span>
+                    <span className="text-xs text-[#686B78] ed-muted">· {Math.round(overview.kpis.avg_prep_mins)}m</span>
                   </div>
                 </div>
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-                  <div className="text-xs text-zinc-400">Wait &amp; Play Plays · Low Stock</div>
-                  <div className="text-2xl font-bold font-mono text-emerald-400 mt-1">
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
+                  <div className="text-xs text-[#686B78] ed-muted">Wait &amp; Play Plays · Low Stock</div>
+                  <div className="text-2xl font-bold font-mono text-[#16803C] mt-1">
                     {overview.kpis.gameMetrics?.total_plays || 0}{' '}
-                    <span className="text-xs text-rose-400">· {overview.kpis.lowStockCount} alerts</span>
+                    <span className="text-xs text-[#D92D20]">· {overview.kpis.lowStockCount} alerts</span>
                   </div>
                 </div>
               </div>
 
               <div className="grid lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-7 bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
+                <div className="lg:col-span-7 ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
                   <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      <BarChart3 className="w-4 h-4 text-orange-400" /> Bestselling Dishes (Revenue)
+                    <h3 className="text-sm font-bold text-[#202124] ed-ink flex items-center gap-2">
+                      <BarChart3 className="w-4 h-4 text-[#FC8019]" /> Bestselling Dishes (Revenue)
                     </h3>
                   </div>
                   <div className="h-64">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={overview.bestselling}>
-                        <XAxis dataKey="item_name" stroke="#71717a" fontSize={11} tickFormatter={(v) => String(v).slice(0, 14)} />
-                        <YAxis stroke="#71717a" fontSize={11} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: '#18181b', borderColor: '#27272a', fontSize: 12 }}
-                        />
-                        <Bar dataKey="revenue" fill="#f97316" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<p role="status" className="text-sm text-[#686B78] ed-muted">Loading chart…</p>}>
+                      <BestsellersChart data={overview.bestselling} />
+                    </Suspense>
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-bold text-white">Live Notifications &amp; Alerts</h3>
+                <div className="lg:col-span-5 ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-[#202124] ed-ink">Live Notifications &amp; Alerts</h3>
+                    {!!overview.unreadCount && (
+                      <button className="text-xs text-[#C45100]" onClick={() => void refreshNotifications(0, { all: true })}>
+                        Mark all as read ({overview.unreadCount})
+                      </button>
+                    )}
+                  </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
                     {overview.notifications.map((n: any) => (
-                      <div key={n.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs">
-                        <div className="font-semibold text-white">{n.title}</div>
-                        <div className="text-zinc-400 mt-0.5">{n.message}</div>
+                      <div key={n.id} className="p-3 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs">
+                        <div className="font-semibold text-[#202124] ed-ink">{n.title}</div>
+                        <div className="text-[#686B78] ed-muted mt-0.5">{n.message}</div>
+                        <div className="flex items-center justify-between gap-2 mt-1 text-[#8A8D98] ed-muted">
+                          <time>{new Date(n.created_at).toLocaleString()}</time>
+                          {!n.read_at && (
+                            <button className="text-[#C45100]" onClick={() => void refreshNotifications(0, { id: n.id })}>
+                              Mark as read
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
+                    {overview.hasMore && (
+                      <button className="px-3 py-2 text-xs text-[#C45100]" onClick={() => void refreshNotifications(overview.notifications.length)}>
+                        Load more alerts
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
 
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-white mb-3">Recent Orders Ledger</h3>
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
+                <h3 className="text-sm font-bold text-[#202124] ed-ink mb-3">Recent Orders Ledger</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="text-zinc-400 border-b border-zinc-800">
+                    <thead className="text-[#686B78] ed-muted border-b border-[#E5E7EB]">
                       <tr>
                         <th className="py-2 pr-4">Order</th>
                         <th className="py-2 pr-4">Table</th>
@@ -419,14 +508,14 @@ export function OwnerDashboard({
                         <th className="py-2 text-right">Amount</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/70">
+                    <tbody className="divide-y divide-[#E5E7EB]">
                       {overview.activeOrders.slice(0, 10).map((o: any) => (
                         <tr key={o.id}>
-                          <td className="py-2.5 pr-4 font-mono font-bold text-white">{o.order_number}</td>
+                          <td className="py-2.5 pr-4 font-mono font-bold text-[#202124] ed-ink">{o.order_number}</td>
                           <td className="py-2.5 pr-4 font-mono">{o.table_number}</td>
-                          <td className="py-2.5 pr-4 text-orange-400 font-semibold">{o.status}</td>
-                          <td className="py-2.5 pr-4 text-zinc-400">{o.items?.length || 0} items</td>
-                          <td className="py-2.5 text-right font-mono font-bold text-white">
+                          <td className="py-2.5 pr-4 text-[#FC8019] font-semibold">{o.status}</td>
+                          <td className="py-2.5 pr-4 text-[#686B78] ed-muted">{o.items?.length || 0} items</td>
+                          <td className="py-2.5 text-right font-mono font-bold text-[#202124] ed-ink">
                             {sym}
                             {Number(o.total_amount).toFixed(2)}
                           </td>
@@ -440,37 +529,37 @@ export function OwnerDashboard({
           )}
 
           {section === 'ORDERS' && (
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+            <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-white">All Restaurant Orders ({overview.activeOrders.length})</h3>
+                <h3 className="text-sm font-bold text-[#202124] ed-ink">All Restaurant Orders ({detailedOrders.length})</h3>
                 <button
                   onClick={downloadCsv}
-                  className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-200 flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" /> Export CSV
                 </button>
               </div>
               <div className="space-y-3">
-                {overview.activeOrders.map((o: any) => (
-                  <div key={o.id} className="p-4 rounded-2xl bg-zinc-950 border border-zinc-800 space-y-2">
+                {detailedOrders.map((o: any) => (
+                  <div key={o.id} className="p-4 rounded-2xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono text-sm font-bold text-white">{o.order_number}</span>
-                        <span className="ml-2 text-xs text-orange-400 font-semibold">Table {o.table_number}</span>
+                        <span className="font-mono text-sm font-bold text-[#202124] ed-ink">{o.order_number}</span>
+                        <span className="ml-2 text-xs text-[#FC8019] font-semibold">Table {o.table_number}</span>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-800 text-orange-300">
+                        <span className="text-xs font-mono px-2.5 py-1 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#C45100]">
                           {o.status}
                         </span>
-                        <span className="font-mono text-sm font-bold text-white">
+                        <span className="font-mono text-sm font-bold text-[#202124] ed-ink">
                           {sym}
                           {Number(o.total_amount).toFixed(2)}
                         </span>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-2 text-xs text-zinc-400">
+                    <div className="flex flex-wrap gap-2 text-xs text-[#686B78] ed-muted">
                       {(o.items || []).map((it: any) => (
-                        <span key={it.id} className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800">
+                        <span key={it.id} className="px-2 py-0.5 rounded ed-surface bg-white border border-[#E5E7EB]">
                           {it.quantity}× {it.item_name} ({it.status})
                         </span>
                       ))}
@@ -498,51 +587,51 @@ export function OwnerDashboard({
                   setRevealedPins((pins) => ({ ...pins, [result.table.id]: result.table.dining_pin }));
                   setNewTableNum('');
                   notify(`Table added. Record its one-time dining PIN: ${result.table.dining_pin}`);
-                  loadAll();
+                  reloadSection();
                 }}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-wrap items-end gap-3"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 flex flex-wrap items-end gap-3"
               >
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Table Number</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Table Number</label>
                   <input
                     type="text"
                     value={newTableNum}
                     onChange={(e) => setNewTableNum(e.target.value)}
                     placeholder="e.g. T11"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Seats</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Seats</label>
                   <input
                     type="number"
                     min={1}
                     max={20}
                     value={newTableCap}
                     onChange={(e) => setNewTableCap(Number(e.target.value))}
-                    className="w-24 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="w-24 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                 </div>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-orange-500 text-white text-xs font-bold flex items-center gap-1">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold flex items-center gap-1">
                   <Plus className="w-3.5 h-3.5" /> Add Table
                 </button>
               </form>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {tablesData.tables.map((tbl: any) => (
-                  <div key={tbl.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+                  <div key={tbl.id} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="font-mono text-base font-bold text-white">{tbl.table_number}</div>
-                        <div className="text-[11px] text-zinc-400">
+                        <div className="font-mono text-base font-bold text-[#202124] ed-ink">{tbl.table_number}</div>
+                        <div className="text-[11px] text-[#686B78] ed-muted">
                           {tbl.floor_name} · {tbl.capacity} seats
                         </div>
                       </div>
-                      <span className="text-[11px] font-semibold text-orange-400">{tbl.status}</span>
+                      <span className="text-[11px] font-semibold text-[#FC8019]">{tbl.status}</span>
                     </div>
 
                     <div>
-                      <label className="block text-[10px] text-zinc-500 mb-1">Assigned Waiter</label>
+                      <label className="block text-[10px] text-[#8A8D98] ed-muted mb-1">Assigned Waiter</label>
                       <select
                         value={tbl.assigned_waiter_id || ''}
                         onChange={async (e) => {
@@ -551,9 +640,9 @@ export function OwnerDashboard({
                             body: JSON.stringify({ assignedWaiterId: e.target.value || null }),
                           });
                           notify(`Updated waiter for ${tbl.table_number}`);
-                          loadAll();
+                          reloadSection();
                         }}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+                        className="w-full px-2.5 py-1.5 rounded-lg ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                       >
                         <option value="">Unassigned</option>
                         {tablesData.waiters.map((w: any) => (
@@ -564,10 +653,10 @@ export function OwnerDashboard({
                       </select>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5">
+                    <div className="flex items-center justify-between text-xs ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-3 py-1.5">
                       <div>
-                        <span className="text-[10px] text-zinc-500 uppercase tracking-wider mr-1.5">Dining PIN</span>
-                        <span className="font-mono font-bold text-emerald-400">{revealedPins[tbl.id] || '••••'}</span>
+                        <span className="text-[10px] text-[#8A8D98] ed-muted uppercase tracking-wider mr-1.5">Dining PIN</span>
+                        <span className="font-mono font-bold text-[#16803C]">{revealedPins[tbl.id] || '••••'}</span>
                       </div>
                       <button
                         type="button"
@@ -578,43 +667,55 @@ export function OwnerDashboard({
                           );
                           setRevealedPins((pins) => ({ ...pins, [tbl.id]: result.table.dining_pin }));
                           notify(`New one-time PIN for ${tbl.table_number}: ${result.table.dining_pin}`);
-                          loadAll();
+                          reloadSection();
                         }}
-                        className="text-[11px] font-semibold text-orange-400 hover:text-orange-300"
+                        className="text-[11px] font-semibold text-[#FC8019] hover:text-[#C45100]"
                       >
                         Regenerate PIN
                       </button>
                     </div>
 
+                    {tbl.status !== 'AVAILABLE' && (
+                      <button type="button" className="text-xs text-[#C45100]" onClick={async () => {
+                        try {
+                          await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'AVAILABLE' }) });
+                          reloadSection();
+                        } catch (error) {
+                          notify(error instanceof Error ? error.message : 'Unable to reset table');
+                        }
+                      }}>
+                        {tbl.status === 'INACTIVE' ? 'Reactivate table' : 'Reset table'}
+                      </button>
+                    )}
                     <div className="flex gap-2 pt-1">
                       <button
                         onClick={() => openQrForTable(tbl.id)}
-                        className="flex-1 py-2 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-white flex items-center justify-center gap-1"
+                        className="flex-1 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink flex items-center justify-center gap-1"
                       >
-                        <QrCode className="w-3.5 h-3.5 text-orange-400" /> QR Code
+                        <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> QR Code
                       </button>
                       <button
                         onClick={async () => {
                           await apiFetch(`/api/owner/tables/${tbl.id}/regenerate-qr`, { method: 'POST' });
                           await openQrForTable(tbl.id);
                         }}
-                        className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-300 text-xs font-semibold"
+                        className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold"
                       >
                         Rotate QR
                       </button>
                       <button
                         onClick={() => onOpenCustomerTable(tablesData.restaurant.slug, tbl.table_number, tbl.qr_token)}
-                        className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-orange-300 text-xs font-semibold"
+                        className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#C45100] text-xs font-semibold"
                       >
                         Open
                       </button>
                       <button
                         onClick={async () => {
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'DELETE' });
-                          loadAll();
+                          reloadSection();
                         }}
-                        className="p-2 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-500 hover:text-rose-400"
-                        title="Delete Table"
+                        className="p-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#8A8D98] ed-muted hover:text-[#D92D20]"
+                        title="Deactivate Table"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -628,20 +729,20 @@ export function OwnerDashboard({
           {section === 'MENU' && menuData && (
             <div className="space-y-6">
               {/* Categories Management */}
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-white">Menu Categories ({menuData.categories.length})</h3>
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Menu Categories ({menuData.categories.length})</h3>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       value={newCategoryName}
                       onChange={(e) => setNewCategoryName(e.target.value)}
                       placeholder="New category name"
-                      className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
                     <select
                       value={newCategoryDietary}
                       onChange={(e) => setNewCategoryDietary(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="px-2.5 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     >
                       {VEGETARIAN_DIETARY_TAGS.map((tag) => (
                         <option key={tag.code} value={tag.code}>
@@ -659,9 +760,9 @@ export function OwnerDashboard({
                         });
                         setNewCategoryName('');
                         notify('Category added');
-                        loadAll();
+                        reloadSection();
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-orange-500 text-white text-xs font-bold"
+                      className="px-3 py-1.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
                     >
                       + Category
                     </button>
@@ -671,19 +772,19 @@ export function OwnerDashboard({
                   {menuData.categories.map((c: any) => (
                     <div
                       key={c.id}
-                      className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs flex items-center gap-2"
+                      className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs flex items-center gap-2"
                     >
                       {editingCat && editingCat.id === c.id ? (
                         <>
                           <input
                             value={editingCat.name}
                             onChange={(e) => setEditingCat((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
-                            className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-xs text-white w-28"
+                            className="px-2 py-0.5 rounded ed-surface bg-white border border-[#D1D5DB] text-xs text-[#202124] ed-ink w-28"
                           />
                           <select
                             value={editingCat.dietaryType}
                             onChange={(e) => setEditingCat((prev) => (prev ? { ...prev, dietaryType: e.target.value } : prev))}
-                            className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-[11px] text-white"
+                            className="px-1.5 py-0.5 rounded ed-surface bg-white border border-[#D1D5DB] text-[11px] text-[#202124] ed-ink"
                           >
                             {VEGETARIAN_DIETARY_TAGS.map((tag) => (
                               <option key={tag.code} value={tag.code}>
@@ -701,20 +802,20 @@ export function OwnerDashboard({
                               });
                               setEditingCat(null);
                               notify('Category updated');
-                              loadAll();
+                              reloadSection();
                             }}
-                            className="text-emerald-400 font-semibold"
+                            className="text-[#16803C] font-semibold"
                           >
                             Save
                           </button>
-                          <button type="button" onClick={() => setEditingCat(null)} className="text-zinc-400">
+                          <button type="button" onClick={() => setEditingCat(null)} className="text-[#686B78] ed-muted">
                             Cancel
                           </button>
                         </>
                       ) : (
                         <>
-                          <span className="font-semibold text-white">{c.name}</span>
-                          <span className="text-[10px] text-emerald-400">
+                          <span className="font-semibold text-[#202124] ed-ink">{c.name}</span>
+                          <span className="text-[10px] text-[#16803C]">
                             {c.dietary_type === 'BOTH' || c.dietary_type === 'VEG' ? 'VEGETARIAN' : c.dietary_type || 'VEGETARIAN'}
                           </span>
                           <button
@@ -729,7 +830,7 @@ export function OwnerDashboard({
                                     : c.dietary_type || 'VEGETARIAN',
                               })
                             }
-                            className="text-zinc-400 hover:text-white"
+                            className="text-[#686B78] ed-muted hover:text-[#202124]"
                             title="Edit Category"
                           >
                             <Edit2 className="w-3 h-3" />
@@ -739,9 +840,9 @@ export function OwnerDashboard({
                             onClick={async () => {
                               await apiFetch(`/api/owner/categories/${c.id}`, { method: 'DELETE' });
                               notify('Category deleted');
-                              loadAll();
+                              reloadSection();
                             }}
-                            className="text-zinc-500 hover:text-rose-400"
+                            className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
                             title="Delete Category"
                           >
                             <X className="w-3 h-3" />
@@ -782,28 +883,28 @@ export function OwnerDashboard({
                     dietaryTags: ['VEGETARIAN'],
                   });
                   notify('Menu item added — live on customer QR menu');
-                  loadAll();
+                  reloadSection();
                 }}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3"
               >
                 <div className="grid sm:grid-cols-6 gap-3 items-end">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] text-zinc-400 mb-1">Dish Name</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dish Name</label>
                     <input
                       type="text"
                       required
                       value={newItemForm.name}
                       onChange={(e) => setNewItemForm({ ...newItemForm, name: e.target.value })}
                       placeholder="e.g. Truffle Dal Khichdi"
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Section</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Section</label>
                     <select
                       value={newItemForm.categoryId}
                       onChange={(e) => setNewItemForm({ ...newItemForm, categoryId: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     >
                       {menuData.categories.map((c: any) => (
                         <option key={c.id} value={c.id}>
@@ -813,7 +914,7 @@ export function OwnerDashboard({
                     </select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] text-zinc-400 mb-1">Pure Veg Dietary Tags</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Pure Veg Dietary Tags</label>
                     <div className="flex flex-wrap gap-1.5">
                       {VEGETARIAN_DIETARY_TAGS.map((tag) => {
                         const checked = newItemForm.dietaryTags.includes(tag.code);
@@ -831,8 +932,8 @@ export function OwnerDashboard({
                             }}
                             className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
                               checked
-                                ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                                : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                                ? 'bg-emerald-500/20 border-emerald-500 text-[#15803D]'
+                                : 'ed-surface-subtle bg-[#F9FAFB] border-[#E5E7EB] text-[#686B78] ed-muted'
                             }`}
                           >
                             {tag.shortLabel}
@@ -842,17 +943,17 @@ export function OwnerDashboard({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Price ({sym})</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Price ({sym})</label>
                     <input
                       type="number"
                       value={newItemForm.price}
                       onChange={(e) => setNewItemForm({ ...newItemForm, price: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                     />
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button type="submit" className="py-2 px-4 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                  <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                     + Add Pure Veg Dish
                   </button>
                 </div>
@@ -863,7 +964,7 @@ export function OwnerDashboard({
                     value={newItemForm.description}
                     onChange={(e) => setNewItemForm({ ...newItemForm, description: e.target.value })}
                     placeholder="Description..."
-                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="sm:col-span-2 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <div className="flex items-center gap-2">
                     <input
@@ -871,9 +972,9 @@ export function OwnerDashboard({
                       value={newItemForm.imageUrl}
                       onChange={(e) => setNewItemForm({ ...newItemForm, imageUrl: e.target.value })}
                       placeholder="Image URL or upload..."
-                      className="flex-1 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="flex-1 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
-                    <label className="p-2 rounded-xl bg-zinc-950 border border-zinc-800 text-orange-400 cursor-pointer" title="Upload Image">
+                    <label className="p-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#FC8019] cursor-pointer" title="Upload Image">
                       <Upload className="w-3.5 h-3.5" />
                       <input
                         type="file"
@@ -889,7 +990,7 @@ export function OwnerDashboard({
                       />
                     </label>
                   </div>
-                  <label className="flex items-center gap-2 text-xs text-zinc-300">
+                  <label className="flex items-center gap-2 text-xs text-[#4B5563]">
                     <input
                       type="checkbox"
                       checked={newItemForm.isAvailable}
@@ -901,9 +1002,9 @@ export function OwnerDashboard({
                 </div>
               </form>
 
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-zinc-950 text-zinc-400 border-b border-zinc-800">
+                  <thead className="ed-surface-subtle bg-[#F9FAFB] text-[#686B78] ed-muted border-b border-[#E5E7EB]">
                     <tr>
                       <th className="py-3 px-4">Dish</th>
                       <th className="py-3 px-4">Section (Move)</th>
@@ -913,12 +1014,12 @@ export function OwnerDashboard({
                       <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-zinc-800">
+                  <tbody className="divide-y divide-[#E5E7EB]">
                     {menuData.items.map((item: any) => (
                       <tr key={item.id}>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-white">{item.name}</div>
-                          {item.description && <div className="text-[11px] text-zinc-400 line-clamp-1">{item.description}</div>}
+                          <div className="font-semibold text-[#202124] ed-ink">{item.name}</div>
+                          {item.description && <div className="text-[11px] text-[#686B78] ed-muted line-clamp-1">{item.description}</div>}
                         </td>
                         <td className="py-3 px-4">
                           <select
@@ -930,9 +1031,9 @@ export function OwnerDashboard({
                                 body: JSON.stringify({ categoryId: e.target.value }),
                               });
                               notify(`Moved ${item.name}`);
-                              loadAll();
+                              reloadSection();
                             }}
-                            className="px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-200"
+                            className="px-2 py-1 rounded-lg ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                           >
                             {menuData.categories.map((c: any) => (
                               <option key={c.id} value={c.id}>
@@ -946,7 +1047,7 @@ export function OwnerDashboard({
                             {extractItemDietaryTags(item).map((tag) => (
                               <span
                                 key={tag}
-                                className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold"
+                                className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-[#15803D] text-[10px] font-semibold"
                               >
                                 {formatDietaryTagLabel(tag)}
                               </span>
@@ -964,10 +1065,10 @@ export function OwnerDashboard({
                                 method: 'PATCH',
                                 body: JSON.stringify({ isAvailable: item.is_available !== 1 }),
                               });
-                              loadAll();
+                              reloadSection();
                             }}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
-                              item.is_available === 1 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
+                              item.is_available === 1 ? 'bg-emerald-500/15 text-[#15803D]' : 'bg-rose-500/15 text-[#D92D20]'
                             }`}
                           >
                             {item.is_available === 1 ? 'Available' : 'Sold Out'}
@@ -990,7 +1091,7 @@ export function OwnerDashboard({
                                 prepTimeMins: item.prep_time_mins || 15,
                               })
                             }
-                            className="text-zinc-400 hover:text-white"
+                            className="text-[#686B78] ed-muted hover:text-[#202124]"
                             title="Edit Item"
                           >
                             <Edit2 className="w-4 h-4 inline" />
@@ -998,9 +1099,9 @@ export function OwnerDashboard({
                           <button
                             onClick={async () => {
                               await apiFetch(`/api/owner/menu-items/${item.id}`, { method: 'DELETE' });
-                              loadAll();
+                              reloadSection();
                             }}
-                            className="text-zinc-500 hover:text-rose-400"
+                            className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
                             title="Delete Item"
                           >
                             <Trash2 className="w-4 h-4 inline" />
@@ -1023,48 +1124,48 @@ export function OwnerDashboard({
                   await apiFetch('/api/owner/ingredients', { method: 'POST', body: JSON.stringify(newIngForm) });
                   setNewIngForm({ ...newIngForm, name: '' });
                   notify('Ingredient added');
-                  loadAll();
+                  reloadSection();
                 }}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Ingredient</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Ingredient</label>
                   <input
                     type="text"
                     value={newIngForm.name}
                     onChange={(e) => setNewIngForm({ ...newIngForm, name: e.target.value })}
                     placeholder="e.g. Garam Masala"
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Unit</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Unit</label>
                   <input
                     type="text"
                     value={newIngForm.unit}
                     onChange={(e) => setNewIngForm({ ...newIngForm, unit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Stock Qty</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Stock Qty</label>
                   <input
                     type="number"
                     value={newIngForm.stockQty}
                     onChange={(e) => setNewIngForm({ ...newIngForm, stockQty: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                    className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1">Alert Threshold</label>
+                  <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Alert Threshold</label>
                   <input
                     type="number"
                     value={newIngForm.minThreshold}
                     onChange={(e) => setNewIngForm({ ...newIngForm, minThreshold: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                    className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                   />
                 </div>
-                <button type="submit" className="py-2 px-4 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   + Add Stock Item
                 </button>
               </form>
@@ -1075,16 +1176,16 @@ export function OwnerDashboard({
                   return (
                     <div
                       key={ing.id}
-                      className={`p-4 rounded-2xl border bg-zinc-900 ${isLow ? 'border-rose-500/60' : 'border-zinc-800'}`}
+                      className={`p-4 rounded-2xl border ed-surface bg-white ${isLow ? 'border-rose-500/60' : 'border-[#E5E7EB]'}`}
                     >
                       <div className="flex justify-between items-start">
                         <div>
-                          <div className="text-sm font-bold text-white">{ing.name}</div>
-                          <div className="text-[11px] text-zinc-400">{ing.supplier_name || 'House Supplier'}</div>
+                          <div className="text-sm font-bold text-[#202124] ed-ink">{ing.name}</div>
+                          <div className="text-[11px] text-[#686B78] ed-muted">{ing.supplier_name || 'House Supplier'}</div>
                         </div>
-                        {isLow && <span className="text-[11px] font-bold text-rose-400">LOW STOCK</span>}
+                        {isLow && <span className="text-[11px] font-bold text-[#D92D20]">LOW STOCK</span>}
                       </div>
-                      <div className="text-xl font-bold font-mono text-white my-2">
+                      <div className="text-xl font-bold font-mono text-[#202124] ed-ink my-2">
                         {Number(ing.stock_qty).toFixed(2)} {ing.unit}
                       </div>
                       <div className="flex gap-2">
@@ -1094,9 +1195,9 @@ export function OwnerDashboard({
                               method: 'POST',
                               body: JSON.stringify({ qtyDelta: 5, type: 'PURCHASE', note: 'Restock +5' }),
                             });
-                            loadAll();
+                            reloadSection();
                           }}
-                          className="flex-1 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold"
+                          className="flex-1 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-[#15803D] text-xs font-semibold"
                         >
                           +5 Restock
                         </button>
@@ -1106,9 +1207,9 @@ export function OwnerDashboard({
                               method: 'POST',
                               body: JSON.stringify({ qtyDelta: -1, type: 'ADJUSTMENT', note: 'Manual waste/prep adj' }),
                             });
-                            loadAll();
+                            reloadSection();
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-300 text-xs"
+                          className="px-3 py-1.5 rounded-lg bg-[#F3F4F6] text-[#4B5563] text-xs"
                         >
                           -1
                         </button>
@@ -1125,7 +1226,7 @@ export function OwnerDashboard({
               staff={staffData}
               sections={staffSections}
               invitations={staffInvitations}
-              onRefresh={loadAll}
+              onRefresh={reloadSection}
               onNotify={notify}
             />
           )}
@@ -1133,22 +1234,22 @@ export function OwnerDashboard({
           {section === 'PAYMENTS' && (
             <div className="space-y-6">
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {(overview.paymentBreakdown || []).map((pb: any) => (
-                  <div key={pb.method} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
-                    <div className="text-xs text-zinc-400">{pb.method} Collections</div>
-                    <div className="text-2xl font-bold font-mono text-white mt-1">
+                {(paymentOverview?.paymentBreakdown || []).map((pb: any) => (
+                  <div key={pb.method} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
+                    <div className="text-xs text-[#686B78] ed-muted">{pb.method} Collections</div>
+                    <div className="text-2xl font-bold font-mono text-[#202124] ed-ink mt-1">
                       {sym}
                       {Number(pb.total).toFixed(0)}
                     </div>
-                    <div className="text-[11px] text-emerald-400 mt-0.5">{pb.count} paid transactions</div>
+                    <div className="text-[11px] text-[#16803C] mt-0.5">{pb.count} paid transactions</div>
                   </div>
                 ))}
               </div>
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-white mb-3">Recent Payments Ledger</h3>
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
+                <h3 className="text-sm font-bold text-[#202124] ed-ink mb-3">Recent Payments Ledger</h3>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs text-left">
-                    <thead className="text-zinc-400 border-b border-zinc-800">
+                    <thead className="text-[#686B78] ed-muted border-b border-[#E5E7EB]">
                       <tr>
                         <th className="py-2 pr-4">Receipt</th>
                         <th className="py-2 pr-4">Bill</th>
@@ -1158,15 +1259,15 @@ export function OwnerDashboard({
                         <th className="py-2 text-right">Amount</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-zinc-800/70">
-                      {(overview.recentPayments || []).map((p: any) => (
+                    <tbody className="divide-y divide-[#E5E7EB]">
+                      {(paymentOverview?.recentPayments || []).map((p: any) => (
                         <tr key={p.id}>
-                          <td className="py-2.5 pr-4 font-mono text-white">{p.receipt_number}</td>
-                          <td className="py-2.5 pr-4 font-mono text-zinc-300">{p.bill_number}</td>
+                          <td className="py-2.5 pr-4 font-mono text-[#202124] ed-ink">{p.receipt_number}</td>
+                          <td className="py-2.5 pr-4 font-mono text-[#4B5563]">{p.bill_number}</td>
                           <td className="py-2.5 pr-4 font-mono">{p.table_number}</td>
-                          <td className="py-2.5 pr-4 text-orange-400 font-semibold">{p.method}</td>
-                          <td className="py-2.5 pr-4 text-emerald-400">{p.status}</td>
-                          <td className="py-2.5 text-right font-mono font-bold text-white">
+                          <td className="py-2.5 pr-4 text-[#FC8019] font-semibold">{p.method}</td>
+                          <td className="py-2.5 pr-4 text-[#16803C]">{p.status}</td>
+                          <td className="py-2.5 text-right font-mono font-bold text-[#202124] ed-ink">
                             {sym}
                             {Number(p.amount).toFixed(2)}
                           </td>
@@ -1187,28 +1288,28 @@ export function OwnerDashboard({
                   await apiFetch('/api/owner/coupons', { method: 'POST', body: JSON.stringify(newCouponForm) });
                   setNewCouponForm({ ...newCouponForm, code: '', title: '' });
                   notify('Promo coupon published');
-                  loadAll();
+                  reloadSection();
                 }}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <input
                   type="text"
                   value={newCouponForm.code}
                   onChange={(e) => setNewCouponForm({ ...newCouponForm, code: e.target.value.toUpperCase() })}
                   placeholder="Code (e.g. FEST15)"
-                  className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                  className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                 />
                 <input
                   type="text"
                   value={newCouponForm.title}
                   onChange={(e) => setNewCouponForm({ ...newCouponForm, title: e.target.value })}
                   placeholder="Offer Title"
-                  className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                 />
                 <select
                   value={newCouponForm.rewardType}
                   onChange={(e) => setNewCouponForm({ ...newCouponForm, rewardType: e.target.value })}
-                  className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                 >
                   <option value="PERCENT_DISCOUNT">% Discount</option>
                   <option value="FLAT_DISCOUNT">Flat ₹ Off</option>
@@ -1218,25 +1319,25 @@ export function OwnerDashboard({
                   value={newCouponForm.value}
                   onChange={(e) => setNewCouponForm({ ...newCouponForm, value: Number(e.target.value) })}
                   placeholder="Value"
-                  className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                  className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                 />
-                <button type="submit" className="py-2 px-4 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   Create Coupon
                 </button>
               </form>
 
               <div className="grid lg:grid-cols-2 gap-6">
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-bold text-white">Customer Profiles</h3>
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Customer Profiles</h3>
                   {crmData.customers.map((c: any) => (
-                    <div key={c.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 flex justify-between text-xs">
+                    <div key={c.id} className="p-3 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] flex justify-between text-xs">
                       <div>
-                        <div className="font-semibold text-white">{c.name}</div>
-                        <div className="text-zinc-400">
+                        <div className="font-semibold text-[#202124] ed-ink">{c.name}</div>
+                        <div className="text-[#686B78] ed-muted">
                           {c.phone} · {c.visit_count} visits
                         </div>
                       </div>
-                      <div className="font-mono font-bold text-orange-400">
+                      <div className="font-mono font-bold text-[#FC8019]">
                         {sym}
                         {Number(c.total_spent).toFixed(0)}
                       </div>
@@ -1244,17 +1345,17 @@ export function OwnerDashboard({
                   ))}
                 </div>
 
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-bold text-white">Guest Reviews &amp; Replies</h3>
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Guest Reviews &amp; Replies</h3>
                   {crmData.reviews.map((rv: any) => (
-                    <div key={rv.id} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-xs space-y-2">
-                      <div className="flex justify-between font-bold text-white">
+                    <div key={rv.id} className="p-3 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs space-y-2">
+                      <div className="flex justify-between font-bold text-[#202124] ed-ink">
                         <span>{rv.customer_name}</span>
-                        <span className="text-amber-400">★ {rv.overall_rating}/5</span>
+                        <span className="text-[#B45309]">★ {rv.overall_rating}/5</span>
                       </div>
-                      <p className="text-zinc-300">{rv.comment}</p>
+                      <p className="text-[#4B5563]">{rv.comment}</p>
                       {rv.owner_reply ? (
-                        <p className="text-emerald-400">Replied: {rv.owner_reply}</p>
+                        <p className="text-[#16803C]">Replied: {rv.owner_reply}</p>
                       ) : (
                         <div className="flex gap-2">
                           <input
@@ -1262,7 +1363,7 @@ export function OwnerDashboard({
                             value={replyDrafts[rv.id] || ''}
                             onChange={(e) => setReplyDrafts({ ...replyDrafts, [rv.id]: e.target.value })}
                             placeholder="Write response..."
-                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-white"
+                            className="flex-1 px-2.5 py-1.5 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#202124] ed-ink"
                           />
                           <button
                             onClick={async () => {
@@ -1270,9 +1371,9 @@ export function OwnerDashboard({
                                 method: 'POST',
                                 body: JSON.stringify({ reply: replyDrafts[rv.id] || 'Thank you!' }),
                               });
-                              loadAll();
+                              reloadSection();
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-orange-500 text-white font-semibold"
+                            className="px-3 py-1.5 rounded-lg bg-[#FC8019] text-white font-semibold"
                           >
                             Reply
                           </button>
@@ -1288,14 +1389,14 @@ export function OwnerDashboard({
           {section === 'GAMES' && gamesData && (
             <div className="space-y-6">
               {/* Game Availability & Points Config */}
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5">
-                <h3 className="text-sm font-bold text-white mb-3">Wait &amp; Play Games Configuration (10 Games)</h3>
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
+                <h3 className="text-sm font-bold text-[#202124] ed-ink mb-3">Wait &amp; Play Games Configuration (10 Games)</h3>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {gamesData.games.map((g: any) => (
-                    <div key={g.id} className="p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 flex items-center justify-between gap-3">
+                    <div key={g.id} className="p-3.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between gap-3">
                       <div>
-                        <div className="text-sm font-bold text-white">{g.title}</div>
-                        <div className="text-[11px] text-zinc-400 font-mono">
+                        <div className="text-sm font-bold text-[#202124] ed-ink">{g.title}</div>
+                        <div className="text-[11px] text-[#686B78] ed-muted font-mono">
                           {g.base_points} pts · Limit {g.daily_limit}/day
                         </div>
                       </div>
@@ -1305,10 +1406,10 @@ export function OwnerDashboard({
                             method: 'PATCH',
                             body: JSON.stringify({ isEnabled: g.is_enabled !== 1 }),
                           });
-                          loadAll();
+                          reloadSection();
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                          g.is_enabled === 1 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-zinc-800 text-zinc-400'
+                          g.is_enabled === 1 ? 'bg-emerald-500/15 text-[#15803D]' : 'bg-[#F3F4F6] text-[#686B78] ed-muted'
                         }`}
                       >
                         {g.is_enabled === 1 ? 'Enabled' : 'Disabled'}
@@ -1320,13 +1421,13 @@ export function OwnerDashboard({
 
               {/* Spin Wheel Probability Editor & Rewards */}
               <div className="grid lg:grid-cols-2 gap-6">
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-sm font-bold text-white">Spin &amp; Win Slice Probabilities</h3>
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Spin &amp; Win Slice Probabilities</h3>
                   {gamesData.spinSlices.map((s: any) => (
-                    <div key={s.id} className="flex items-center justify-between p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs">
-                      <span className="font-semibold text-white">{s.label}</span>
+                    <div key={s.id} className="flex items-center justify-between p-2.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs">
+                      <span className="font-semibold text-[#202124] ed-ink">{s.label}</span>
                       <div className="flex items-center gap-2">
-                        <span className="text-zinc-400">Weight:</span>
+                        <span className="text-[#686B78] ed-muted">Weight:</span>
                         <input
                           type="number"
                           min={1}
@@ -1339,15 +1440,15 @@ export function OwnerDashboard({
                             });
                             notify('Spin probability updated');
                           }}
-                          className="w-16 px-2 py-1 rounded bg-zinc-900 border border-zinc-800 font-mono text-white"
+                          className="w-16 px-2 py-1 rounded ed-surface bg-white border border-[#E5E7EB] font-mono text-[#202124] ed-ink"
                         />
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
-                  <h3 className="text-sm font-bold text-white">Add Loyalty Reward</h3>
+                <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Loyalty Reward</h3>
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -1355,7 +1456,7 @@ export function OwnerDashboard({
                       await apiFetch('/api/owner/games/rewards', { method: 'POST', body: JSON.stringify(newRewardForm) });
                       setNewRewardForm({ ...newRewardForm, title: '' });
                       notify('Reward created');
-                      loadAll();
+                      reloadSection();
                     }}
                     className="grid grid-cols-2 gap-2"
                   >
@@ -1364,21 +1465,21 @@ export function OwnerDashboard({
                       value={newRewardForm.title}
                       onChange={(e) => setNewRewardForm({ ...newRewardForm, title: e.target.value })}
                       placeholder="Reward Title"
-                      className="col-span-2 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="col-span-2 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
                     <input
                       type="number"
                       value={newRewardForm.pointsCost}
                       onChange={(e) => setNewRewardForm({ ...newRewardForm, pointsCost: Number(e.target.value) })}
                       placeholder="Points Cost"
-                      className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                      className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                     />
-                    <button type="submit" className="py-2 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                    <button type="submit" className="py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                       + Add Reward
                     </button>
                   </form>
 
-                  <h4 className="text-xs font-semibold text-zinc-400">Active Campaigns</h4>
+                  <h4 className="text-xs font-semibold text-[#686B78] ed-muted">Active Campaigns</h4>
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -1386,7 +1487,7 @@ export function OwnerDashboard({
                       await apiFetch('/api/owner/games/campaigns', { method: 'POST', body: JSON.stringify(newCampaignForm) });
                       setNewCampaignForm({ title: '', targetGameCode: 'FOOD_TRIVIA', rewardText: '' });
                       notify('Campaign launched');
-                      loadAll();
+                      reloadSection();
                     }}
                     className="grid grid-cols-2 gap-2"
                   >
@@ -1395,16 +1496,16 @@ export function OwnerDashboard({
                       value={newCampaignForm.title}
                       onChange={(e) => setNewCampaignForm({ ...newCampaignForm, title: e.target.value })}
                       placeholder="Campaign Headline"
-                      className="col-span-2 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="col-span-2 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
                     <input
                       type="text"
                       value={newCampaignForm.rewardText}
                       onChange={(e) => setNewCampaignForm({ ...newCampaignForm, rewardText: e.target.value })}
                       placeholder="Reward Badge (e.g. Free Dessert)"
-                      className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
-                    <button type="submit" className="py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold">
+                    <button type="submit" className="py-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] ed-ink text-xs font-bold">
                       Launch Campaign
                     </button>
                   </form>
@@ -1412,8 +1513,8 @@ export function OwnerDashboard({
               </div>
 
               {/* Add Question Bank */}
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-                <h3 className="text-sm font-bold text-white">Add Quiz / Trivia Question ({gamesData.questions.length} in bank)</h3>
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Quiz / Trivia Question ({gamesData.questions.length} in bank)</h3>
                 <form
                   onSubmit={async (e) => {
                     e.preventDefault();
@@ -1430,14 +1531,14 @@ export function OwnerDashboard({
                     });
                     setNewQuestionForm({ ...newQuestionForm, prompt: '', opt0: '', opt1: '', opt2: '', opt3: '', explanation: '' });
                     notify('Question added to Wait & Play bank');
-                    loadAll();
+                    reloadSection();
                   }}
                   className="grid sm:grid-cols-2 gap-2.5"
                 >
                   <select
                     value={newQuestionForm.gameCode}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, gameCode: e.target.value })}
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   >
                     <option value="SPICE_QUIZ">SPICE_QUIZ</option>
                     <option value="FOOD_TRIVIA">FOOD_TRIVIA</option>
@@ -1448,44 +1549,44 @@ export function OwnerDashboard({
                     value={newQuestionForm.category}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, category: e.target.value })}
                     placeholder="Category"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <input
                     type="text"
                     value={newQuestionForm.prompt}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, prompt: e.target.value })}
                     placeholder="Question prompt"
-                    className="sm:col-span-2 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="sm:col-span-2 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <input
                     type="text"
                     value={newQuestionForm.opt0}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, opt0: e.target.value })}
                     placeholder="Option A"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <input
                     type="text"
                     value={newQuestionForm.opt1}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, opt1: e.target.value })}
                     placeholder="Option B"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <input
                     type="text"
                     value={newQuestionForm.opt2}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, opt2: e.target.value })}
                     placeholder="Option C"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                   <input
                     type="text"
                     value={newQuestionForm.opt3}
                     onChange={(e) => setNewQuestionForm({ ...newQuestionForm, opt3: e.target.value })}
                     placeholder="Option D"
-                    className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                    className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
-                  <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                  <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                     Add Question to Bank
                   </button>
                 </form>
@@ -1500,27 +1601,27 @@ export function OwnerDashboard({
                   e.preventDefault();
                   await apiFetch('/api/owner/settings', { method: 'PUT', body: JSON.stringify(settingsForm) });
                   notify('Restaurant branding & tax settings saved');
-                  loadAll();
+                  reloadSection();
                 }}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3"
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-white">Restaurant Profile &amp; Taxes</h3>
+                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Restaurant Profile &amp; Taxes</h3>
                   <button
                     type="button"
                     onClick={onOpenSetupWizard}
-                    className="px-3 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/40 text-orange-300 text-xs font-semibold flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/40 text-[#C45100] text-xs font-semibold flex items-center gap-1"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Full 8-Step Setup Wizard
                   </button>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Vegetarian Business Type</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Vegetarian Business Type</label>
                     <select
                       value={settingsForm.restaurantType || 'PURE_VEG'}
                       onChange={(e) => setSettingsForm({ ...settingsForm, restaurantType: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     >
                       {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
                         <option key={rt.code} value={rt.code}>
@@ -1530,11 +1631,11 @@ export function OwnerDashboard({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-1">Cuisine / Food Category</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Cuisine / Food Category</label>
                     <select
                       value={settingsForm.foodCategory || 'Multi-Cuisine'}
                       onChange={(e) => setSettingsForm({ ...settingsForm, foodCategory: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     >
                       {VEGETARIAN_CUISINES.map((c) => (
                         <option key={c} value={c}>
@@ -1555,22 +1656,27 @@ export function OwnerDashboard({
                   { key: 'wifiPassword', label: 'Wi-Fi Password' },
                 ].map((f) => (
                   <div key={f.key}>
-                    <label className="block text-[11px] text-zinc-400 mb-1">{f.label}</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">{f.label}</label>
                     <input
                       type="text"
                       value={settingsForm[f.key] || ''}
                       onChange={(e) => setSettingsForm({ ...settingsForm, [f.key]: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
                   </div>
                 ))}
-                <button type="submit" className="w-full py-3 rounded-xl bg-orange-500 text-white text-xs font-bold">
+                <label className="flex items-center gap-2 text-xs text-[#4B5563]">
+                  <input type="checkbox" checked={settingsForm.receiptEmailEnabled !== false}
+                    onChange={(event) => setSettingsForm({ ...settingsForm, receiptEmailEnabled: event.target.checked })} />
+                  Allow guests to request paid receipts by email
+                </label>
+                <button type="submit" className="w-full py-3 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   Save Restaurant Settings
                 </button>
               </form>
 
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
-                <h3 className="text-sm font-bold text-white">SaaS Subscription Plans</h3>
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
+                <h3 className="text-sm font-bold text-[#202124] ed-ink">SaaS Subscription Plans</h3>
                 <div className="space-y-3">
                   {subData.plans.map((p: any) => {
                     const isCurrent = subData.restaurant?.subscription_plan_id === p.id;
@@ -1578,17 +1684,17 @@ export function OwnerDashboard({
                       <div
                         key={p.id}
                         className={`p-4 rounded-xl border ${
-                          isCurrent ? 'bg-orange-500/10 border-orange-500' : 'bg-zinc-950 border-zinc-800'
+                          isCurrent ? 'bg-orange-500/10 border-orange-500' : 'ed-surface-subtle bg-[#F9FAFB] border-[#E5E7EB]'
                         }`}
                       >
                         <div className="flex justify-between items-center">
-                          <div className="font-bold text-white text-sm">{p.name}</div>
-                          <div className="font-mono text-sm font-bold text-orange-400">
+                          <div className="font-bold text-[#202124] ed-ink text-sm">{p.name}</div>
+                          <div className="font-mono text-sm font-bold text-[#FC8019]">
                             {sym}
                             {p.monthly_price}/mo
                           </div>
                         </div>
-                        <p className="text-xs text-zinc-400 mt-1">{p.description}</p>
+                        <p className="text-xs text-[#686B78] ed-muted mt-1">{p.description}</p>
                         {!isCurrent && (
                           <button
                             disabled
@@ -1629,13 +1735,13 @@ export function OwnerDashboard({
                                     }),
                                   });
                                   notify(`Switched plan to ${p.name}`);
-                                  loadAll();
+                                  reloadSection();
                                 },
                                 theme: { color: '#f97316' },
                               });
                               rzp.open();
                             }}
-                            className="mt-3 px-3.5 py-1.5 rounded-lg bg-zinc-700 text-zinc-400 text-xs font-semibold cursor-not-allowed"
+                            className="mt-3 px-3.5 py-1.5 rounded-lg bg-[#E5E7EB] text-[#686B78] ed-muted text-xs font-semibold cursor-not-allowed"
                           >
                             Switch to {p.name}
                           </button>
@@ -1653,28 +1759,28 @@ export function OwnerDashboard({
       {/* QR Code Modal */}
       {qrModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-sm w-full text-center space-y-4">
+          <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-sm w-full text-center space-y-4">
             <div className="flex justify-between items-center">
-              <h3 className="text-base font-bold text-white">
+              <h3 className="text-base font-bold text-[#202124] ed-ink">
                 {qrModal.restaurantName} · Table {qrModal.tableNumber}
               </h3>
-              <button onClick={() => setQrModal(null)} className="text-zinc-400">
+              <button onClick={() => setQrModal(null)} className="text-[#686B78] ed-muted">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <img src={qrModal.pngDataUrl} alt={`QR Table ${qrModal.tableNumber}`} className="w-56 h-56 mx-auto rounded-xl bg-white p-2" />
-            <p className="text-[11px] font-mono text-zinc-400 break-all">{qrModal.targetUrl}</p>
+            <p className="text-[11px] font-mono text-[#686B78] ed-muted break-all">{qrModal.targetUrl}</p>
             <div className="flex gap-2">
               <a
                 href={qrModal.pngDataUrl}
                 download={`QR-${qrModal.tableNumber}.png`}
-                className="flex-1 py-2.5 rounded-xl bg-orange-500 text-white text-xs font-bold"
+                className="flex-1 py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
               >
                 Download PNG
               </a>
               <button
                 onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-zinc-800 text-zinc-200 text-xs font-bold"
+                className="flex-1 py-2.5 rounded-xl bg-[#F3F4F6] text-[#202124] ed-ink text-xs font-bold"
               >
                 Print QR
               </button>
@@ -1694,32 +1800,32 @@ export function OwnerDashboard({
               });
               setEditingItem(null);
               notify('Menu item updated');
-              loadAll();
+              reloadSection();
             }}
-            className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 max-w-md w-full space-y-3"
+            className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-md w-full space-y-3"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Edit Menu Item</h3>
-              <button type="button" onClick={() => setEditingItem(null)} className="text-zinc-400 hover:text-white">
+              <h3 className="text-base font-bold text-[#202124] ed-ink">Edit Menu Item</h3>
+              <button type="button" onClick={() => setEditingItem(null)} className="text-[#686B78] ed-muted hover:text-[#202124]">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">Dish Name</label>
+              <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dish Name</label>
               <input
                 required
                 value={editingItem.name}
                 onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Section</label>
+                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Section</label>
                 <select
                   value={editingItem.categoryId}
                   onChange={(e) => setEditingItem({ ...editingItem, categoryId: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                 >
                   {menuData.categories.map((c: any) => (
                     <option key={c.id} value={c.id}>
@@ -1729,7 +1835,7 @@ export function OwnerDashboard({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Pure Veg Tags</label>
+                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Pure Veg Tags</label>
                 <div className="flex flex-wrap gap-1.5">
                   {VEGETARIAN_DIETARY_TAGS.map((tag) => {
                     const currentTags: string[] = Array.isArray(editingItem.dietaryTags) ? editingItem.dietaryTags : ['VEGETARIAN'];
@@ -1743,7 +1849,7 @@ export function OwnerDashboard({
                           setEditingItem({ ...editingItem, dietaryTags: next.length > 0 ? next : ['VEGETARIAN'] });
                         }}
                         className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
-                          checked ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'
+                          checked ? 'bg-emerald-500/20 border-emerald-500 text-[#15803D]' : 'ed-surface-subtle bg-[#F9FAFB] border-[#E5E7EB] text-[#686B78] ed-muted'
                         }`}
                       >
                         {tag.shortLabel}
@@ -1755,20 +1861,20 @@ export function OwnerDashboard({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Price ({sym})</label>
+                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Price ({sym})</label>
                 <input
                   type="number"
                   value={editingItem.price}
                   onChange={(e) => setEditingItem({ ...editingItem, price: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-mono text-white"
+                  className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-zinc-400 mb-1">Spice Level</label>
+                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Spice Level</label>
                 <select
                   value={editingItem.spiceLevel}
                   onChange={(e) => setEditingItem({ ...editingItem, spiceLevel: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                 >
                   <option value="MILD">MILD</option>
                   <option value="MEDIUM">MEDIUM</option>
@@ -1778,23 +1884,23 @@ export function OwnerDashboard({
               </div>
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">Description</label>
+              <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Description</label>
               <textarea
                 rows={2}
                 value={editingItem.description}
                 onChange={(e) => setEditingItem({ ...editingItem, description: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">Image URL or Upload</label>
+              <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Image URL or Upload</label>
               <div className="flex gap-2">
                 <input
                   value={editingItem.imageUrl}
                   onChange={(e) => setEditingItem({ ...editingItem, imageUrl: e.target.value })}
-                  className="flex-1 px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white"
+                  className="flex-1 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                 />
-                <label className="px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-orange-400 cursor-pointer">
+                <label className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#FC8019] cursor-pointer">
                   Upload
                   <input
                     type="file"
@@ -1810,7 +1916,7 @@ export function OwnerDashboard({
                 </label>
               </div>
             </div>
-            <label className="flex items-center gap-2 text-xs text-zinc-300">
+            <label className="flex items-center gap-2 text-xs text-[#4B5563]">
               <input
                 type="checkbox"
                 checked={editingItem.isAvailable}
@@ -1819,7 +1925,7 @@ export function OwnerDashboard({
               />
               Available on Menu
             </label>
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-orange-500 text-white text-xs font-bold">
+            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
               Save Item Changes
             </button>
           </form>
