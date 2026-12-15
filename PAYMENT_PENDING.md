@@ -1,5 +1,26 @@
 # Task 4 Payment Verification Pending
 
+## Task 11 Final Update — 2026-12-11
+
+- **Completed Live Browser Razorpay Test Checkout & Capture** on isolated `easydine-test` (`TEST_APP_DATABASE_URL`, process-level `PAYMENT_MODE=test`, `SUBSCRIPTION_PAYMENT_ENABLED=false`, `.env` untouched):
+  - Order `order_UAnaen14AHr8Bk` (`22000` paise INR) → Payment `pay_UAnz1p4NQFSSqv` (`status: "captured"`, `captured: true`, `method: "card"`).
+  - Bill `bill_6a9b5c3aa4c089ca` (`BILL-2026-4867`) settled as `PAID`; Payment `pay_f2c6e1f079db3e95eb7ac7e1` recorded as `PAID` (`RAZORPAY_SIGNATURE`, `MATCHED`); Table `T01` set to `CLEANING`; Inventory `Paneer` deducted `1000 g → 800 g`.
+- **Completed Live Partial & Full Refunds + Financial Reconciliation**:
+  - Partial refund `₹100.00` (`rfnd_UAp031pIDpVLi0`, `processed`) → DB `PARTIALLY_REFUND_PROCESSED` / `PARTIALLY_REFUNDED`.
+  - Full refund `₹120.00` (`rfnd_UAp0BfvyJ5PluV`, `processed`) → DB `REFUND_PROCESSED` / `REFUNDED`.
+  - 3rd over-refund attempt rejected (`404 Settled Razorpay payment not found`).
+  - Razorpay API confirmed `status: "refunded"`, `amount_refunded: 22000`, `refund_status: "full"`.
+- **Fixes Applied**: `Cross-Origin-Opener-Policy: same-origin-allow-popups` in `server/middleware/security.ts` and IPv4-enforced `razorpayRequest` (`family: 4`) in `server/services/razorpay.ts`.
+- **Remaining Item**: Public webhook tunnel delivery intentionally skipped locally (to be configured on production HTTPS domain).
+
+## Task 11 Update — 2026-12-09
+
+- Verified live Razorpay Test Order creation (`order_U9dvQwT2Z00aFS`, `100` paise INR, `200 OK` via IPv4) with `rzp_test_` credentials.
+- Verified signed Razorpay webhook raw-body HMAC validation, invalid/missing signature rejection (`400`), and `payment_webhook_events` replay deduplication.
+- Prepared isolated webhook-only listener (`scripts/razorpay-webhook-only.ts`) for `POST /api/public/webhooks/razorpay` only (tunnel not started pending approval).
+- `PAYMENT_MODE=disabled` and `SUBSCRIPTION_PAYMENT_ENABLED=false` verified restored in `.env`.
+- Remaining manual items: live browser Razorpay Test card capture, temporary webhook tunnel delivery (awaiting approval), and live Test refund against a captured payment.
+
 ## Environment
 
 - Payment mode: `test`

@@ -172,9 +172,17 @@ async function performApiFetch<T>(path: string, options: RequestInit): Promise<T
       const retry = await fetch(path, { ...options, headers: retryHeaders, credentials: options.credentials || 'include' });
       if (retry.ok) {
         const retryType = retry.headers.get('content-type') || '';
-        return retryType.includes('application/json')
-          ? await retry.json() as T
-          : await retry.text() as unknown as T;
+        if (path.startsWith('/api/') && retryType.includes('text/html')) {
+          throw new Error('Service unavailable: received HTML instead of JSON.');
+        }
+        if (retryType.includes('application/json')) {
+          try {
+            return (await retry.json()) as T;
+          } catch {
+            throw new Error('Invalid JSON response from server.');
+          }
+        }
+        return (await retry.text()) as unknown as T;
       }
       return await throwApiError(retry);
     }
@@ -185,8 +193,16 @@ async function performApiFetch<T>(path: string, options: RequestInit): Promise<T
     await throwApiError(res);
   }
 
+  if (path.startsWith('/api/') && contentType.includes('text/html')) {
+    throw new Error('Service unavailable: received HTML instead of JSON.');
+  }
+
   if (contentType.includes('application/json')) {
-    return (await res.json()) as T;
+    try {
+      return (await res.json()) as T;
+    } catch {
+      throw new Error('Invalid JSON response from server.');
+    }
   }
   return (await res.text()) as unknown as T;
 }

@@ -1,8 +1,17 @@
 # EasyDine Production Security Checklist
 
+## Task 11 Live Neon Restricted-Role RLS Verification — 2026-12-09
+
+- Verified `TEST_DATABASE_URL` (`neondb_owner`) and `TEST_APP_DATABASE_URL` (`easydine_test_app`, `NOSUPERUSER`, `NOBYPASSRLS`, `NOINHERIT`, `NOCREATEDB`, `NOCREATEROLE`) on `ep-cold-wind-biwgpq0e-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb`.
+- Discovered and fixed two P0 RLS issues under live `NOBYPASSRLS`: missing tenant/system context in `POST /api/auth/register-restaurant` (`server/routes/auth.routes.ts`) and mutual `42P17` RLS recursion between `table_sessions` and `customer_sessions` (`015_fix_session_rls_recursion.sql`, applied to `easydine-test` only).
+- Verified missing context (`0` rows), forged signature rejection (`context_valid() = false`), cross-tenant isolation, pool reuse isolation (`0` rows), privilege-escalation denial (`42501`), `SECURITY DEFINER` `search_path` (`pg_catalog` first), registration `systemAccess` reset, and a full synthetic restaurant lifecycle running as `easydine_test_app`.
+- Live Upstash Redis (`tests/redis-live.test.ts`, `4/4` passed): TLS, Pub/Sub, Socket.IO Redis adapter cross-instance broadcast, distributed rate limiting (`429`), and tenant cache isolation verified.
+- Live Resend Email Delivery (`EasyDine <easydine@nirvaantech.in>` → `nand13112004@gmail.com`, `4/4` confirmed `delivered`): Email verification, password reset, staff invitation, and eligible paid receipt processed via transactional outbox with payload scrubbing.
+- `npm audit --omit=dev`: `0` vulnerabilities. `gitleaks`: `0` leaks in source/tests/dist.
+
 ## Deployment-only requirements
 
-- Apply PostgreSQL migrations 005–010 only after a restorable backup is verified.
+- Apply PostgreSQL migrations 005–015 only after a restorable backup is verified.
 - Configure a separate non-superuser PostgreSQL application role with `NOBYPASSRLS`.
 - Remove ownership of protected application tables and all unnecessary privileges from the application role.
 - Do not grant the application role `SUPERUSER`, `BYPASSRLS`, role-assumption rights, or migration ownership.

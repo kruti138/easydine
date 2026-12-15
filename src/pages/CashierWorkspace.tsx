@@ -240,7 +240,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                         }`}
                       >
                         <div>
-                          <div className="font-mono text-xs font-bold text-[#202124] ed-ink">
+                          <div className={`font-mono text-xs font-bold ${active ? 'text-[#202124]' : 'text-[#202124] ed-ink'}`}>
                             {b.bill_number} · Table {b.table_number}
                           </div>
                           <div className="mt-1">
@@ -363,8 +363,8 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                 {selectedBill.status !== 'PAID' && (
                   <div className="space-y-4 no-print">
                     <div className="grid sm:grid-cols-2 gap-3">
-                      <div className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
-                        <div className="text-xs font-bold text-[#202124] flex items-center gap-1.5">
+                      <div className="ed-surface-subtle p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
+                        <div className="text-xs font-bold text-[#202124] ed-ink flex items-center gap-1.5">
                           <Split className="w-3.5 h-3.5 text-[#FC8019]" /> Split Bill Equally
                         </div>
                         <div className="flex gap-2">
@@ -388,8 +388,8 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                         )}
                       </div>
 
-                      <div className="p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
-                        <div className="text-xs font-bold text-[#202124]">Authorized Discount &amp; Tip</div>
+                      <div className="ed-surface-subtle p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
+                        <div className="text-xs font-bold text-[#202124] ed-ink">Authorized Discount &amp; Tip</div>
                         <div className="flex gap-2">
                           <input
                             type="number"

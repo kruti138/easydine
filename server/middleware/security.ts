@@ -22,6 +22,7 @@ export function createSecurityHeaders() {
       },
     },
     crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   });
 }
 

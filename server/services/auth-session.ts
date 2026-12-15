@@ -268,6 +268,6 @@ export async function rotateRefreshSession(
 export async function revokeUserSessions(userId: string, reason: string, exceptSessionId?: string): Promise<void> {
   await getDb().prepare(`
     UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = ?
-    WHERE user_id = ? AND revoked_at IS NULL AND (? IS NULL OR id <> ?)
+    WHERE user_id = ? AND revoked_at IS NULL AND (?::text IS NULL OR id <> ?)
   `).run(reason, userId, exceptSessionId ?? null, exceptSessionId ?? null);
 }

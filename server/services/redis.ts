@@ -88,9 +88,10 @@ function logRedisFailure(error: unknown): void {
 
 function redisOptions() {
   return {
+    family: 4,
     lazyConnect: true,
-    connectTimeout: 3_000,
-    commandTimeout: 2_500,
+    connectTimeout: 10_000,
+    commandTimeout: 8_000,
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
     retryStrategy: (attempt: number) => attempt <= 3 ? Math.min(attempt * 250, 750) : null,
@@ -188,7 +189,7 @@ export async function verifyRedisPubSub(client: Redis): Promise<void> {
   try {
     await subscriber.connect();
     const received = new Promise<void>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error('Redis Pub/Sub verification timed out')), 2_000);
+      timeout = setTimeout(() => reject(new Error('Redis Pub/Sub verification timed out')), 5_000);
       onMessage = (receivedChannel, message) => {
         if (receivedChannel !== channel || message !== expected) return;
         if (timeout) clearTimeout(timeout);

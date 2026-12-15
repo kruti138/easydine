@@ -65,7 +65,7 @@ liveSuite('live Redis integration', () => {
     } finally {
       await redis.del(deleteKey, expiryKey, luaKey);
     }
-  }, 15_000);
+  }, 25_000);
 
   it('verifies cross-instance Socket.IO broadcasts using the Redis adapter', async () => {
     const redis = getRedisClient();
@@ -135,7 +135,7 @@ liveSuite('live Redis integration', () => {
       if (subB?.status === 'ready') await subB.quit();
       else subB?.disconnect();
     }
-  }, 20_000);
+  }, 30_000);
 
   it('shares rate-limit counts across separate app instances', async () => {
     const identity = `verification:${randomUUID()}`;
@@ -170,7 +170,7 @@ liveSuite('live Redis integration', () => {
     } finally {
       await Promise.all([storeA.resetKey(identity), storeB.resetKey(identity)]);
     }
-  }, 15_000);
+  }, 25_000);
 
   it('verifies cached tenant data is isolated and invalidation reloads it', async () => {
     const tenantA = `verification-a-${randomUUID()}`;

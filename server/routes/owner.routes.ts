@@ -629,10 +629,46 @@ router.post('/categories/reorder', async (req: AuthedRequest, res) => {
   res.json({ categories });
 });
 
+function validateMenuModifiers(variants: unknown, addons: unknown): string | null {
+  if (variants !== undefined) {
+    if (!Array.isArray(variants)) return 'variants must be an array';
+    for (const v of variants) {
+      if (!v || typeof v !== 'object' || typeof v.name !== 'string' || !v.name.trim()) {
+        return 'Each variant must have a non-empty name';
+      }
+      const delta = Number((v as any).priceDelta ?? 0);
+      if (!Number.isFinite(delta) || delta < 0) return 'Variant priceDelta must be a non-negative number';
+    }
+  }
+  if (addons !== undefined) {
+    if (!Array.isArray(addons)) return 'addons must be an array';
+    for (const a of addons) {
+      if (!a || typeof a !== 'object' || typeof a.name !== 'string' || !a.name.trim()) {
+        return 'Each addon must have a non-empty name';
+      }
+      const addonPrice = Number((a as any).price ?? 0);
+      if (!Number.isFinite(addonPrice) || addonPrice < 0) return 'Addon price must be a non-negative number';
+    }
+  }
+  return null;
+}
+
 router.delete('/categories/:categoryId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
-  getDb().prepare('DELETE FROM categories WHERE id = ? AND restaurant_id = ?').run(req.params.categoryId, restaurantId);
+  const db = getDb();
+  const hasOrderedItems = await db
+    .prepare(
+      `SELECT oi.id FROM order_items oi
+       JOIN menu_items mi ON mi.id = oi.menu_item_id
+       WHERE mi.category_id = ? AND mi.restaurant_id = ? LIMIT 1`
+    )
+    .get(req.params.categoryId, restaurantId);
+  if (hasOrderedItems) {
+    res.status(409).json({ error: 'Cannot delete a category whose items have historical orders. Disable or move the items instead.' });
+    return;
+  }
+  await db.prepare('DELETE FROM categories WHERE id = ? AND restaurant_id = ?').run(req.params.categoryId, restaurantId);
   res.json({ deleted: true });
 });
 
@@ -665,6 +701,27 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     return;
   }
 
+  const numPrice = Number(price);
+  const numDiscount = Number(discountPercent ?? 0);
+  const numPrep = Number(prepTimeMins ?? 15);
+  if (!Number.isFinite(numPrice) || numPrice < 0 || numPrice > 1000000) {
+    res.status(400).json({ error: 'price must be a valid non-negative number' });
+    return;
+  }
+  if (!Number.isFinite(numDiscount) || numDiscount < 0 || numDiscount > 100) {
+    res.status(400).json({ error: 'discountPercent must be between 0 and 100' });
+    return;
+  }
+  if (!Number.isFinite(numPrep) || numPrep < 0 || numPrep > 600) {
+    res.status(400).json({ error: 'prepTimeMins must be a valid non-negative number' });
+    return;
+  }
+  const modifierError = validateMenuModifiers(variants, addons);
+  if (modifierError) {
+    res.status(400).json({ error: modifierError });
+    return;
+  }
+
   if (isVeg === false || isVeg === 0) {
     res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu items only. Non-vegetarian items are not permitted.' });
     return;
@@ -680,6 +737,18 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
   const normalizedDietary = normalizedTags.includes('VEGAN') && normalizedTags.length === 1 ? 'VEGAN' : normalizedTags[0];
 
   const db = getDb();
+  const category = await db.prepare('SELECT id FROM categories WHERE id = ? AND restaurant_id = ?').get(categoryId, restaurantId);
+  if (!category) {
+    res.status(400).json({ error: 'Category not found for this restaurant' });
+    return;
+  }
+  if (kitchenStationId) {
+    const station = await db.prepare('SELECT id FROM kitchen_stations WHERE id = ? AND restaurant_id = ?').get(kitchenStationId, restaurantId);
+    if (!station) {
+      res.status(400).json({ error: 'Kitchen station not found for this restaurant' });
+      return;
+    }
+  }
   const mid = `item_${crypto.randomBytes(6).toString('hex')}`;
   await db.prepare(
     `INSERT INTO menu_items (
@@ -694,14 +763,14 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     kitchenStationId ?? null,
     name,
     description ?? '',
-    Number(price),
-    Number(discountPercent ?? 0),
+    numPrice,
+    numDiscount,
     imageUrl ?? '',
     1,
     normalizedDietary,
     JSON.stringify(normalizedTags),
     isAvailable !== undefined ? (isAvailable ? 1 : 0) : 1,
-    Number(prepTimeMins ?? 15),
+    numPrep,
     spiceLevel ?? 'MEDIUM',
     allergens ?? '',
     isBestseller ? 1 : 0,
@@ -727,6 +796,39 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   }
 
   const b = req.body as Record<string, any>;
+  if (b.price !== undefined) {
+    const numPrice = Number(b.price);
+    if (!Number.isFinite(numPrice) || numPrice < 0 || numPrice > 1000000) {
+      res.status(400).json({ error: 'price must be a valid non-negative number' });
+      return;
+    }
+  }
+  if (b.discountPercent !== undefined) {
+    const numDiscount = Number(b.discountPercent);
+    if (!Number.isFinite(numDiscount) || numDiscount < 0 || numDiscount > 100) {
+      res.status(400).json({ error: 'discountPercent must be between 0 and 100' });
+      return;
+    }
+  }
+  if (b.prepTimeMins !== undefined) {
+    const numPrep = Number(b.prepTimeMins);
+    if (!Number.isFinite(numPrep) || numPrep < 0 || numPrep > 600) {
+      res.status(400).json({ error: 'prepTimeMins must be a valid non-negative number' });
+      return;
+    }
+  }
+  const modifierError = validateMenuModifiers(b.variants, b.addons);
+  if (modifierError) {
+    res.status(400).json({ error: modifierError });
+    return;
+  }
+  if (b.categoryId !== undefined) {
+    const cat = await db.prepare('SELECT id FROM categories WHERE id = ? AND restaurant_id = ?').get(b.categoryId, restaurantId);
+    if (!cat) {
+      res.status(400).json({ error: 'Category not found for this restaurant' });
+      return;
+    }
+  }
   if (b.isVeg === false || b.isVeg === 0) {
     res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu items only. Non-vegetarian items are not permitted.' });
     return;
@@ -781,6 +883,13 @@ router.delete('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
+  const hasOrders = await db
+    .prepare('SELECT id FROM order_items WHERE menu_item_id = ? AND restaurant_id = ? LIMIT 1')
+    .get(req.params.itemId, restaurantId);
+  if (hasOrders) {
+    res.status(409).json({ error: 'Cannot delete a menu item that has historical orders. Mark it unavailable instead.' });
+    return;
+  }
   await db.prepare('DELETE FROM menu_items WHERE id = ? AND restaurant_id = ?').run(req.params.itemId, restaurantId);
   res.json({ deleted: true });
 });
@@ -1441,12 +1550,20 @@ router.post('/ingredients', async (req: AuthedRequest, res) => {
     return;
   }
   const iid = `ing_${crypto.randomBytes(6).toString('hex')}`;
-  getDb()
+  const numStock = Number(stockQty ?? 0);
+  const numThreshold = Number(minThreshold ?? 5);
+  const numCost = Number(costPerUnit ?? 0);
+  if (!Number.isFinite(numStock) || numStock < 0 || !Number.isFinite(numThreshold) || numThreshold < 0 || !Number.isFinite(numCost) || numCost < 0) {
+    res.status(400).json({ error: 'Stock, threshold, and cost must be valid non-negative numbers' });
+    return;
+  }
+  const db = getDb();
+  await db
     .prepare(
       'INSERT INTO ingredients (id, restaurant_id, supplier_id, name, unit, stock_qty, min_threshold, cost_per_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(iid, restaurantId, supplierId ?? null, name, unit, Number(stockQty ?? 0), Number(minThreshold ?? 5), Number(costPerUnit ?? 0));
-  res.status(201).json({ ingredient: getDb().prepare('SELECT * FROM ingredients WHERE id = ?').get(iid) });
+    .run(iid, restaurantId, supplierId ?? null, name, unit, numStock, numThreshold, numCost);
+  res.status(201).json({ ingredient: await db.prepare('SELECT * FROM ingredients WHERE id = ?').get(iid) });
 });
 
 router.post('/ingredients/:ingredientId/adjust', async (req: AuthedRequest, res) => {
@@ -1518,23 +1635,29 @@ router.post('/coupons', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const cid = `cpn_${crypto.randomBytes(6).toString('hex')}`;
-  getDb()
+  const db = getDb();
+  await db
     .prepare(
       `INSERT INTO coupons (id, restaurant_id, code, title, reward_type, value, min_order_amount, expires_at, source)
        VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, 'OFFER')`
     )
     .run(cid, restaurantId, code.toUpperCase(), title, rewardType, Number(value ?? 10), Number(minOrderAmount ?? 0), Number(expiryDays ?? 30));
-  res.status(201).json({ coupon: getDb().prepare('SELECT * FROM coupons WHERE id = ?').get(cid) });
+  res.status(201).json({ coupon: await db.prepare('SELECT * FROM coupons WHERE id = ?').get(cid) });
 });
 
 router.post('/reviews/:reviewId/reply', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const reply = (req.body?.reply as string) || '';
-  getDb()
+  const db = getDb();
+  const updated = await db
     .prepare("UPDATE reviews SET owner_reply = ?, replied_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ?")
     .run(reply, req.params.reviewId, restaurantId);
-  res.json({ review: getDb().prepare('SELECT * FROM reviews WHERE id = ?').get(req.params.reviewId) });
+  if (updated.changes === 0) {
+    res.status(404).json({ error: 'Review not found' });
+    return;
+  }
+  res.json({ review: await db.prepare('SELECT * FROM reviews WHERE id = ?').get(req.params.reviewId) });
 });
 
 // Owner Game Management Dashboard APIs
@@ -1596,13 +1719,14 @@ router.post('/games/questions', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const qid = `gq_${crypto.randomBytes(6).toString('hex')}`;
-  getDb()
+  const db = getDb();
+  await db
     .prepare(
       `INSERT INTO game_questions (id, restaurant_id, game_code, category, difficulty, prompt, options_json, correct_index, explanation, hint)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(qid, restaurantId, gameCode, category ?? 'General', difficulty ?? 'MEDIUM', prompt, JSON.stringify(options ?? []), Number(correctIndex ?? 0), explanation ?? '', hint ?? '');
-  res.status(201).json({ question: getDb().prepare('SELECT * FROM game_questions WHERE id = ?').get(qid) });
+  res.status(201).json({ question: await db.prepare('SELECT * FROM game_questions WHERE id = ?').get(qid) });
 });
 
 router.post('/games/rewards', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1614,13 +1738,14 @@ router.post('/games/rewards', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const rid = `rew_${crypto.randomBytes(6).toString('hex')}`;
-  getDb()
+  const db = getDb();
+  await db
     .prepare(
       `INSERT INTO rewards (id, restaurant_id, title, description, reward_type, value, points_cost, min_order_amount, expiry_days)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(rid, restaurantId, title, description ?? '', rewardType, Number(value ?? 10), Number(pointsCost ?? 100), Number(minOrderAmount ?? 200), Number(expiryDays ?? 14));
-  res.status(201).json({ reward: getDb().prepare('SELECT * FROM rewards WHERE id = ?').get(rid) });
+  res.status(201).json({ reward: await db.prepare('SELECT * FROM rewards WHERE id = ?').get(rid) });
 });
 
 router.patch('/games/spin-slices/:sliceId', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1652,13 +1777,14 @@ router.post('/games/campaigns', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const cid = `cmp_${crypto.randomBytes(6).toString('hex')}`;
-  getDb()
+  const db = getDb();
+  await db
     .prepare(
       `INSERT INTO game_campaigns (id, restaurant_id, title, description, target_game_code, reward_text, promo_code, ends_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + INTERVAL '30 days')::text)`
     )
     .run(cid, restaurantId, title, description ?? '', targetGameCode ?? 'ALL', rewardText ?? '', promoCode ?? '');
-  res.status(201).json({ campaign: getDb().prepare('SELECT * FROM game_campaigns WHERE id = ?').get(cid) });
+  res.status(201).json({ campaign: await db.prepare('SELECT * FROM game_campaigns WHERE id = ?').get(cid) });
 });
 
 // Restaurant Settings & Subscription Management

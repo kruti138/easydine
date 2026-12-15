@@ -20,7 +20,7 @@ export function BrandLogo({ subtitle = 'by Nirvaan Tech', showPureVeg = true, si
         <Flame className={iconSize} />
       </div>
       <div className="min-w-0">
-        <div className={`font-display font-extrabold tracking-tight leading-none text-[#202124] flex items-center gap-1.5 ${titleSize}`}>
+        <div className={`font-display font-extrabold tracking-tight leading-none text-[#202124] ed-ink flex items-center gap-1.5 ${titleSize}`}>
           <span>EasyDine</span>
           {showPureVeg && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] text-[10px] font-bold">
@@ -29,7 +29,7 @@ export function BrandLogo({ subtitle = 'by Nirvaan Tech', showPureVeg = true, si
             </span>
           )}
         </div>
-        {subtitle && <div className="text-[11px] text-[#686B78] mt-0.5 leading-none">{subtitle}</div>}
+        {subtitle && <div className="text-[11px] text-[#686B78] ed-muted mt-0.5 leading-none">{subtitle}</div>}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import https from 'node:https';
 
 export interface RazorpayOrder {
   id: string;
@@ -23,6 +24,66 @@ function authorizationHeader(keyId: string, keySecret: string): string {
   return `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
 }
 
+async function razorpayRequest<T>(
+  path: string,
+  options: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; errorMessage: string }
+): Promise<T> {
+  const { keyId, keySecret } = requireTestCredentials();
+  const headers: Record<string, string> = {
+    Authorization: authorizationHeader(keyId, keySecret),
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+  };
+  const payload = options.body ? JSON.stringify(options.body) : undefined;
+
+  // Preserve Vitest global fetch mocks while forcing IPv4 in live Node runtime on Windows.
+  if (process.env.VITEST === 'true' || typeof (globalThis.fetch as any)?.mock === 'object') {
+    const response = await fetch(`https://api.razorpay.com${path}`, {
+      method: options.method ?? 'GET',
+      signal: AbortSignal.timeout(12_000),
+      headers,
+      ...(payload ? { body: payload } : {}),
+    });
+    if (!response.ok) throw new Error(options.errorMessage);
+    return await response.json() as T;
+  }
+
+  return await new Promise<T>((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: 'api.razorpay.com',
+        port: 443,
+        path,
+        method: options.method ?? 'GET',
+        family: 4,
+        timeout: 12_000,
+        headers: payload
+          ? { ...headers, 'Content-Length': Buffer.byteLength(payload, 'utf8') }
+          : headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            reject(new Error(`${options.errorMessage} (${res.statusCode ?? 'unknown'})`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(raw) as T);
+          } catch {
+            reject(new Error(options.errorMessage));
+          }
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error(`${options.errorMessage} (timeout)`)));
+    req.on('error', (err) => reject(err));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 export function verifyRazorpayCheckoutSignature(
   razorpayOrderId: string,
   razorpayPaymentId: string,
@@ -43,25 +104,16 @@ export async function createRazorpayOrder(params: {
   receipt: string;
   notes: Record<string, string>;
 }): Promise<RazorpayOrder> {
-  const { keyId, keySecret } = requireTestCredentials();
-  const response = await fetch('https://api.razorpay.com/v1/orders', {
+  const order = await razorpayRequest<RazorpayOrder>('/v1/orders', {
     method: 'POST',
-    signal: AbortSignal.timeout(8_000),
-    headers: {
-      Authorization: authorizationHeader(keyId, keySecret),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+    body: {
       amount: params.amountPaise,
       currency: 'INR',
       receipt: params.receipt.slice(0, 40),
       notes: params.notes,
-    }),
+    },
+    errorMessage: 'Unable to create Razorpay Test order',
   });
-  if (!response.ok) {
-    throw new Error('Unable to create Razorpay Test order');
-  }
-  const order = await response.json() as RazorpayOrder;
   if (!order.id?.startsWith('order_')) throw new Error('Invalid Razorpay order response');
   return order;
 }
@@ -74,12 +126,10 @@ export async function fetchRazorpayPayment(paymentId: string): Promise<{
   status: string;
   method: string;
 }> {
-  const { keyId, keySecret } = requireTestCredentials();
-  const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
-    headers: { Authorization: authorizationHeader(keyId, keySecret) },
+  return razorpayRequest(`/v1/payments/${encodeURIComponent(paymentId)}`, {
+    method: 'GET',
+    errorMessage: 'Unable to verify Razorpay payment',
   });
-  if (!response.ok) throw new Error('Unable to verify Razorpay payment');
-  return await response.json();
 }
 
 export async function createRazorpayRefund(paymentId: string, amountPaise?: number): Promise<{
@@ -88,20 +138,13 @@ export async function createRazorpayRefund(paymentId: string, amountPaise?: numb
   amount: number;
   status: string;
 }> {
-  const { keyId, keySecret } = requireTestCredentials();
   const body: Record<string, number> = {};
   if (amountPaise !== undefined) body.amount = amountPaise;
-  const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
+  return razorpayRequest(`/v1/payments/${encodeURIComponent(paymentId)}/refund`, {
     method: 'POST',
-    signal: AbortSignal.timeout(8_000),
-    headers: {
-      Authorization: authorizationHeader(keyId, keySecret),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
+    body,
+    errorMessage: 'Unable to create Razorpay Test refund',
   });
-  if (!response.ok) throw new Error('Unable to create Razorpay Test refund');
-  return await response.json();
 }
 
 export function calculateRefundState(

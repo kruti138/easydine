@@ -223,7 +223,7 @@ export function LandingHub({
     apiFetch<{ restaurants: PublicRestaurant[] }>('/api/public/restaurants')
       .then((res) => {
         if (!active) return;
-        setRestaurants(res.restaurants || []);
+        setRestaurants(Array.isArray(res?.restaurants) ? res.restaurants : []);
       })
       .catch(() => {
         if (!active) return;
@@ -487,39 +487,40 @@ export function LandingHub({
               </>
             ) : (
               <>
-                <EdButton
-                  variant="ghost"
-                  size="sm"
-                  className="hidden sm:inline-flex"
-                  onClick={() => {
-                    setLoginError('');
-                    setAuthModal('LOGIN');
-                  }}
-                >
-                  Restaurant Login
-                </EdButton>
-                <EdButton
-                  size="sm"
-                  className="hidden sm:inline-flex"
-                  onClick={() => {
-                    setRegError('');
-                    setAuthModal('REGISTER');
-                  }}
-                >
-                  Register Your Restaurant
-                  <ArrowRight className="w-4 h-4" />
-                </EdButton>
-                <EdButton
-                  variant="outline"
-                  size="sm"
-                  className="sm:hidden"
-                  onClick={() => {
-                    setLoginError('');
-                    setAuthModal('LOGIN');
-                  }}
-                >
-                  Login
-                </EdButton>
+                <div className="hidden sm:flex items-center gap-2">
+                  <EdButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setLoginError('');
+                      setAuthModal('LOGIN');
+                    }}
+                  >
+                    Restaurant Login
+                  </EdButton>
+                  <EdButton
+                    size="sm"
+                    onClick={() => {
+                      setRegError('');
+                      setAuthModal('REGISTER');
+                    }}
+                  >
+                    Register Your Restaurant
+                    <ArrowRight className="w-4 h-4" />
+                  </EdButton>
+                </div>
+                <div className="sm:hidden">
+                  <EdButton
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLoginError('');
+                      setAuthModal('LOGIN');
+                    }}
+                  >
+                    Login
+                  </EdButton>
+                </div>
               </>
             )}
 
@@ -655,15 +656,15 @@ export function LandingHub({
 
             {/* Right Column: Food Photography Composition */}
             <div className="lg:col-span-6">
-              <div className="grid grid-cols-12 gap-3 sm:gap-4 items-stretch">
-                <div className="col-span-7 relative rounded-3xl overflow-hidden border border-[#E5E7EB] shadow-[0_16px_36px_rgba(32,33,36,0.12)] bg-white">
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-3 sm:gap-4 items-stretch">
+                <div className="col-span-2 sm:col-span-7 relative rounded-3xl overflow-hidden border border-[#E5E7EB] shadow-[0_16px_36px_rgba(32,33,36,0.12)] bg-white">
                   <img
                     src="/src/assets/images/hero_saffron_bistro_1796100277404.jpg"
                     alt="Warm pure vegetarian Indian dining table with curries, naan, and rice"
                     width={1280}
                     height={853}
                     fetchPriority="high"
-                    className="w-full h-full min-h-[240px] sm:min-h-[340px] object-cover"
+                    className="w-full h-full min-h-[220px] sm:min-h-[340px] object-cover"
                   />
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#202124]/85 via-[#202124]/30 to-transparent p-4">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold mb-1.5">
@@ -675,18 +676,18 @@ export function LandingHub({
                   </div>
                 </div>
 
-                <div className="col-span-5 flex flex-col gap-3 sm:gap-4">
+                <div className="col-span-2 sm:col-span-5 grid grid-cols-2 sm:flex sm:flex-col gap-3 sm:gap-4">
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
                     <img
                       src="/src/assets/images/dish_paneer_tikka_1796100277273.jpg"
                       alt="Char-grilled pure veg paneer tikka skewers with mint chutney"
                       width={800}
                       height={600}
-                      className="w-full h-full min-h-[110px] sm:min-h-[160px] object-cover"
+                      className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
                     />
-                    <div className="absolute bottom-2 left-2 right-2 px-2.5 py-1 rounded-lg bg-white/95 text-[#202124] text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
+                    <div className="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-white/95 text-[#202124] text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
                       <VegIndicator size="sm" />
-                      <span className="truncate">Tandoori Paneer Tikka</span>
+                      <span className="leading-tight">Tandoori Paneer Tikka</span>
                     </div>
                   </div>
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
@@ -695,11 +696,11 @@ export function LandingHub({
                       alt="Clay pot pure vegetarian saffron dum biryani with raita"
                       width={800}
                       height={600}
-                      className="w-full h-full min-h-[110px] sm:min-h-[160px] object-cover"
+                      className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
                     />
-                    <div className="absolute bottom-2 left-2 right-2 px-2.5 py-1 rounded-lg bg-white/95 text-[#202124] text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
+                    <div className="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-white/95 text-[#202124] text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
                       <VegIndicator size="sm" />
-                      <span className="truncate">Saffron Dum Biryani</span>
+                      <span className="leading-tight">Saffron Dum Biryani</span>
                     </div>
                   </div>
                 </div>
@@ -790,7 +791,7 @@ export function LandingHub({
                 onChange={setSearchQuery}
                 placeholder="Filter by name, cuisine, city..."
                 ariaLabel="Filter restaurants"
-                className="w-full sm:w-60"
+                className="w-full sm:w-72"
               />
               <select
                 aria-label="Filter by vegetarian restaurant type"
@@ -1518,7 +1519,7 @@ export function LandingHub({
                       setRecoveryError('');
                       setRecoveryNotice('');
                     }}
-                    className="text-xs font-semibold text-[#C45100] hover:underline"
+                    className="text-xs font-semibold text-[#C45100] hover:underline min-h-[32px] inline-flex items-center"
                   >
                     Forgot password?
                   </button>
@@ -1572,7 +1573,7 @@ export function LandingHub({
                 <button
                   type="button"
                   onClick={() => setAuthModal('REGISTER')}
-                  className="text-[#C45100] font-bold hover:underline"
+                  className="text-[#C45100] font-bold hover:underline min-h-[32px] inline-flex items-center"
                 >
                   Register your restaurant
                 </button>

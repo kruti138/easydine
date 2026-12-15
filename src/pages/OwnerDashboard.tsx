@@ -1758,7 +1758,7 @@ export function OwnerDashboard({
 
       {/* QR Code Modal */}
       {qrModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label={`QR Code Table ${qrModal.tableNumber}`} className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-sm w-full text-center space-y-4">
             <div className="flex justify-between items-center">
               <h3 className="text-base font-bold text-[#202124] ed-ink">
@@ -1790,7 +1790,7 @@ export function OwnerDashboard({
       )}
       {/* Edit Menu Item Modal */}
       {editingItem && menuData && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" aria-label="Edit Menu Item" className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={async (e) => {
               e.preventDefault();

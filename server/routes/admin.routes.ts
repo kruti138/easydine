@@ -200,15 +200,24 @@ router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
 
 router.post('/tickets/:ticketId/reply', async (req: AuthedRequest, res) => {
   const { reply, status } = req.body as { reply?: string; status?: string };
-  getDb()
+  const db = getDb();
+  const updated = await db
     .prepare("UPDATE support_tickets SET admin_reply = ?, status = ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ?")
     .run(reply ?? '', status ?? 'RESOLVED', req.params.ticketId);
-  res.json({ ticket: getDb().prepare('SELECT * FROM support_tickets WHERE id = ?').get(req.params.ticketId) });
+  if (updated.changes === 0) {
+    res.status(404).json({ error: 'Support ticket not found' });
+    return;
+  }
+  res.json({ ticket: await db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(req.params.ticketId) });
 });
 
 router.patch('/users/:userId/status', async (req: AuthedRequest, res) => {
   const { isActive } = req.body as { isActive: boolean };
-  getDb().prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, req.params.userId);
+  const updated = await getDb().prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, req.params.userId);
+  if (updated.changes === 0) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
   res.json({ updated: true, id: crypto.randomBytes(2).toString('hex') });
 });
 

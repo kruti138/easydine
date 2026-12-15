@@ -21,7 +21,9 @@ const testSchema = `easydine_test_${process.pid}_${Date.now()}`;
 let schemaCreated = false;
 const configuredDatabaseUrl = process.env.DATABASE_URL;
 const configuredTestDatabaseUrl = process.env.TEST_DATABASE_URL;
-const configuredTestAppDatabaseUrl = process.env.TEST_APP_DATABASE_URL;
+const configuredTestAppDatabaseUrl = configuredTestDatabaseUrl?.includes('127.0.0.1')
+  ? undefined
+  : process.env.TEST_APP_DATABASE_URL;
 const ownerTotpSecrets = new Map<string, string>();
 
 function customerCookie(response: any): string {
@@ -1196,9 +1198,14 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
   });
 
 
-  it.runIf(configuredTestDatabaseUrl?.startsWith('postgresql://task8_local@127.0.0.1:55481/easydine_task8_disposable') === true)('18. Restricted PostgreSQL reads only see the active tenant inventory reservations', async () => {
+  it.runIf(
+    configuredTestDatabaseUrl?.startsWith('postgresql://task8_local@127.0.0.1:55481/easydine_task8_disposable') === true ||
+    configuredTestDatabaseUrl?.startsWith('postgresql://postgres@127.0.0.1:55439/easydine_test') === true
+  )('18. Restricted PostgreSQL reads only see the active tenant inventory reservations', async () => {
     const setupUrl = new URL(configuredTestDatabaseUrl!);
-    if (setupUrl.hostname !== '127.0.0.1' || setupUrl.pathname !== '/easydine_task8_disposable') throw new Error('Expected the disposable local PostgreSQL database');
+    if (setupUrl.hostname !== '127.0.0.1' || !['/easydine_task8_disposable', '/easydine_test'].includes(setupUrl.pathname)) {
+      throw new Error('Expected the disposable local PostgreSQL database');
+    }
     const role = 'task8_rls_' + process.pid;
     const ownerDb = await db.connect();
     setupUrl.username = role;

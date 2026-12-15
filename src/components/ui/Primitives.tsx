@@ -27,10 +27,11 @@ export function EdButton({
     md: 'px-4 py-2.5 text-xs sm:text-sm rounded-xl min-h-[42px]',
     lg: 'px-6 py-3.5 text-sm rounded-2xl min-h-[48px]',
   };
+  const hasHidden = /\bhidden\b/.test(className);
   return (
     <button
       {...props}
-      className={`inline-flex items-center justify-center gap-2 font-semibold transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${variants[variant]} ${sizes[size]} ${className}`}
+      className={`${hasHidden ? '' : 'inline-flex '}items-center justify-center gap-2 font-semibold transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${variants[variant]} ${sizes[size]} ${className}`}
     >
       {children}
     </button>

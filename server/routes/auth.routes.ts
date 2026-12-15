@@ -33,7 +33,7 @@ import {
 } from '../lib/secure-tokens.ts';
 import { dispatchNotification } from '../services/notification.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
-import { setDatabaseAuthLookup, withDatabaseTenant } from '../db/tenant-context.ts';
+import { setDatabaseAuthLookup, setDatabaseSystemAccess, withDatabaseTenant } from '../db/tenant-context.ts';
 import { hashPassword, isAcceptablePasswordLength, needsPasswordRehash, verifyPassword } from '../services/password.ts';
 
 const router = Router();
@@ -760,7 +760,10 @@ router.post('/register-restaurant', async (req, res) => {
   const catId = `cat_${crypto.randomBytes(6).toString('hex')}`;
   const hashedPassword = await hashPassword(parsed.data.password);
 
-  await withTransaction(async (txDb) => {
+  await withDatabaseTenant(restId, async () => {
+    setDatabaseSystemAccess(true);
+    try {
+      await withTransaction(async (txDb) => {
     await txDb
       .prepare(
         `INSERT INTO restaurants (id, slug, name, email, phone, restaurant_type, food_category, vegetarian_confirmed, subscription_plan_id, subscription_status, trial_ends_at, subscription_ends_at, onboarding_completed, onboarding_step)
@@ -854,16 +857,20 @@ router.post('/register-restaurant', async (req, res) => {
         .prepare('INSERT INTO games (id, restaurant_id, code, title, category) VALUES (?, ?, ?, ?, ?)')
         .run(`gm_${crypto.randomBytes(5).toString('hex')}`, restId, code, title, cat);
     }
-  });
+      });
 
-  await createVerificationToken(ownerId, parsed.data.email, restId);
-  await recordSecurityEvent({
-    restaurantId: restId,
-    userId: ownerId,
-    eventType: 'REGISTRATION',
-    outcome: 'SUCCESS',
-    requestId: String(res.locals.requestId || ''),
-    ipAddress: req.ip,
+      await createVerificationToken(ownerId, parsed.data.email, restId);
+      await recordSecurityEvent({
+        restaurantId: restId,
+        userId: ownerId,
+        eventType: 'REGISTRATION',
+        outcome: 'SUCCESS',
+        requestId: String(res.locals.requestId || ''),
+        ipAddress: req.ip,
+      });
+    } finally {
+      setDatabaseSystemAccess(false);
+    }
   });
 
   res.status(202).json({
