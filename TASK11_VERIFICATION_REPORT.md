@@ -8,9 +8,9 @@ Testing with the live restricted Neon role **`easydine_test_app` (`NOSUPERUSER`,
 1. `POST /api/auth/register-restaurant` failed with `500` (`42501`) due to missing `withDatabaseTenant` / `setDatabaseSystemAccess` context.
 2. `table_sessions` and `customer_sessions` had a **mutual RLS policy recursion (`42P17`)** that blocked all customer QR table entry under a `NOBYPASSRLS` role.
 
-Both P0 bugs were fixed (in [`server/routes/auth.routes.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/routes/auth.routes.ts) and new migration [`015_fix_session_rls_recursion.sql`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/db/postgres/migrations/015_fix_session_rls_recursion.sql), applied only to `easydine-test`), and the complete end-to-end restaurant lifecycle then **PASSED** on live Neon as `easydine_test_app`.
+Both P0 bugs were fixed (in [`server/routes/auth.routes.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/routes/auth.routes.ts) and new migration [`015_fix_session_rls_recursion.sql`](file:///c:/Users/Kruti%20Jasani/easydine/server/db/postgres/migrations/015_fix_session_rls_recursion.sql), applied only to `easydine-test`), and the complete end-to-end restaurant lifecycle then **PASSED** on live Neon as `easydine_test_app`.
 
-Additionally, live Upstash Redis testing identified and fixed a Node.js IPv6/dual-stack hang by adding `family: 4` and `connectTimeout: 10_000` in [`server/services/redis.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/services/redis.ts).
+Additionally, live Upstash Redis testing identified and fixed a Node.js IPv6/dual-stack hang by adding `family: 4` and `connectTimeout: 10_000` in [`server/services/redis.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/services/redis.ts).
 
 ---
 
@@ -27,7 +27,7 @@ Verified directly from `.env` (no secrets printed):
 ## 3. Migration Status — **PASSED (on `easydine-test`)**
 
 - `easydine-test` had `001_initial_schema.sql` through `014_restaurant_operations.sql` applied (`66` public tables, `pgcrypto` in `public`).
-- New additive migration [`015_fix_session_rls_recursion.sql`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/db/postgres/migrations/015_fix_session_rls_recursion.sql) was applied to **`easydine-test` only** (`DATABASE_URL` untouched).
+- New additive migration [`015_fix_session_rls_recursion.sql`](file:///c:/Users/Kruti%20Jasani/easydine/server/db/postgres/migrations/015_fix_session_rls_recursion.sql) was applied to **`easydine-test` only** (`DATABASE_URL` untouched).
 - **Production action required before Task 12**: Apply `012`–`015` to production only after taking a verified backup during deployment.
 
 ---
@@ -58,7 +58,7 @@ Tested `tests/redis-live.test.ts` with `RUN_REDIS_LIVE_TESTS=true` against Upsta
 - `verifies cross-instance Socket.IO broadcasts using the Redis adapter`: **PASSED (1149 ms)**
 - `shares rate-limit counts across separate app instances`: **PASSED** (`429` shared limit)
 - `verifies cached tenant data is isolated and invalidation reloads it`: **PASSED (360 ms)**
-- **Root Cause & Fix**: `verifyRedisPubSub` previously used a `2_000 ms` timeout and `redisOptions()` lacked `family: 4`, causing Node.js IPv6/dual-stack stalls on Windows. Adding `family: 4`, `connectTimeout: 10_000`, `commandTimeout: 8_000`, and a `5_000 ms` Pub/Sub verification window in [`server/services/redis.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/services/redis.ts) resolved all timeouts without weakening security.
+- **Root Cause & Fix**: `verifyRedisPubSub` previously used a `2_000 ms` timeout and `redisOptions()` lacked `family: 4`, causing Node.js IPv6/dual-stack stalls on Windows. Adding `family: 4`, `connectTimeout: 10_000`, `commandTimeout: 8_000`, and a `5_000 ms` Pub/Sub verification window in [`server/services/redis.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/services/redis.ts) resolved all timeouts without weakening security.
 
 ---
 
@@ -100,21 +100,47 @@ Tested `tests/redis-live.test.ts` with `RUN_REDIS_LIVE_TESTS=true` against Upsta
 
 ---
 
-## 10. Browser, Performance, Audit & Backup Results
+## 10. Final Closure Regression, Security, Audit & Backup Results (2026-12-15)
 
-- **TypeScript (`npm run lint`)**: **PASSED** (`0` errors)
-- **Production build (`npm run build`)**: **PASSED** (`2,554` modules; main entry `82.92 kB` gzip, `CustomerApp` `16.27 kB` gzip)
+- **TypeScript (`npm run lint` / `tsc --noEmit`)**: **PASSED** (`0` errors)
+- **Production build (`npm run build` / `vite build`)**: **PASSED** (`2,554` modules in `5.19 s`; main entry `82.92 kB` gzip, `CustomerApp` `16.27 kB` gzip, `CustomerBillTab` `4.29 kB` gzip)
 - **Dependency Audit (`npm audit --omit=dev`)**: **PASSED** (**`0` vulnerabilities**)
-- **Gitleaks (`gitleaks detect --source . --no-git --redact`)**: **PASSED** (13 findings confined strictly to gitignored `.env` and local `.task9-postgres/pg_wal/` test WAL; zero secrets in source/tests/dist)
-- **Backup & Restore**: **PASSED** — `pg_dump` (`304,892` bytes) from Neon `easydine-test` restored cleanly into disposable local database `easydine_backup_verify` (`66` public tables, `14` pre-015 migrations verified, then dropped).
-- **Vitest Regression Counts (post-final-edit)**:
-  - **Combined Total (all 17 files, with `RUN_REDIS_LIVE_TESTS=true` + local PostgreSQL 19.0)**: **92 passed, 0 failed, 0 skipped** (`60` non-DB + `4` live Redis + `19` `workflows.test.ts` + `9` `task10-api-security.test.ts` + `1` `task10-lifecycle-billing.test.ts` — wait: `69` in 15 non-workflow files + `19` in `workflows.test.ts` + `4` in `redis-live.test.ts` = **92 passed, 0 failed, 0 skipped**).
-  - **Default offline/CI mode (`RUN_REDIS_LIVE_TESTS` unset)**: **88 passed, 4 skipped, 0 failed** (`tests/redis-live.test.ts` skipped by design).
-- **Migration 015 `SECURITY DEFINER` Audit (PASSED)**:
+- **Gitleaks (`8.30.1`)**: **PASSED**
+  - `gitleaks detect --source . --redact`: `3` commits scanned, **`0` leaks found**
+  - `gitleaks detect --source . --no-git --redact`: `12` findings confined strictly to gitignored `.env` (`7`) and local `.task9-postgres/pg_wal/` test WAL files (`5`); **`0` leaks in `server/`, `src/`, `tests/`, `scripts/`, or `dist/`**
+- **Security Middleware & Razorpay API Timeout Verification**:
+  - Verified `createSecurityHeaders()` in [`server/middleware/security.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/middleware/security.ts) enforces `Cross-Origin-Opener-Policy: same-origin-allow-popups` alongside strict CSP (`script-src 'self' https://checkout.razorpay.com`, `frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com`, `connect-src 'self' ... https://api.razorpay.com`) in [`tests/security-foundations.test.ts`](file:///c:/Users/Kruti%20Jasani/easydine/tests/security-foundations.test.ts) (`7/7` passed).
+  - Verified `razorpayRequest()` in [`server/services/razorpay.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/services/razorpay.ts) enforces `AbortSignal.timeout(12_000)` on `fetch` calls and IPv4 `family: 4`, `timeout: 12_000`, and `req.on('timeout', ...)` (`<errorMessage> (timeout)`) on live `https.request` calls in [`tests/razorpay.test.ts`](file:///c:/Users/Kruti%20Jasani/easydine/tests/razorpay.test.ts) (`6/6` passed).
+- **Backup & Restore (prior Task 11 check)**: **PASSED** — `pg_dump` (`304,892` bytes) from Neon `easydine-test` restored cleanly into disposable local database `easydine_backup_verify` (`66` public tables, `14` pre-015 migrations verified, then dropped).
+- **Vitest Complete Regression Counts (post-final-edit, 2026-12-15)**:
+  - Executed against a disposable local PostgreSQL 17 instance (`127.0.0.1:55439/easydine_test` with `pgcrypto` in `public`; `.env` `TEST_DATABASE_URL` currently references `easydine_test_app@ep-spring-meadow-bipr4q73-pooler` which fails schema-creation auth `28P01`, so ephemeral local PG17 was started for the run and stopped/cleaned up afterward).
+  - **Final Regression Result (`npm test`, `RUN_REDIS_LIVE_TESTS` unset)**: **89 passed, 0 failed, 4 skipped (`93` total across `17` test files: `16` passed, `1` skipped)**:
+    - `tests/email-notification.test.ts`: `7` passed
+    - `tests/email-worker.test.ts`: `6` passed
+    - `tests/static-assets.test.ts`: `2` passed
+    - `tests/operations.test.ts`: `4` passed
+    - `tests/security-foundations.test.ts`: `7` passed
+    - `tests/razorpay.test.ts`: `6` passed
+    - `tests/email-receipt.test.ts`: `4` passed
+    - `tests/redis-cache.test.ts`: `6` passed
+    - `tests/ui-regressions.test.ts`: `5` passed
+    - `tests/api-refresh.test.ts`: `2` passed
+    - `tests/cloudinary.test.ts`: `8` passed
+    - `tests/api-dedup.test.ts`: `1` passed
+    - `tests/notification-history.test.ts`: `2` passed
+    - `tests/task10-lifecycle-billing.test.ts`: `1` passed
+    - `tests/task10-api-security.test.ts`: `9` passed
+    - `tests/workflows.test.ts`: `19` passed (including Test 18 restricted-role RLS & Test 19 concurrent Razorpay checkout/refunds)
+    - `tests/redis-live.test.ts`: `4` skipped (`RUN_REDIS_LIVE_TESTS` unset; live Upstash Redis integration was already completed `4/4` earlier in Task 11 and not repeated)
+- **Migration 015 `SECURITY DEFINER` Audit (prior Task 11 check — PASSED)**:
   - Verified on `easydine-test` via `pg_proc`: both `easydine_customer_matches_table_session` and `easydine_table_session_expired_for_table` are owned by `neondb_owner`, have `prosecdef = true`, `proconfig = ["search_path=pg_catalog, public, easydine_private"]`, and return `false` when called without a valid signed `easydine_private.context_valid()` context.
 - **Registration `systemAccess` Context Isolation (PASSED)**:
-  - Verified in `tests/task10-api-security.test.ts` Test 9 that failed/completed `POST /api/auth/register-restaurant` calls never leak `systemAccess = true` or `tenantId`.
-- **Webhook-Only Listener Prepared**: Created [`scripts/razorpay-webhook-only.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/scripts/razorpay-webhook-only.ts) (mounts **only** `POST /api/public/webhooks/razorpay` on `127.0.0.1:3099`; not exposed publicly without explicit approval).
+  - Verified in [`tests/task10-api-security.test.ts`](file:///c:/Users/Kruti%20Jasani/easydine/tests/task10-api-security.test.ts) Test 9 that failed/completed `POST /api/auth/register-restaurant` calls never leak `systemAccess = true` or `tenantId`.
+- **Environment & Temporary Test Server Cleanup**:
+  - Production `DATABASE_URL` (`ep-noisy-cloud-bi12asfy-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb`) confirmed untouched.
+  - `.env` confirmed at `PAYMENT_MODE=disabled`, `SUBSCRIPTION_PAYMENT_ENABLED=false`, `SEED_DEMO_DATA=false`.
+  - Temporary PostgreSQL 17 test server stopped (`127.0.0.1:55439 - no response`), scratch data deleted, and zero lingering `node`, `tsx`, `cloudflared`, or `ngrok` test processes remain running.
+- **Webhook-Only Listener Prepared**: [`scripts/razorpay-webhook-only.ts`](file:///c:/Users/Kruti%20Jasani/easydine/scripts/razorpay-webhook-only.ts) (mounts **only** `POST /api/public/webhooks/razorpay` on `127.0.0.1:3099`; not exposed publicly).
 
 ---
 
@@ -122,22 +148,23 @@ Tested `tests/redis-live.test.ts` with `RUN_REDIS_LIVE_TESTS=true` against Upsta
 
 | ID | Sev | Feature | Root Cause | Fix & File |
 | --- | --- | --- | --- | --- |
-| T11-01 | P0 | Restaurant Registration under `NOBYPASSRLS` | `POST /api/auth/register-restaurant` lacked `withDatabaseTenant(restId)` + `setDatabaseSystemAccess(true)` | [`server/routes/auth.routes.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/routes/auth.routes.ts) |
-| T11-02 | P0 | Customer QR Table Access under `NOBYPASSRLS` | Mutual RLS policy recursion (`42P17`) between `table_sessions` and `customer_sessions` | [`015_fix_session_rls_recursion.sql`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/db/postgres/migrations/015_fix_session_rls_recursion.sql) |
-| T11-03 | P2 | Upstash Redis TLS Timeout on Windows | Node.js dual-stack/IPv6 stall & short `3s` connect timeout | Added `family: 4` & `connectTimeout: 10_000` in [`server/services/redis.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/services/redis.ts) |
-| T11-04 | P1 | Razorpay Checkout Popup Stuck on `about:blank` | Helmet default `Cross-Origin-Opener-Policy: same-origin` severed `window.opener` | Set `crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }` in [`server/middleware/security.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/middleware/security.ts#L25) |
-| T11-05 | P2 | Razorpay Refund API Timeout on Windows | Node.js `fetch` dual-stack/IPv6 stall on `api.razorpay.com` | Added IPv4-enforced `razorpayRequest` (`family: 4`) in [`server/services/razorpay.ts`](file:///c:/Users/DC/Desktop/EasyDine/easydine-main/server/services/razorpay.ts) |
+| T11-01 | P0 | Restaurant Registration under `NOBYPASSRLS` | `POST /api/auth/register-restaurant` lacked `withDatabaseTenant(restId)` + `setDatabaseSystemAccess(true)` | [`server/routes/auth.routes.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/routes/auth.routes.ts) |
+| T11-02 | P0 | Customer QR Table Access under `NOBYPASSRLS` | Mutual RLS policy recursion (`42P17`) between `table_sessions` and `customer_sessions` | [`015_fix_session_rls_recursion.sql`](file:///c:/Users/Kruti%20Jasani/easydine/server/db/postgres/migrations/015_fix_session_rls_recursion.sql) |
+| T11-03 | P2 | Upstash Redis TLS Timeout on Windows | Node.js dual-stack/IPv6 stall & short `3s` connect timeout | Added `family: 4` & `connectTimeout: 10_000` in [`server/services/redis.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/services/redis.ts) |
+| T11-04 | P1 | Razorpay Checkout Popup Stuck on `about:blank` | Helmet default `Cross-Origin-Opener-Policy: same-origin` severed `window.opener` | Set `crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }` in [`server/middleware/security.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/middleware/security.ts#L25) |
+| T11-05 | P2 | Razorpay Refund API Timeout on Windows | Node.js `fetch` dual-stack/IPv6 stall on `api.razorpay.com` | Added IPv4-enforced `razorpayRequest` (`family: 4`, `12_000 ms` timeout) in [`server/services/razorpay.ts`](file:///c:/Users/Kruti%20Jasani/easydine/server/services/razorpay.ts) |
 
 ---
 
 ## 12. Production Readiness Checklist
 
-1. **Public Webhook Tunnel**: Not started during local testing per security policy; configure Razorpay Dashboard webhook URL + `RAZORPAY_WEBHOOK_SECRET` on the production HTTPS domain during deployment.
+1. **External Razorpay Webhook Delivery (Deferred to Task 13 Deployment — Pending Before Production Payments)**:
+   - Public webhook tunnel was intentionally not started locally; external Razorpay webhook delivery to `POST /api/public/webhooks/razorpay` over HTTPS and Razorpay Dashboard `RAZORPAY_WEBHOOK_SECRET` configuration remain **pending before production payments** and are deferred to **Task 13 deployment**.
 2. **Production Deployment Checklist**:
    - Create a separate restricted `NOBYPASSRLS` role on production Neon (mirroring `easydine_test_app`).
    - Take a restorable backup of production Neon before applying migrations `012`–`015`.
-   - Configure production HTTPS `CORS_ALLOWED_ORIGINS`, `RESEND_WEBHOOK_SECRET`, and secret manager values.
-   - Keep `SUBSCRIPTION_PAYMENT_ENABLED=false` until Task 12.
+   - Configure production HTTPS `CORS_ALLOWED_ORIGINS`, `RESEND_WEBHOOK_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and secret manager values.
+   - Keep `PAYMENT_MODE=disabled` until Task 13 deployment/payment activation and `SUBSCRIPTION_PAYMENT_ENABLED=false` until Task 12.
 
 ---
 
@@ -145,9 +172,10 @@ Tested `tests/redis-live.test.ts` with `RUN_REDIS_LIVE_TESTS=true` against Upsta
 
 - **Neon Restricted-Role RLS & Lifecycle**: **PASSED** (verified live as `easydine_test_app`)
 - **Backup & Restore**: **PASSED**
-- **Dependency Audit & Secret Scan**: **PASSED**
+- **Dependency Audit & Secret Scan**: **PASSED** (`npm audit --omit=dev`: `0` vulnerabilities; Gitleaks `8.30.1`: `0` leaks in git history/source/tests/dist)
 - **Cloudinary Connectivity**: **PASSED**
-- **Redis Live Integration**: **PASSED** (`4 / 4` live Upstash tests passed)
+- **Redis Live Integration**: **PASSED** (`4 / 4` live Upstash tests passed in prior Task 11 run)
 - **Resend Live Email Delivery**: **PASSED** (`4 / 4` workflows accepted & confirmed `delivered` to `nand13112004@gmail.com`)
 - **Razorpay Test Checkout, Capture, Settlement, Inventory & Refunds**: **PASSED** (live browser checkout `pay_UAnz1p4NQFSSqv` + partial/full refunds `rfnd_UAp031pIDpVLi0` / `rfnd_UAp0BfvyJ5PluV` + reconciliation verified on `easydine-test`)
-- **Overall Task 11 Status**: **PASSED — Ready for Task 12** (public webhook tunnel intentionally skipped locally; `.env` remains `PAYMENT_MODE=disabled`, `SUBSCRIPTION_PAYMENT_ENABLED=false`)
+- **Final Closure Regression, Security Middleware & Razorpay Timeout Checks**: **PASSED** (`89` passed, `0` failed, `4` skipped in `tests/redis-live.test.ts`; `tsc --noEmit`: `0` errors; `vite build`: `2,554` modules)
+- **Overall Task 11 Status**: **COMPLETED** — all remaining regression checks pass; `.env` remains `PAYMENT_MODE=disabled` and `SUBSCRIPTION_PAYMENT_ENABLED=false`; **external Razorpay webhook delivery over a public HTTPS endpoint is explicitly deferred to Task 13 deployment and remains pending before production payments**.

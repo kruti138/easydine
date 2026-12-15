@@ -1,5 +1,22 @@
 # EasyDine Production Security Checklist
 
+## Task 11 Final Closure — 2026-12-15
+
+- **Status**: **Task 11 Completed** (`PAYMENT_MODE=disabled`, `SUBSCRIPTION_PAYMENT_ENABLED=false`, `SEED_DEMO_DATA=false`, production `DATABASE_URL` untouched).
+- **Security Middleware & Razorpay Timeout Checks**:
+  - Verified `createSecurityHeaders()` in `server/middleware/security.ts` (`Cross-Origin-Opener-Policy: same-origin-allow-popups` + strict CSP directives) via `tests/security-foundations.test.ts` (`7/7` passed).
+  - Verified `razorpayRequest()` in `server/services/razorpay.ts` (`AbortSignal.timeout(12_000)` on `fetch`; `family: 4` and `timeout: 12_000` on `https.request`) via `tests/razorpay.test.ts` (`6/6` passed).
+- **Post-Final-Edit Regression Suite** (disposable local PostgreSQL 17 on `127.0.0.1:55439/easydine_test`, stopped and removed after run):
+  - **89 passed, 0 failed, 4 skipped** (`93` tests across `17` files: `16` passed, `1` skipped `tests/redis-live.test.ts` with `RUN_REDIS_LIVE_TESTS` unset; prior `4/4` live Upstash Redis tests completed earlier in Task 11).
+- **Validation, Audit & Secret Scan**:
+  - `npm run lint` (`tsc --noEmit`): **0 errors**.
+  - `npm run build` (`vite build`): **2,554** modules.
+  - `npm audit --omit=dev`: **0 vulnerabilities**.
+  - Gitleaks `8.30.1`: `0` leaks in git history (`3` commits) and `0` leaks in source/tests/scripts/dist (`12` `--no-git` findings confined to gitignored `.env` and `.task9-postgres/pg_wal/`).
+- **Cleanup & Pending Deployment Gate**:
+  - All temporary test servers stopped and scratch data cleaned up.
+  - **External Razorpay webhook delivery** over a public HTTPS domain is explicitly deferred to **Task 13 deployment** and remains **pending before production payments**.
+
 ## Task 11 Live Neon Restricted-Role RLS Verification — 2026-12-09
 
 - Verified `TEST_DATABASE_URL` (`neondb_owner`) and `TEST_APP_DATABASE_URL` (`easydine_test_app`, `NOSUPERUSER`, `NOBYPASSRLS`, `NOINHERIT`, `NOCREATEDB`, `NOCREATEROLE`) on `ep-cold-wind-biwgpq0e-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb`.

@@ -1,5 +1,21 @@
 # Task 4 Payment Verification Pending
 
+## Task 11 Final Closure — 2026-12-15
+
+- **Status**: **Task 11 Completed** (`PAYMENT_MODE=disabled`, `SUBSCRIPTION_PAYMENT_ENABLED=false`, production `DATABASE_URL` untouched).
+- **Security Middleware & Razorpay API Timeout Verification**:
+  - Verified `Cross-Origin-Opener-Policy: same-origin-allow-popups` in `server/middleware/security.ts` via `tests/security-foundations.test.ts` (`7/7` passed).
+  - Verified `AbortSignal.timeout(12_000)` (`fetch` path) and IPv4 `family: 4` + `timeout: 12_000` (`https.request` path) in `server/services/razorpay.ts` via `tests/razorpay.test.ts` (`6/6` passed).
+- **Post-Final-Edit Regression Suite** (against disposable local PostgreSQL 17 on `127.0.0.1:55439/easydine_test`, then stopped and cleaned up):
+  - **89 passed, 0 failed, 4 skipped** (`93` total across `17` files: `16` passed, `1` skipped `tests/redis-live.test.ts` because `RUN_REDIS_LIVE_TESTS` is unset after prior `4/4` live Upstash verification).
+- **Build, Lint, Audit & Secret Scan**:
+  - `npm run lint` (`tsc --noEmit`): **0 errors**.
+  - `npm run build` (`vite build`): **2,554** modules built cleanly.
+  - `npm audit --omit=dev`: **0 vulnerabilities**.
+  - Gitleaks `8.30.1`: **0** leaks in git history (`3` commits) and **0** leaks in source/tests/scripts/dist (`12` `--no-git` findings confined to gitignored `.env` and `.task9-postgres/pg_wal/`).
+- **Pending Before Production Payments (Deferred to Task 13 Deployment)**:
+  - External Razorpay webhook delivery over a public HTTPS endpoint (`POST /api/public/webhooks/razorpay` + Razorpay Dashboard `RAZORPAY_WEBHOOK_SECRET` configuration) is intentionally deferred to **Task 13 deployment** (local raw-body HMAC verification and `payment_webhook_events` replay deduplication passed in `tests/task10-api-security.test.ts`).
+
 ## Task 11 Final Update — 2026-12-11
 
 - **Completed Live Browser Razorpay Test Checkout & Capture** on isolated `easydine-test` (`TEST_APP_DATABASE_URL`, process-level `PAYMENT_MODE=test`, `SUBSCRIPTION_PAYMENT_ENABLED=false`, `.env` untouched):

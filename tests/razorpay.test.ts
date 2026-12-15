@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import https from 'node:https';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createRazorpayOrder,
@@ -101,5 +103,52 @@ describe('Razorpay Test Mode integration', () => {
       receipt: 'live-test',
       notes: {},
     })).rejects.toThrow('Razorpay Test Mode credentials');
+  });
+
+  it('passes AbortSignal timeout on fetch requests and enforces IPv4 12s timeout on https.request', async () => {
+    configureTestCredentials();
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return new Response(JSON.stringify({
+        id: 'order_timeout_check',
+        amount: 100,
+        currency: 'INR',
+        status: 'created',
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const order = await createRazorpayOrder({ amountPaise: 100, receipt: 'timeout-check', notes: {} });
+    expect(order.id).toBe('order_timeout_check');
+
+    vi.unstubAllGlobals();
+    const previousVitest = process.env.VITEST;
+    delete process.env.VITEST;
+    try {
+      const requestSpy = vi.spyOn(https, 'request').mockImplementation(((opts: any) => {
+        expect(opts.family).toBe(4);
+        expect(opts.timeout).toBe(12_000);
+        const req = new EventEmitter() as EventEmitter & {
+          write: () => boolean;
+          end: () => void;
+          destroy: (err?: Error) => void;
+        };
+        req.write = () => true;
+        req.end = () => {
+          queueMicrotask(() => req.emit('timeout'));
+        };
+        req.destroy = (err?: Error) => {
+          if (err) req.emit('error', err);
+        };
+        return req as any;
+      }) as any);
+
+      await expect(createRazorpayRefund('pay_timeout_test', 100)).rejects.toThrow(
+        'Unable to create Razorpay Test refund (timeout)'
+      );
+      expect(requestSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previousVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = previousVitest;
+    }
   });
 });

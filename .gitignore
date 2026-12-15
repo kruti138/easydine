@@ -9,3 +9,28 @@ data/
 *.db-wal
 *.zip
 easydine/
+
+# Temporary PostgreSQL data directories, WAL files, and local backups
+.task9-postgres*
+pgdata*/
+pg_wal/
+pg_xact/
+PG_VERSION
+postmaster.pid
+postmaster.opts
+*.wal
+*.dump
+*.bak
+*.backup
+*.sql.gz
+
+# Temporary browser profiles, logs, and testing artifacts
+.tmp-*
+*-chrome-profile*
+.playwright-*
+*.log
+coverage/
+.vitest/
+playwright-report/
+test-results/
+.nyc_output/

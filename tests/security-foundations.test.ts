@@ -92,5 +92,6 @@ describe('security headers', () => {
     expect(directives['script-src']).toBe("'self' https://checkout.razorpay.com");
     expect(directives['frame-src']).toBe("'self' https://api.razorpay.com https://checkout.razorpay.com");
     expect(directives['connect-src']).toMatch(/(?:^| )https:\/\/api\.razorpay\.com$/);
+    expect(response.headers['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
   });
 });
