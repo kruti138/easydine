@@ -146,6 +146,17 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
+  const clearVisit = useCallback(() => {
+    setTableSession(null);
+    setCart([]);
+    setCartOpen(false);
+    setOrders([]);
+    setBill(null);
+    setPayments([]);
+    setServiceRequests([]);
+    setError('This visit has ended. Scan the table QR code for a new visit.');
+  }, []);
+
   const loadSessionState = useCallback(async (sessionId: string, signal?: AbortSignal) => {
     try {
       const data = await apiFetch<{ orders: any[]; serviceRequests: any[]; bill: any; payments: any[] }>(
@@ -157,10 +168,10 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       setServiceRequests(Array.isArray(data?.serviceRequests) ? data.serviceRequests : []);
       setBill(data?.bill ?? null);
       setPayments(Array.isArray(data?.payments) ? data.payments : []);
-    } catch {
-      // Keep the current state if a refresh fails.
+    } catch (error: any) {
+      if (!signal?.aborted && error.status === 403) clearVisit();
     }
-  }, [slug]);
+  }, [slug, clearVisit]);
 
   useEffect(() => {
     let active = true;
@@ -227,13 +238,30 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         refreshing = false;
       }
     };
+    // Read after joining so updates cannot fall between the snapshot and subscription.
+    // HTTP still works when the socket is unavailable or slow to authenticate.
+    let fallback: ReturnType<typeof setTimeout>;
+    const scheduleFallback = () => {
+      clearTimeout(fallback);
+      fallback = setTimeout(refresh, 500);
+    };
+    const onJoined = (payload: { tableSessionId: string }) => {
+      if (payload.tableSessionId !== tableSession.id) return;
+      clearTimeout(fallback);
+      void refresh();
+    };
     const onConnect = () => {
       socket.emit('join:table', { tableSessionId: tableSession.id });
-      refresh();
     };
-    refresh();
-    if (socket.connected) socket.emit('join:table', { tableSessionId: tableSession.id });
+    const closed = (event: { tableSessionId:string }) => {
+      if (event.tableSessionId === tableSession.id) clearVisit();
+    };
+    socket.on('session:closed', closed);
+    socket.on('joined:table', onJoined);
     socket.on('connect', onConnect);
+    socket.on('disconnect', scheduleFallback);
+    scheduleFallback();
+    if (socket.connected) onConnect();
 
     const onOrderUpdate = (updated: any) => {
       if (updated.customer_session_id && updated.customer_session_id !== tableSession.customerSessionId) return;
@@ -268,6 +296,10 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
     return () => {
       controller.abort();
+      clearTimeout(fallback);
+      socket.off('session:closed', closed);
+      socket.off('joined:table', onJoined);
+      socket.off('disconnect', scheduleFallback);
       socket.off('connect', onConnect);
       setCustomerSocketSession(null);
       socket.off('order:updated', onOrderUpdate);
@@ -275,7 +307,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       socket.off('bill:updated', onBillUpdate);
       socket.off('bill:paid', onBillUpdate);
     };
-  }, [tableSession, loadSessionState, showToast]);
+  }, [tableSession, loadSessionState, showToast, clearVisit]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1526,6 +1558,19 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             />
           </Suspense>
         )}
+
+        <div className="pt-6 pb-2 flex items-center justify-center gap-2 text-[11px] text-[#686B78]">
+          <span>Powered by</span>
+          <img
+            src="/ED_logo.png"
+            alt="EasyDine"
+            width={1000}
+            height={370}
+            loading="lazy"
+            decoding="async"
+            className="h-6 w-auto object-contain bg-transparent"
+          />
+        </div>
       </main>
 
       {/* Sticky Cart Summary Bar (Section 14) */}

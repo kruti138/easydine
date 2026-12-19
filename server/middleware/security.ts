@@ -1,3 +1,4 @@
+import { requestTiming, addTime } from '../lib/timing.ts';
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
@@ -34,20 +35,22 @@ export function requestId(req: Request, res: Response, next: NextFunction): void
 }
 
 export function developmentRequestTiming(req: Request, res: Response, next: NextFunction): void {
-  if (process.env.NODE_ENV !== 'development' || !req.path.startsWith('/api/')) {
+  if ((process.env.NODE_ENV !== 'development' && process.env.ED_TIMINGS !== '1') || !req.path.startsWith('/api/')) {
     next();
     return;
   }
-  const startedAt = process.hrtime.bigint();
+  const start = performance.now();
+  const metrics = {};
+  const json = res.json.bind(res);
+  res.json = body => {
+    const t = performance.now();
+    try { return json(body); } finally { addTime('json',t); }
+  };
   res.once('finish', () => {
-    console.info('API response timing', {
-      method: req.method,
-      path: req.path,
-      status: res.statusCode,
-      durationMs: Number(process.hrtime.bigint() - startedAt) / 1_000_000,
-    });
+    console.info('api.timing', { method:req.method, route:req.route?.path ?? 'middleware',
+      status:res.statusCode, elapsedMs:performance.now()-start, stagesMs:metrics });
   });
-  next();
+  requestTiming.run(metrics,next);
 }
 
 export function strictCors(req: Request, res: Response, next: NextFunction): void {

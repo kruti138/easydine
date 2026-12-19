@@ -5,29 +5,7 @@ import { apiFetch } from '../../lib/api';
 import { t, type LanguageCode } from '../../lib/i18n';
 import { soundFx } from '../../lib/sound';
 
-let razorpaySdk: Promise<void> | undefined;
-
-function loadRazorpaySdk(): Promise<void> {
-  if ((window as any).Razorpay) return Promise.resolve();
-  if (razorpaySdk) return razorpaySdk;
-
-  const script = document.createElement('script');
-  razorpaySdk = new Promise<void>((resolve, reject) => {
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.dataset.easydineRazorpay = 'true';
-    script.onload = () => {
-      if ((window as any).Razorpay) resolve();
-      else reject(new Error('Razorpay checkout is unavailable'));
-    };
-    script.onerror = () => reject(new Error('Unable to load Razorpay checkout'));
-    document.head.appendChild(script);
-  }).catch((error) => {
-    script.remove();
-    razorpaySdk = undefined;
-    throw error;
-  });
-  return razorpaySdk;
-}
+import { loadRazorpaySdk } from '../../lib/razorpay-checkout';
 
 interface CustomerBillTabProps {
   slug: string;
@@ -64,8 +42,12 @@ export function CustomerBillTab({
   onGenerateOrRefreshBill,
   showToast,
 }: CustomerBillTabProps) {
-  const [tipAmount, setTipAmount] = useState(0);
+  const [tipAmount, setTipAmount] = useState<number|null>(null);
   const [payMethod, setPayMethod] = useState<'CASH' | 'RAZORPAY'>('CASH');
+  const pendingOnline = payments.some(p=>p.status==='PENDING_ONLINE');
+  const pendingCash = payments.some(p=>p.status==='PENDING_COLLECTION');
+  const currentTip = pendingOnline ? Number(bill?.tip_amount || 0) : tipAmount ?? Number(bill?.tip_amount || 0);
+  const displayAmount = Number(bill?.total_amount || 0) - Number(bill?.tip_amount || 0) + currentTip;
   const [paying, setPaying] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [receiptEmail, setReceiptEmail] = useState('');
@@ -122,7 +104,7 @@ export function CustomerBillTab({
             tableSessionId: tableSession.id,
             billId: bill.id,
             method: 'RAZORPAY',
-            tipAmount,
+            tipAmount:currentTip,
           }),
         });
         if (!checkout.checkoutRequired) throw new Error('Unable to initialize Razorpay checkout');
@@ -149,7 +131,7 @@ export function CustomerBillTab({
                     tableSessionId: tableSession.id,
                     billId: bill.id,
                     method: 'RAZORPAY',
-                    tipAmount,
+                    tipAmount:currentTip,
                     razorpayOrderId: response.razorpay_order_id,
                     razorpayPaymentId: response.razorpay_payment_id,
                     razorpaySignature: response.razorpay_signature,
@@ -164,7 +146,7 @@ export function CustomerBillTab({
                 reject(err);
               }
             },
-            modal: { ondismiss: () => reject(new Error('Razorpay checkout cancelled')) },
+            modal: { ondismiss: () => reject(new Error('Checkout closed. Verify payment status before trying another payment')) },
             theme: { color: restaurant?.primaryColor || '#FC8019' },
           });
           rzp.open();
@@ -177,13 +159,13 @@ export function CustomerBillTab({
           tableSessionId: tableSession.id,
           billId: bill.id,
           method: payMethod,
-          tipAmount,
+          tipAmount:currentTip,
         }),
       });
       onBillUpdated(res.bill);
       onPaymentAdded(res.payment);
       soundFx.win();
-      showToast('Cash collection requested — waiter notified');
+      showToast('Cash collection requested. Please pay the cashier.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Payment error';
       setPaymentError(msg);
@@ -306,7 +288,7 @@ export function CustomerBillTab({
                 <span>Authoritative Total</span>
                 <span>
                   {sym}
-                  {(Number(bill.total_amount) + (bill.status !== 'PAID' ? tipAmount : 0)).toFixed(2)}
+                  {(bill.status==='PAID' ? Number(bill.total_amount) : displayAmount).toFixed(2)}
                 </span>
               </div>
             </div>
@@ -378,8 +360,11 @@ export function CustomerBillTab({
                   </form>
                 )}
               </div>
+            ) : bill.status==='PARTIAL' || pendingCash || bill.settlement?.status==='REVIEW_REQUIRED' ? (
+              <p>{pendingCash ? 'Cash collection requested.' : 'Please see the cashier.'} Outstanding {sym}{Number(bill.settlement?.outstanding ?? bill.total_amount).toFixed(2)}</p>
             ) : (
               <div className="space-y-4">
+                {pendingOnline && <p>Online payment pending. Use the original checkout or contact the cashier.</p>}
                 <div>
                   <span className="block text-xs font-semibold text-[#686B78] mb-2">Add Optional Tip</span>
                   <div className="flex flex-wrap gap-2">
@@ -387,9 +372,10 @@ export function CustomerBillTab({
                       <button
                         key={amt}
                         type="button"
+                        disabled={pendingOnline || paying}
                         onClick={() => setTipAmount(amt)}
                         className={`px-3.5 py-2 rounded-xl text-xs font-mono font-bold border cursor-pointer ${
-                          tipAmount === amt
+                          currentTip === amt
                             ? 'bg-[#FC8019] border-[#FC8019] text-white'
                             : 'bg-white border-[#E5E7EB] text-[#202124]'
                         }`}
@@ -407,6 +393,7 @@ export function CustomerBillTab({
                       <button
                         key={m}
                         type="button"
+                        disabled={paying || (pendingOnline && m==='CASH') || (m==='RAZORPAY' && bill.razorpayEnabled===false)}
                         onClick={() => setPayMethod(m)}
                         className={`py-3 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
                           payMethod === m
@@ -421,12 +408,12 @@ export function CustomerBillTab({
                   </div>
                 </div>
 
-                <EdButton disabled={paying} onClick={payBill} className="w-full" size="lg">
+                <EdButton disabled={paying || (pendingOnline && payMethod==='CASH') || (bill.razorpayEnabled===false && payMethod==='RAZORPAY')} onClick={payBill} className="w-full" size="lg">
                   {paying
                     ? 'Processing Payment...'
                     : payMethod === 'CASH'
                     ? 'Request Cash Collection'
-                    : `Pay ${sym}${(Number(bill.total_amount) + tipAmount).toFixed(2)} via Razorpay`}
+                    : `Pay ${sym}${(displayAmount).toFixed(2)} via Razorpay`}
                 </EdButton>
               </div>
             )}

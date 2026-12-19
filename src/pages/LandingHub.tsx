@@ -2,7 +2,6 @@ import {
   ArrowRight,
   BarChart3,
   Bell,
-  Building2,
   Camera,
   CheckCircle2,
   ChefHat,
@@ -157,6 +156,12 @@ export function LandingHub({
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState('');
   const [regNotice, setRegNotice] = useState('');
+  const [resendWait, setResendWait] = useState(0);
+  useEffect(() => {
+    if (resendWait <= 0) return;
+    const timer = window.setTimeout(() => setResendWait(resendWait - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendWait]);
 
   const beginMfaSetup = async (challengeToken: string) => {
     const setup = await apiFetch<{ secret: string; otpauthUri: string }>('/api/auth/mfa/setup', {
@@ -211,7 +216,7 @@ export function LandingHub({
   }, []);
 
   const [contactForm, setContactForm] = useState({ name: '', email: '', restaurant: '', message: '' });
-  const [contactSent, setContactSent] = useState(false);
+  const [draftRequested, setDraftRequested] = useState(false);
 
   useEffect(() => {
     if (initialAuthMode) setAuthModal(initialAuthMode);
@@ -378,6 +383,7 @@ export function LandingHub({
 
   const handleRegister = async (e: FormEvent) => {
     e.preventDefault();
+    if (regLoading || regNotice) return;
     setRegError('');
     if (!regForm.vegetarianConfirmed) {
       setRegError('You must confirm that your restaurant serves exclusively vegetarian food.');
@@ -390,10 +396,13 @@ export function LandingHub({
         body: JSON.stringify(regForm),
       });
       if (res.verificationRequired) {
-        setRegNotice('Registration received. Check your email for a verification link before signing in.');
+        setRegNotice('Check your inbox and spam folder for a verification link. If this email already has an account, sign in or use Forgot password.');
+        setResendWait(60);
       }
     } catch (err: any) {
-      setRegError(err.message || 'Could not register restaurant');
+      setRegError(err.status === 409
+        ? 'This restaurant URL is taken. Choose a different slug or sign in to your existing restaurant.'
+        : err.message || 'Could not register restaurant');
     } finally {
       setRegLoading(false);
     }
@@ -620,7 +629,7 @@ export function LandingHub({
 
               {/* Primary Hero Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                <EdButton
+                {/* <EdButton
                   type="button"
                   size="lg"
                   onClick={() => setScannerOpen(true)}
@@ -628,7 +637,7 @@ export function LandingHub({
                 >
                   <Camera className="w-5 h-5" />
                   Scan Table QR Code
-                </EdButton>
+                </EdButton> */}
                 <EdButton
                   type="button"
                   variant="outline"
@@ -744,11 +753,10 @@ export function LandingHub({
                         setCuisineFilter(selected ? 'ALL' : c.name);
                         scrollToExplore();
                       }}
-                      className={`group flex flex-col items-center gap-2 shrink-0 p-3 rounded-2xl border transition-all min-w-[112px] ${
-                        selected
+                      className={`group flex flex-col items-center gap-2 shrink-0 p-3 rounded-2xl border transition-all min-w-[112px] ${selected
                           ? 'bg-[#FFF3E8] border-[#FC8019] shadow-xs'
                           : 'bg-[#FFF9F3] border-[#E5E7EB] hover:border-[#FC8019]/50'
-                      }`}
+                        }`}
                     >
                       <img
                         src={c.image}
@@ -887,11 +895,10 @@ export function LandingHub({
                           <span>Pure Veg</span>
                         </div>
                         <div
-                          className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs ${
-                            isClosed
+                          className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs ${isClosed
                               ? 'bg-[#FEF2F2] text-[#D92D20]'
                               : 'bg-[#ECFDF5] text-[#15803D]'
-                          }`}
+                            }`}
                         >
                           {isClosed ? 'Currently Closed' : 'Open for Dine-In'}
                         </div>
@@ -1104,30 +1111,33 @@ export function LandingHub({
               </p>
             </div>
 
-            {contactSent ? (
+            {draftRequested ? (
               <div className="p-5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-sm space-y-2">
                 <div className="font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4" /> Inquiry received!
+                  <CheckCircle2 className="w-4 h-4" /> Send your inquiry from your email app
                 </div>
                 <p className="text-xs text-[#15803D]/90">
-                  Our Nirvaan Tech onboarding specialists have noted your inquiry and will follow up shortly.
+                  If your email app did not open, email support@nirvaantech.com directly. Your inquiry is only sent when you send the email.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
-                    setContactSent(false);
-                    setContactForm({ name: '', email: '', restaurant: '', message: '' });
+                    setDraftRequested(false);
+
                   }}
                   className="text-xs font-semibold underline underline-offset-4 text-[#202124]"
                 >
-                  Send another message
+                  Return to draft
                 </button>
               </div>
             ) : (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  setContactSent(true);
+                  const {name,email,restaurant,message}=contactForm;
+                  const body=[name,email,restaurant,'',message].join('\r\n');
+                  window.location.href='mailto:support@nirvaantech.com?subject=EasyDine%20inquiry&body='+encodeURIComponent(body);
+                  setDraftRequested(true);
                 }}
                 className="space-y-3"
               >
@@ -1167,7 +1177,7 @@ export function LandingHub({
                   className={inputCls}
                 />
                 <EdButton type="submit" className="w-full">
-                  Send Inquiry
+                  Open email draft
                 </EdButton>
               </form>
             )}
@@ -1196,9 +1206,17 @@ export function LandingHub({
       <footer className="border-t border-[#E5E7EB] bg-white py-10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 text-xs text-[#686B78]">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-[#202124] font-bold">
-              <Building2 className="w-4 h-4 text-[#FC8019]" />
-              <span>EasyDine · Pure Vegetarian Dine-In &amp; Restaurant Management Platform</span>
+            <div className="flex flex-wrap items-center gap-2.5 text-[#202124] font-bold">
+              <img
+                src="/ED_logo.png"
+                alt="EasyDine"
+                width={1000}
+                height={370}
+                loading="lazy"
+                decoding="async"
+                className="h-9 w-auto object-contain bg-transparent shrink-0"
+              />
+              <span>· Pure Vegetarian Dine-In &amp; Restaurant Management Platform</span>
             </div>
             <div>
               Built by{' '}
@@ -1451,7 +1469,7 @@ export function LandingHub({
                   type="email"
                   required
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => { setEmail(event.target.value); setRecoveryNotice(''); setRecoveryError(''); }}
                   placeholder="you@restaurant.com"
                   className={inputCls}
                 />
@@ -1481,8 +1499,8 @@ export function LandingHub({
                   />
                 </>
               )}
-              <EdButton type="submit" disabled={recoveryLoading} className="w-full">
-                {recoveryLoading ? 'Please wait...' : passwordRecoveryMode === 'request' ? 'Send recovery email' : 'Update password'}
+              <EdButton type="submit" disabled={recoveryLoading || Boolean(recoveryNotice)} className="w-full">
+                {recoveryLoading ? 'Please wait...' : recoveryNotice ? 'Request received' : passwordRecoveryMode === 'request' ? 'Send recovery email' : 'Update password'}
               </EdButton>
               <button
                 type="button"
@@ -1603,152 +1621,176 @@ export function LandingHub({
             </div>
           )}
 
-          <form onSubmit={handleRegister} onChange={() => setRegError('')} className="space-y-3.5">
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Name</label>
-                <input
-                  required
-                  value={regForm.restaurantName}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-                    setRegForm((p) => ({ ...p, restaurantName: val, slug }));
-                  }}
-                  placeholder="Spice Garden Pure Veg"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant URL Slug</label>
-                <input
-                  required
-                  minLength={2}
-                  maxLength={50}
-                  pattern="([a-z]|[0-9]|-)+"
-                  title="Use 2–50 lowercase letters, numbers, or hyphens; enter a slug, not a full URL."
-                  value={regForm.slug}
-                  onChange={(e) => setRegForm((p) => ({ ...p, slug: e.target.value.toLowerCase() }))}
-                  placeholder="spice-garden"
-                  className={`${inputCls} font-mono`}
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Vegetarian Business Type</label>
-                <select
-                  value={regForm.restaurantType}
-                  onChange={(e) => setRegForm((p) => ({ ...p, restaurantType: e.target.value }))}
-                  className={inputCls}
-                >
-                  {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
-                    <option key={rt.code} value={rt.code}>{rt.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Primary Cuisine</label>
-                <select
-                  value={regForm.foodCategory}
-                  onChange={(e) => setRegForm((p) => ({ ...p, foodCategory: e.target.value }))}
-                  className={inputCls}
-                >
-                  {VEGETARIAN_CUISINES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Owner Full Name</label>
-                <input
-                  required
-                  value={regForm.ownerName}
-                  onChange={(e) => setRegForm((p) => ({ ...p, ownerName: e.target.value }))}
-                  placeholder="Vikram Shah"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Phone Number</label>
-                <input
-                  value={regForm.phone}
-                  onChange={(e) => setRegForm((p) => ({ ...p, phone: e.target.value }))}
-                  placeholder="+91 98765 43210"
-                  className={inputCls}
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Owner Email</label>
-                <input
-                  type="email"
-                  required
-                  value={regForm.email}
-                  onChange={(e) => setRegForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="vikram@spicegarden.com"
-                  className={inputCls}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Password (min 12 chars)</label>
-                <div className="relative">
+          {regNotice && (
+            <button type="button" disabled={regLoading || resendWait > 0}
+              className="text-xs font-bold text-[#C45100] disabled:opacity-60"
+              onClick={async () => {
+                setRegLoading(true);
+                setRegError('');
+                try {
+                  await apiFetch('/api/auth/email/verification/resend', {
+                    method: 'POST', body: JSON.stringify({ email: regForm.email }),
+                  });
+                  setRegNotice('If verification is pending, check your inbox for the latest link.');
+                  setResendWait(60);
+                } catch (err: any) {
+                  setRegNotice('');
+                  setRegError(err.message || 'Could not request verification.');
+                } finally {
+                  setRegLoading(false);
+                }
+              }}>
+              {resendWait ? `Resend verification in ${resendWait}s` : 'Resend verification email'}
+            </button>
+          )}
+          <form onSubmit={handleRegister} onChange={() => { setRegError(''); setRegNotice(''); }} className="space-y-3.5">
+            <fieldset disabled={regLoading} className="space-y-3.5">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Name</label>
                   <input
-                    type={showRegPw ? 'text' : 'password'}
                     required
-                    minLength={12}
-                    value={regForm.password}
-                    onChange={(e) => setRegForm((p) => ({ ...p, password: e.target.value }))}
-                    placeholder="Create strong password"
-                    className={`${inputCls} pr-10`}
+                    value={regForm.restaurantName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                      setRegForm((p) => ({ ...p, restaurantName: val, slug }));
+                    }}
+                    placeholder="Spice Garden Pure Veg"
+                    className={inputCls}
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowRegPw((v) => !v)}
-                    aria-label={showRegPw ? 'Hide password' : 'Show password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
-                  >
-                    {showRegPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant URL Slug</label>
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={50}
+                    pattern="([a-z]|[0-9]|-)+"
+                    title="Use 2–50 lowercase letters, numbers, or hyphens; enter a slug, not a full URL."
+                    value={regForm.slug}
+                    onChange={(e) => setRegForm((p) => ({ ...p, slug: e.target.value.toLowerCase() }))}
+                    placeholder="spice-garden"
+                    className={`${inputCls} font-mono`}
+                  />
                 </div>
               </div>
-            </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#202124] mb-1">Initial Workspace Tier</label>
-              <select
-                value={regForm.planCode}
-                onChange={(e) => setRegForm((p) => ({ ...p, planCode: e.target.value as any }))}
-                className={inputCls}
-              >
-                <option value="STARTER">Starter Bistro (₹1,499/mo)</option>
-                <option value="PROFESSIONAL">Professional Growth (₹3,999/mo · Wait &amp; Play Included)</option>
-                <option value="ENTERPRISE">Enterprise Flagship (₹7,999/mo · Full Multi-Station)</option>
-              </select>
-            </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Vegetarian Business Type</label>
+                  <select
+                    value={regForm.restaurantType}
+                    onChange={(e) => setRegForm((p) => ({ ...p, restaurantType: e.target.value }))}
+                    className={inputCls}
+                  >
+                    {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
+                      <option key={rt.code} value={rt.code}>{rt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Primary Cuisine</label>
+                  <select
+                    value={regForm.foodCategory}
+                    onChange={(e) => setRegForm((p) => ({ ...p, foodCategory: e.target.value }))}
+                    className={inputCls}
+                  >
+                    {VEGETARIAN_CUISINES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={regForm.vegetarianConfirmed}
-                onChange={(e) => setRegForm((p) => ({ ...p, vegetarianConfirmed: e.target.checked }))}
-                className="mt-0.5 accent-[#16803C] w-4 h-4 shrink-0"
-              />
-              <span className="text-xs text-[#202124] leading-relaxed font-medium">
-                I confirm that my restaurant serves exclusively vegetarian food, including no meat, fish, seafood, or eggs.
-              </span>
-            </label>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Owner Full Name</label>
+                  <input
+                    required
+                    value={regForm.ownerName}
+                    onChange={(e) => setRegForm((p) => ({ ...p, ownerName: e.target.value }))}
+                    placeholder="Vikram Shah"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Phone Number</label>
+                  <input
+                    value={regForm.phone}
+                    onChange={(e) => setRegForm((p) => ({ ...p, phone: e.target.value }))}
+                    placeholder="+91 98765 43210"
+                    className={inputCls}
+                  />
+                </div>
+              </div>
 
-            <EdButton type="submit" disabled={regLoading} className="w-full" size="lg">
-              <Sparkles className="w-4 h-4" />
-              {regLoading ? 'Creating Restaurant...' : 'Create Account & Start Setup Wizard'}
-            </EdButton>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Owner Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={regForm.email}
+                    onChange={(e) => setRegForm((p) => ({ ...p, email: e.target.value }))}
+                    placeholder="vikram@spicegarden.com"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Password (min 12 chars)</label>
+                  <div className="relative">
+                    <input
+                      type={showRegPw ? 'text' : 'password'}
+                      required
+                      minLength={12}
+                      value={regForm.password}
+                      onChange={(e) => setRegForm((p) => ({ ...p, password: e.target.value }))}
+                      placeholder="Create strong password"
+                      className={`${inputCls} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowRegPw((v) => !v)}
+                      aria-label={showRegPw ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
+                    >
+                      {showRegPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Initial Workspace Tier</label>
+                <select
+                  value={regForm.planCode}
+                  onChange={(e) => setRegForm((p) => ({ ...p, planCode: e.target.value as any }))}
+                  className={inputCls}
+                >
+                  <option value="STARTER">Starter Bistro (₹1,499/mo)</option>
+                  <option value="PROFESSIONAL">Professional Growth (₹3,999/mo · Wait &amp; Play Included)</option>
+                  <option value="ENTERPRISE">Enterprise Flagship (₹7,999/mo · Full Multi-Station)</option>
+                </select>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={regForm.vegetarianConfirmed}
+                  onChange={(e) => setRegForm((p) => ({ ...p, vegetarianConfirmed: e.target.checked }))}
+                  className="mt-0.5 accent-[#16803C] w-4 h-4 shrink-0"
+                />
+                <span className="text-xs text-[#202124] leading-relaxed font-medium">
+                  I confirm that my restaurant serves exclusively vegetarian food, including no meat, fish, seafood, or eggs.
+                </span>
+              </label>
+
+              <EdButton type="submit" disabled={regLoading || Boolean(regNotice)} className="w-full" size="lg">
+                <Sparkles className="w-4 h-4" />
+                {regLoading ? 'Please wait...' : regNotice ? 'Request received' : 'Create Account & Start Setup Wizard'}
+              </EdButton>
+            </fieldset>
           </form>
 
           <div className="text-center text-xs text-[#686B78]">

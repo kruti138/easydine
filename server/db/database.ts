@@ -1,3 +1,4 @@
+import { timed } from '../lib/timing.ts';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -89,6 +90,11 @@ function postgresPlaceholders(sql: string): string {
 }
 
 export class Database {
+  // These fields belong to a single transaction wrapper, never a pooled connection.
+  private installedContext?: string[];
+  private pending: Promise<void> = Promise.resolve();
+  private finished = false;
+
   constructor(
     private readonly pool: pg.Pool,
     private readonly client?: PoolClient
@@ -118,6 +124,18 @@ export class Database {
   ): Promise<QueryResult<T>> {
     databaseQueryCount += 1;
     const context = getDatabaseTenantContext();
+    const fields = [
+      context.tenantId ?? '',
+      context.userId ?? '',
+      context.tableId ?? '',
+      context.tableSessionId ?? '',
+      context.customerSessionId ?? '',
+      context.customerTokenHash ?? '',
+      String(context.systemAccess),
+      String(context.authLookup),
+      String(context.publicLookup),
+      String(context.webhookAccess),
+    ];
     const setContext = (client: PoolClient) => client.query(
       `SELECT
          set_config('app.tenant_id', $1, true),
@@ -131,33 +149,33 @@ export class Database {
          set_config('app.public_lookup', $9, true),
          set_config('app.webhook_access', $10, true),
          set_config('app.context_signature', $11, true)`,
-      (() => {
-        const values = [
-        context.tenantId ?? '',
-        context.userId ?? '',
-        context.tableId ?? '',
-        context.tableSessionId ?? '',
-        context.customerSessionId ?? '',
-        context.customerTokenHash ?? '',
-        String(context.systemAccess),
-        String(context.authLookup),
-        String(context.publicLookup),
-        String(context.webhookAccess),
-        ];
-        return [...values, signTenantContext(values)];
-      })()
+      [...fields, signTenantContext(fields)]
     );
 
-    if (this.client) {
-      await setContext(this.client);
-      return this.client.query<T>(text, values);
+    const transactionClient = this.client;
+    if (transactionClient) {
+      if (this.finished) throw new Error('Transaction is closed');
+      // Serialize setup and its statement together even when callers use Promise.all.
+      const result = this.pending.then(async () => {
+        if (!this.installedContext || fields.some((value, i) => this.installedContext?.[i] !== value)) {
+          await setContext(transactionClient);
+          this.installedContext = fields;
+        }
+        // Explicit setting changes and savepoint rollback invalidate our snapshot.
+        if (/\b(?:set_config|reset|rollback|discard)\b|(?:^|;)\s*set\b/i.test(text)) {
+          this.installedContext = undefined;
+        }
+        return timed('sql', () => transactionClient.query<T>(text, values));
+      });
+      this.pending = result.then(() => undefined, () => { this.installedContext = undefined; });
+      return result;
     }
 
-    const client = await this.pool.connect();
+    const client = await timed('pool', () => this.pool.connect());
     try {
       await client.query('BEGIN');
       await setContext(client);
-      const result = await client.query<T>(text, values);
+      const result = await timed('sql', () => client.query<T>(text, values));
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -174,10 +192,17 @@ export class Database {
 
   transaction<T>(work: (transactionDb: Database) => Promise<T> | T): () => Promise<T> {
     return async () => {
-      const client = await this.pool.connect();
+      const client = await timed('pool', () => this.pool.connect());
       try {
         await client.query('BEGIN');
-        const result = await work(new Database(this.pool, client));
+        const tx = new Database(this.pool, client);
+        let result: T;
+        try {
+          result = await work(tx);
+        } finally {
+          tx.finished = true;
+          await tx.pending;
+        }
         await client.query('COMMIT');
         return result;
       } catch (error) {

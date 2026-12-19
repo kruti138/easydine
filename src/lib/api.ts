@@ -155,7 +155,11 @@ async function performApiFetch<T>(path: string, options: RequestInit): Promise<T
     headers.set('Authorization', `Bearer ${authTokenMemory}`);
   }
 
+  const started = import.meta.env.DEV ? performance.now() : 0;
   const res = await fetch(path, { ...options, headers, credentials: options.credentials || 'include' });
+  if (import.meta.env.DEV) {
+    console.debug('api.headers', { method, status:res.status, elapsedMs:performance.now()-started });
+  }
   if (
     res.status === 401 &&
     token && authTokenMemory && generation === apiSessionGeneration &&
@@ -215,8 +219,15 @@ async function throwApiError(res: Response): Promise<never> {
     errJson = await res.json().catch(() => ({}));
     if (errJson?.error) message = errJson.error;
   }
-  const err = new Error(message) as Error & { status?: number; requiresPin?: boolean };
+  if (res.status === 429) {
+    const seconds = Number(res.headers.get('Retry-After'));
+    const wait = seconds > 60 ? Math.ceil(seconds / 60) + ' minutes' : seconds + ' seconds';
+    message = seconds > 0 ? `Too many attempts. Try again in ${wait}.` : 'Too many attempts. Please try again later.';
+  }
+  const err = new Error(message) as Error & { status?: number; requiresPin?: boolean; code?: string; details?: Record<string, number> };
   err.status = res.status;
+  if (typeof errJson?.code === 'string') err.code = errJson.code;
+  if (errJson?.details && res.status === 409) err.details = errJson.details;
   if (errJson?.requiresPin) err.requiresPin = true;
   throw err;
 }

@@ -1,4 +1,6 @@
+import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { OperatingControls } from '../components/owner/OperatingControls';
+import { BrandLogo } from '../components/ui/BrandLogo';
 import {
   BarChart3,
   ClipboardList,
@@ -120,6 +122,7 @@ export function OwnerDashboard({
   const [newCampaignForm, setNewCampaignForm] = useState({ title: '', targetGameCode: 'FOOD_TRIVIA', rewardText: '' });
   const [settingsForm, setSettingsForm] = useState<any>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const { guard, actionFailure } = useDashboardActions();
   const [toast, setToast] = useState('');
   const [revealedPins, setRevealedPins] = useState<Record<string, string>>({});
 
@@ -249,14 +252,18 @@ export function OwnerDashboard({
         void loadSection(section);
       }
     };
+    socket.on('table:changed', refreshOperations);
     socket.on('connect', refreshOperations);
     socket.on('order:created', refreshOperations);
     socket.on('order:updated', refreshOperations);
+    socket.on('bill:updated', refreshOperations);
     socket.on('bill:paid', refreshOperations);
     return () => {
+      socket.off('table:changed', refreshOperations);
       socket.off('connect', refreshOperations);
       socket.off('order:created', refreshOperations);
       socket.off('order:updated', refreshOperations);
+      socket.off('bill:updated', refreshOperations);
       socket.off('bill:paid', refreshOperations);
     };
   }, [section, loadOverview, loadSection]);
@@ -303,10 +310,7 @@ export function OwnerDashboard({
       {/* Sidebar */}
       <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
         <div className="space-y-6">
-          <div>
-            <div className="text-base font-extrabold text-[#202124] ed-ink tracking-tight">EasyDine</div>
-            <div className="text-xs text-[#FC8019] font-medium truncate mt-0.5">{overview.restaurant.name}</div>
-          </div>
+          <BrandLogo size="sm" subtitle={overview.restaurant.name} showPureVeg={false} />
 
           <nav className="space-y-1">
             {navItems.map((n) => {
@@ -368,11 +372,21 @@ export function OwnerDashboard({
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold text-[#202124] ed-ink">{navItems.find((n) => n.id === section)?.label}</h1>
-            <p className="text-xs text-[#686B78] ed-muted">
-              Plan: {overview.plan?.name || 'Enterprise'} · {overview.restaurant.subscription_status}
-            </p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/ED_logo_mark.png"
+              alt="EasyDine"
+              width={256}
+              height={256}
+              decoding="async"
+              className="md:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
+            />
+            <div className="min-w-0">
+              <h1 className="text-lg font-bold text-[#202124] ed-ink">{navItems.find((n) => n.id === section)?.label}</h1>
+              <p className="text-xs text-[#686B78] ed-muted">
+                Plan: {overview.plan?.name || 'Enterprise'} · {overview.restaurant.subscription_status}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <select
@@ -388,7 +402,7 @@ export function OwnerDashboard({
               ))}
             </select>
             <button
-              onClick={downloadCsv}
+              onClick={guard(downloadCsv)}
               className="px-3.5 py-2 rounded-xl ed-surface bg-white border border-[#E5E7EB] hover:border-[#D1D5DB] text-xs font-semibold text-[#202124] ed-ink flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" /> Export Orders CSV
@@ -406,7 +420,8 @@ export function OwnerDashboard({
           </div>
         </header>
 
-        {toast && (
+        {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
+        {!actionFailure && toast && (
           <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-[#15803D] text-xs">
             {toast}
           </div>
@@ -533,7 +548,7 @@ export function OwnerDashboard({
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink">All Restaurant Orders ({detailedOrders.length})</h3>
                 <button
-                  onClick={downloadCsv}
+                  onClick={guard(downloadCsv)}
                   className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" /> Export CSV
@@ -573,7 +588,7 @@ export function OwnerDashboard({
           {section === 'TABLES' && tablesData && (
             <div className="space-y-6">
               <form
-                onSubmit={async (e) => {
+                onSubmit={guard(async (e) => {
                   e.preventDefault();
                   if (!newTableNum.trim()) return;
                   const result = await apiFetch<{ table: { id: string; dining_pin: string } }>('/api/owner/tables', {
@@ -588,7 +603,7 @@ export function OwnerDashboard({
                   setNewTableNum('');
                   notify(`Table added. Record its one-time dining PIN: ${result.table.dining_pin}`);
                   reloadSection();
-                }}
+                })}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 flex flex-wrap items-end gap-3"
               >
                 <div>
@@ -634,14 +649,14 @@ export function OwnerDashboard({
                       <label className="block text-[10px] text-[#8A8D98] ed-muted mb-1">Assigned Waiter</label>
                       <select
                         value={tbl.assigned_waiter_id || ''}
-                        onChange={async (e) => {
+                        onChange={guard(async (e) => {
                           await apiFetch(`/api/owner/tables/${tbl.id}`, {
                             method: 'PATCH',
                             body: JSON.stringify({ assignedWaiterId: e.target.value || null }),
                           });
                           notify(`Updated waiter for ${tbl.table_number}`);
                           reloadSection();
-                        }}
+                        })}
                         className="w-full px-2.5 py-1.5 rounded-lg ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                       >
                         <option value="">Unassigned</option>
@@ -660,7 +675,7 @@ export function OwnerDashboard({
                       </div>
                       <button
                         type="button"
-                        onClick={async () => {
+                        onClick={guard(async () => {
                           const result = await apiFetch<{ table: { dining_pin: string } }>(
                             `/api/owner/tables/${tbl.id}/regenerate-pin`,
                             { method: 'POST' }
@@ -668,7 +683,7 @@ export function OwnerDashboard({
                           setRevealedPins((pins) => ({ ...pins, [tbl.id]: result.table.dining_pin }));
                           notify(`New one-time PIN for ${tbl.table_number}: ${result.table.dining_pin}`);
                           reloadSection();
-                        }}
+                        })}
                         className="text-[11px] font-semibold text-[#FC8019] hover:text-[#C45100]"
                       >
                         Regenerate PIN
@@ -676,29 +691,29 @@ export function OwnerDashboard({
                     </div>
 
                     {tbl.status !== 'AVAILABLE' && (
-                      <button type="button" className="text-xs text-[#C45100]" onClick={async () => {
+                      <button type="button" className="text-xs text-[#C45100]" onClick={guard(async () => {
                         try {
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'AVAILABLE' }) });
                           reloadSection();
                         } catch (error) {
                           notify(error instanceof Error ? error.message : 'Unable to reset table');
                         }
-                      }}>
+                      })}>
                         {tbl.status === 'INACTIVE' ? 'Reactivate table' : 'Reset table'}
                       </button>
                     )}
                     <div className="flex gap-2 pt-1">
                       <button
-                        onClick={() => openQrForTable(tbl.id)}
+                        onClick={guard(() => openQrForTable(tbl.id))}
                         className="flex-1 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink flex items-center justify-center gap-1"
                       >
                         <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> QR Code
                       </button>
                       <button
-                        onClick={async () => {
+                        onClick={guard(async () => {
                           await apiFetch(`/api/owner/tables/${tbl.id}/regenerate-qr`, { method: 'POST' });
                           await openQrForTable(tbl.id);
-                        }}
+                        })}
                         className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold"
                       >
                         Rotate QR
@@ -710,10 +725,10 @@ export function OwnerDashboard({
                         Open
                       </button>
                       <button
-                        onClick={async () => {
+                        onClick={guard(async () => {
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'DELETE' });
                           reloadSection();
-                        }}
+                        })}
                         className="p-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#8A8D98] ed-muted hover:text-[#D92D20]"
                         title="Deactivate Table"
                       >
@@ -752,7 +767,7 @@ export function OwnerDashboard({
                     </select>
                     <button
                       type="button"
-                      onClick={async () => {
+                      onClick={guard(async () => {
                         if (!newCategoryName.trim()) return;
                         await apiFetch('/api/owner/categories', {
                           method: 'POST',
@@ -761,7 +776,7 @@ export function OwnerDashboard({
                         setNewCategoryName('');
                         notify('Category added');
                         reloadSection();
-                      }}
+                      })}
                       className="px-3 py-1.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
                     >
                       + Category
@@ -794,7 +809,7 @@ export function OwnerDashboard({
                           </select>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               if (!editingCat) return;
                               await apiFetch(`/api/owner/categories/${c.id}`, {
                                 method: 'PATCH',
@@ -803,7 +818,7 @@ export function OwnerDashboard({
                               setEditingCat(null);
                               notify('Category updated');
                               reloadSection();
-                            }}
+                            })}
                             className="text-[#16803C] font-semibold"
                           >
                             Save
@@ -837,11 +852,11 @@ export function OwnerDashboard({
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               await apiFetch(`/api/owner/categories/${c.id}`, { method: 'DELETE' });
                               notify('Category deleted');
                               reloadSection();
-                            }}
+                            })}
                             className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
                             title="Delete Category"
                           >
@@ -855,7 +870,7 @@ export function OwnerDashboard({
               </div>
 
               <form
-                onSubmit={async (e) => {
+                onSubmit={guard(async (e) => {
                   e.preventDefault();
                   if (!newItemForm.name) return;
                   const created = await apiFetch<{ item: { id: string } }>('/api/owner/menu-items', {
@@ -867,12 +882,15 @@ export function OwnerDashboard({
                       kitchenStationId: menuData.stations?.[0]?.id,
                     }),
                   });
+                  let imageFailed = false;
                   if (pendingNewMenuFile) {
-                    const uploaded = await uploadManagedImage('menu', pendingNewMenuFile, created.item.id);
-                    await apiFetch(`/api/owner/menu-items/${created.item.id}`, {
-                      method: 'PATCH',
-                      body: JSON.stringify({ imageUrl: uploaded.imageUrl }),
-                    });
+                    try {
+                      const uploaded = await uploadManagedImage('menu', pendingNewMenuFile, created.item.id);
+                      await apiFetch(`/api/owner/menu-items/${created.item.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ imageUrl: uploaded.imageUrl }),
+                      });
+                    } catch { imageFailed = true; }
                     setPendingNewMenuFile(null);
                   }
                   setNewItemForm({
@@ -882,9 +900,9 @@ export function OwnerDashboard({
                     imageUrl: '',
                     dietaryTags: ['VEGETARIAN'],
                   });
-                  notify('Menu item added — live on customer QR menu');
+                  notify(imageFailed ? 'Item saved. Check its image and retry the upload from Edit.' : 'Menu item added — live on customer QR menu');
                   reloadSection();
-                }}
+                })}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3"
               >
                 <div className="grid sm:grid-cols-6 gap-3 items-end">
@@ -980,13 +998,13 @@ export function OwnerDashboard({
                         type="file"
                         accept="image/*"
                         className="hidden"
-                        onChange={async (e) => {
+                        onChange={guard(async (e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
                           setPendingNewMenuFile(file);
                           const previewUrl = URL.createObjectURL(file);
                           setNewItemForm((f) => ({ ...f, imageUrl: previewUrl }));
-                        }}
+                        })}
                       />
                     </label>
                   </div>
@@ -1025,14 +1043,14 @@ export function OwnerDashboard({
                           <select
                             aria-label={`Move ${item.name} section`}
                             value={item.category_id}
-                            onChange={async (e) => {
+                            onChange={guard(async (e) => {
                               await apiFetch(`/api/owner/menu-items/${item.id}`, {
                                 method: 'PATCH',
                                 body: JSON.stringify({ categoryId: e.target.value }),
                               });
                               notify(`Moved ${item.name}`);
                               reloadSection();
-                            }}
+                            })}
                             className="px-2 py-1 rounded-lg ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                           >
                             {menuData.categories.map((c: any) => (
@@ -1060,13 +1078,13 @@ export function OwnerDashboard({
                         </td>
                         <td className="py-3 px-4">
                           <button
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               await apiFetch(`/api/owner/menu-items/${item.id}`, {
                                 method: 'PATCH',
                                 body: JSON.stringify({ isAvailable: item.is_available !== 1 }),
                               });
                               reloadSection();
-                            }}
+                            })}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
                               item.is_available === 1 ? 'bg-emerald-500/15 text-[#15803D]' : 'bg-rose-500/15 text-[#D92D20]'
                             }`}
@@ -1097,10 +1115,10 @@ export function OwnerDashboard({
                             <Edit2 className="w-4 h-4 inline" />
                           </button>
                           <button
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               await apiFetch(`/api/owner/menu-items/${item.id}`, { method: 'DELETE' });
                               reloadSection();
-                            }}
+                            })}
                             className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
                             title="Delete Item"
                           >
@@ -1118,14 +1136,14 @@ export function OwnerDashboard({
           {section === 'INVENTORY' && invData && (
             <div className="space-y-6">
               <form
-                onSubmit={async (e) => {
+                onSubmit={guard(async (e) => {
                   e.preventDefault();
                   if (!newIngForm.name) return;
                   await apiFetch('/api/owner/ingredients', { method: 'POST', body: JSON.stringify(newIngForm) });
                   setNewIngForm({ ...newIngForm, name: '' });
                   notify('Ingredient added');
                   reloadSection();
-                }}
+                })}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <div>
@@ -1190,25 +1208,25 @@ export function OwnerDashboard({
                       </div>
                       <div className="flex gap-2">
                         <button
-                          onClick={async () => {
+                          onClick={guard(async () => {
                             await apiFetch(`/api/owner/ingredients/${ing.id}/adjust`, {
                               method: 'POST',
                               body: JSON.stringify({ qtyDelta: 5, type: 'PURCHASE', note: 'Restock +5' }),
                             });
                             reloadSection();
-                          }}
+                          })}
                           className="flex-1 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-[#15803D] text-xs font-semibold"
                         >
                           +5 Restock
                         </button>
                         <button
-                          onClick={async () => {
+                          onClick={guard(async () => {
                             await apiFetch(`/api/owner/ingredients/${ing.id}/adjust`, {
                               method: 'POST',
                               body: JSON.stringify({ qtyDelta: -1, type: 'ADJUSTMENT', note: 'Manual waste/prep adj' }),
                             });
                             reloadSection();
-                          }}
+                          })}
                           className="px-3 py-1.5 rounded-lg bg-[#F3F4F6] text-[#4B5563] text-xs"
                         >
                           -1
@@ -1283,13 +1301,13 @@ export function OwnerDashboard({
           {section === 'CRM' && crmData && (
             <div className="space-y-6">
               <form
-                onSubmit={async (e) => {
+                onSubmit={guard(async (e) => {
                   e.preventDefault();
                   await apiFetch('/api/owner/coupons', { method: 'POST', body: JSON.stringify(newCouponForm) });
                   setNewCouponForm({ ...newCouponForm, code: '', title: '' });
                   notify('Promo coupon published');
                   reloadSection();
-                }}
+                })}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <input
@@ -1366,13 +1384,13 @@ export function OwnerDashboard({
                             className="flex-1 px-2.5 py-1.5 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#202124] ed-ink"
                           />
                           <button
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               await apiFetch(`/api/owner/reviews/${rv.id}/reply`, {
                                 method: 'POST',
                                 body: JSON.stringify({ reply: replyDrafts[rv.id] || 'Thank you!' }),
                               });
                               reloadSection();
-                            }}
+                            })}
                             className="px-3 py-1.5 rounded-lg bg-[#FC8019] text-white font-semibold"
                           >
                             Reply
@@ -1401,13 +1419,13 @@ export function OwnerDashboard({
                         </div>
                       </div>
                       <button
-                        onClick={async () => {
+                        onClick={guard(async () => {
                           await apiFetch(`/api/owner/games/${g.id}`, {
                             method: 'PATCH',
                             body: JSON.stringify({ isEnabled: g.is_enabled !== 1 }),
                           });
                           reloadSection();
-                        }}
+                        })}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
                           g.is_enabled === 1 ? 'bg-emerald-500/15 text-[#15803D]' : 'bg-[#F3F4F6] text-[#686B78] ed-muted'
                         }`}
@@ -1450,14 +1468,14 @@ export function OwnerDashboard({
                 <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
                   <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Loyalty Reward</h3>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={guard(async (e) => {
                       e.preventDefault();
                       if (!newRewardForm.title) return;
                       await apiFetch('/api/owner/games/rewards', { method: 'POST', body: JSON.stringify(newRewardForm) });
                       setNewRewardForm({ ...newRewardForm, title: '' });
                       notify('Reward created');
                       reloadSection();
-                    }}
+                    })}
                     className="grid grid-cols-2 gap-2"
                   >
                     <input
@@ -1481,14 +1499,14 @@ export function OwnerDashboard({
 
                   <h4 className="text-xs font-semibold text-[#686B78] ed-muted">Active Campaigns</h4>
                   <form
-                    onSubmit={async (e) => {
+                    onSubmit={guard(async (e) => {
                       e.preventDefault();
                       if (!newCampaignForm.title) return;
                       await apiFetch('/api/owner/games/campaigns', { method: 'POST', body: JSON.stringify(newCampaignForm) });
                       setNewCampaignForm({ title: '', targetGameCode: 'FOOD_TRIVIA', rewardText: '' });
                       notify('Campaign launched');
                       reloadSection();
-                    }}
+                    })}
                     className="grid grid-cols-2 gap-2"
                   >
                     <input
@@ -1516,7 +1534,7 @@ export function OwnerDashboard({
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Quiz / Trivia Question ({gamesData.questions.length} in bank)</h3>
                 <form
-                  onSubmit={async (e) => {
+                  onSubmit={guard(async (e) => {
                     e.preventDefault();
                     await apiFetch('/api/owner/games/questions', {
                       method: 'POST',
@@ -1532,7 +1550,7 @@ export function OwnerDashboard({
                     setNewQuestionForm({ ...newQuestionForm, prompt: '', opt0: '', opt1: '', opt2: '', opt3: '', explanation: '' });
                     notify('Question added to Wait & Play bank');
                     reloadSection();
-                  }}
+                  })}
                   className="grid sm:grid-cols-2 gap-2.5"
                 >
                   <select
@@ -1597,12 +1615,12 @@ export function OwnerDashboard({
           {section === 'SETTINGS' && subData && (
             <div className="grid lg:grid-cols-2 gap-6">
               <form
-                onSubmit={async (e) => {
+                onSubmit={guard(async (e) => {
                   e.preventDefault();
                   await apiFetch('/api/owner/settings', { method: 'PUT', body: JSON.stringify(settingsForm) });
                   notify('Restaurant branding & tax settings saved');
                   reloadSection();
-                }}
+                })}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3"
               >
                 <div className="flex items-center justify-between">
@@ -1699,7 +1717,7 @@ export function OwnerDashboard({
                           <button
                             disabled
                             title="Subscription checkout is inactive pending Task 5 review"
-                            onClick={async () => {
+                            onClick={guard(async () => {
                               const checkout = await apiFetch<any>('/api/owner/subscription/change', {
                                 method: 'POST',
                                 body: JSON.stringify({ planId: p.id, billingCycle: 'MONTHLY' }),
@@ -1740,7 +1758,7 @@ export function OwnerDashboard({
                                 theme: { color: '#f97316' },
                               });
                               rzp.open();
-                            }}
+                            })}
                             className="mt-3 px-3.5 py-1.5 rounded-lg bg-[#E5E7EB] text-[#686B78] ed-muted text-xs font-semibold cursor-not-allowed"
                           >
                             Switch to {p.name}
@@ -1792,7 +1810,7 @@ export function OwnerDashboard({
       {editingItem && menuData && (
         <div role="dialog" aria-modal="true" aria-label="Edit Menu Item" className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={async (e) => {
+            onSubmit={guard(async (e) => {
               e.preventDefault();
               await apiFetch(`/api/owner/menu-items/${editingItem.id}`, {
                 method: 'PATCH',
@@ -1801,7 +1819,7 @@ export function OwnerDashboard({
               setEditingItem(null);
               notify('Menu item updated');
               reloadSection();
-            }}
+            })}
             className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-md w-full space-y-3"
           >
             <div className="flex items-center justify-between">
@@ -1906,12 +1924,12 @@ export function OwnerDashboard({
                     type="file"
                     accept="image/*"
                     className="hidden"
-                    onChange={async (e) => {
+                    onChange={guard(async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       const uploaded = await uploadManagedImage('menu', file, editingItem.id);
                       setEditingItem((prev: any) => ({ ...prev, imageUrl: uploaded.imageUrl }));
-                    }}
+                    })}
                   />
                 </label>
               </div>

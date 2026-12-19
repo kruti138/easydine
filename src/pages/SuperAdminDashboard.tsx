@@ -1,4 +1,5 @@
-import { Building2, LogOut, Settings, ShieldCheck, Users } from 'lucide-react';
+import { useDashboardActions } from '../lib/use-dashboard-actions';
+import { Building2, LogOut, Settings, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   getDashboardThemeProps,
@@ -18,6 +19,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState<'RESTAURANTS' | 'PLANS' | 'USERS' | 'LOGS'>('RESTAURANTS');
   const [planPrices, setPlanPrices] = useState<Record<string, number>>({});
+  const { guard, actionFailure } = useDashboardActions();
   const [toast, setToast] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -82,9 +84,14 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
     <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] ${themeProps.className}`}>
       <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-6 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#FFF3E8] border border-[#FED7AA] flex items-center justify-center text-[#FC8019]">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
+          <img
+            src="/ED_logo_mark.png"
+            alt="EasyDine"
+            width={256}
+            height={256}
+            decoding="async"
+            className="w-10 h-10 object-contain shrink-0 bg-transparent"
+          />
           <div>
             <h1 className="text-lg font-extrabold text-[#202124] ed-ink">Nirvaan Tech · Platform Super Admin</h1>
             <p className="text-xs text-[#686B78] ed-muted">{user.name} · Multi-Tenant SaaS Control Plane</p>
@@ -108,7 +115,8 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
       </header>
 
       <main className="max-w-7xl mx-auto p-6 space-y-6">
-        {toast && <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D] text-xs font-semibold">{toast}</div>}
+        {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
+        {!actionFailure && toast && <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D] text-xs font-semibold">{toast}</div>}
 
         <div className="grid sm:grid-cols-4 gap-4">
           <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-xs">
@@ -161,7 +169,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                   </div>
                 </div>
                 <button
-                  onClick={async () => {
+                  onClick={guard(async () => {
                     await apiFetch(`/api/admin/restaurants/${r.id}/status`, {
                       method: 'PATCH',
                       body: JSON.stringify({ isActive: r.is_active !== 1 }),
@@ -181,7 +189,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                         },
                       };
                     });
-                  }}
+                  })}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 border cursor-pointer transition-colors ${
                     r.is_active === 1
                       ? 'bg-[#ECFDF5] text-[#15803D] border-[#BBF7D0]'
@@ -200,11 +208,11 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
             {data.nextOffset !== null && (
               <button
                 disabled={loadingMore}
-                onClick={async () => {
+                onClick={guard(async () => {
                   setLoadingMore(true);
                   try { await loadRestaurants(data.nextOffset); }
                   finally { setLoadingMore(false); }
-                }}
+                })}
                 className="ed-surface px-3.5 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] hover:bg-[#F9FAFB] disabled:opacity-50 cursor-pointer"
               >
                 {loadingMore ? 'Loading…' : 'Load more restaurants'}
@@ -231,14 +239,14 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                     className="w-28 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
                   />
                   <button
-                    onClick={async () => {
+                    onClick={guard(async () => {
                       await apiFetch(`/api/admin/plans/${p.id}`, {
                         method: 'PATCH',
                         body: JSON.stringify({ monthlyPrice: planPrices[p.id] }),
                       });
                       setToast(`Updated ${p.name} monthly pricing`);
                       void loadTab('PLANS');
-                    }}
+                    })}
                     className="px-3.5 py-2 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white text-xs font-bold transition-colors cursor-pointer"
                   >
                     Save Price

@@ -1,5 +1,7 @@
 # EasyDine — Pre-Deployment Cleanup & Readiness Report
 
+> **Deployment hold · 16 December 2026.** This supersedes earlier readiness conclusions. [Task 11.1](ADVANCED_PERFORMANCE_REPORT.md) reached isolated Neon using process-only verified DNS resolution. Normal Windows DNS refused the test hosts. Latency targets and remaining hosted workflow checks are open. No new migration is pending.
+
 **Date**: 2026-12-15  
 **Workspace**: `C:\Users\Kruti Jasani\easydine`  
 **Git Branch / Base Commit**: `main` at `9d9e573` (`origin/main`)
@@ -56,18 +58,31 @@ Inspected `.task9-postgres/`, `.task9-postgres.log`, and `.tmp-chrome-profile-21
 
 ## 3. Test Database & Safety Configuration Status
 
-Verified directly from [`.env`](file:///c:/Users/Kruti%20Jasani/easydine/.env) (credentials redacted):
+Verified directly from [`.env`](file:///c:/Users/Kruti%20Jasani/easydine/.env) (2026-12-16, credentials redacted; zero duplicate keys across `.env`):
 
 | Variable | Current State | Status |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgresql://neondb_owner:<redacted>@ep-noisy-cloud-bi12asfy-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` | **Preserved untouched** (Production) |
-| `TEST_DATABASE_URL` | `postgresql://easydine_test_app:<redacted>@ep-spring-meadow-bipr4q73-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` | **Invalid for test setup** (uses restricted `easydine_test_app` on `ep-spring-meadow-bipr4q73-pooler`; previously failed with `28P01` password authentication error) |
-| `TEST_APP_DATABASE_URL` | *Not set in `.env`* | **Missing** |
-| `PAYMENT_MODE` | `disabled` | **Verified safe** |
-| `SUBSCRIPTION_PAYMENT_ENABLED` | `false` | **Verified safe** |
-| `SEED_DEMO_DATA` | `false` | **Verified safe** |
+| `DATABASE_URL` | `postgresql://neondb_owner:<redacted>@ep-noisy-cloud-bi12asfy-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` | **Preserved untouched** (Production; `count=1`) |
+| `TEST_DATABASE_URL` | `postgresql://neondb_owner:<redacted>@ep-cold-wind-biwgpq0e-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` | **Verified** (`easydine-test`, `neondb_owner`; `count=1`) |
+| `TEST_APP_DATABASE_URL` | `postgresql://easydine_test_app:<redacted>@ep-cold-wind-biwgpq0e-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require` | **Verified** (`easydine-test`, `easydine_test_app`; `count=1`) |
+| `PAYMENT_MODE` | `disabled` | **Verified safe** (`count=1`) |
+| `SUBSCRIPTION_PAYMENT_ENABLED` | `false` | **Verified safe** (`count=1`) |
+| `SEED_DEMO_DATA` | `false` | **Verified safe** (`count=1`) |
 
-- **Why no credentials were changed**: Per policy, passwords were not guessed or reset automatically, and production `DATABASE_URL` was never accessed.
+### Read-Only Neon `easydine-test` Verification Results (2026-12-16)
+- **Branch Isolation & Auth**: Both `TEST_DATABASE_URL` (`neondb_owner`) and `TEST_APP_DATABASE_URL` (`easydine_test_app`) authenticated cleanly against `ep-cold-wind-biwgpq0e-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb` (`recovery: false`), completely separate from production `ep-noisy-cloud-bi12asfy-pooler`.
+- **Restricted Role Privileges (`easydine_test_app`)**:
+  - `rolcanlogin = true`
+  - `rolsuper = false`, `rolbypassrls = false`, `rolcreatedb = false`, `rolcreaterole = false`, `rolinherit = false`, `rolreplication = false`
+  - Inherited role memberships: `0` (`[]`); owned public tables: `0`.
+- **Migrations & RLS Policies**:
+  - `schema_migrations`: all **15** migrations (`001_initial_schema.sql` through `015_fix_session_rls_recursion.sql`) applied.
+  - RLS enabled and active policies verified across **`58` public tables** (including `restaurants`, `users`, `menu_items`, `tables`, `table_sessions`, `customer_sessions`, `orders`, `order_items`, `bills`, `payments`, `ingredients`, `notifications`).
+  - Migration `015` `SECURITY DEFINER` helpers (`easydine_customer_matches_table_session`, `easydine_table_session_expired_for_table`) owned by `neondb_owner` with `search_path=pg_catalog, public, easydine_private`.
+- **Tenant Isolation Enforcement (`easydine_test_app` vs `neondb_owner`)**:
+  - `neondb_owner` sees `8` restaurants and `9` orders in `easydine-test`; `easydine_test_app` without context gets `easydine_private.context_valid() = false` and **`0` rows** across `orders`, `bills`, `menu_items`, `users`, `restaurants`, `table_sessions`, and `customer_sessions`.
+  - With a forged `app.tenant_id` and invalid `app.context_signature`, `easydine_private.context_valid()` returns `false` and `orders` / `menu_items` return **`0` rows**.
+  - `SELECT` on `public.schema_migrations` as `easydine_test_app` is denied (`42501`).
 
 ---
 
@@ -100,18 +115,13 @@ Suggested commit message once approved:
 
 ---
 
-## 6. Remaining Issues & Manual Actions Required From You
+## 6. Readiness Status & Manual Actions Required From You
 
-1. **Retrieve Neon Test Branch Credentials (for `.env`)**:
-   - In the **Neon Console**, select your isolated **`easydine-test`** branch (confirm it is **not** the production branch `ep-noisy-cloud-bi12asfy-pooler`; note earlier Task 11 reports referenced `ep-cold-wind-biwgpq0e-pooler`, whereas current `.env` references `ep-spring-meadow-bipr4q73-pooler` — verify which test branch is active).
-   - Retrieve and set in local `.env`:
-     - **`TEST_DATABASE_URL`**: connection string for the **privileged migration/owner role** (`neondb_owner`) on that active test branch (`postgresql://neondb_owner:<password>@<active-test-branch-host>/neondb?sslmode=require&channel_binding=require`).
-     - **`TEST_APP_DATABASE_URL`**: connection string for the **restricted `NOBYPASSRLS` role** (`easydine_test_app`) on the **exact same active test branch** (`postgresql://easydine_test_app:<password>@<same-test-branch-host>/neondb?sslmode=require&channel_binding=require`).
-   - If `easydine_test_app` password on the active test branch is unknown or changed, reset it in the Neon SQL editor on that **test branch only** (`ALTER ROLE easydine_test_app WITH PASSWORD '<new-strong-password>';`) before updating `TEST_APP_DATABASE_URL`.
+**Git Commit & Push Readiness**: **READY FOR FINAL GIT COMMIT AND PUSH** (pending your explicit approval; no local blockers remain).
 
-2. **Approve Git Commit (and Optional History Prune)**:
-   - Confirm when to commit the staged removals + the cleanup/report/test files above.
+1. **Approve Git Commit (and Optional History Prune)**:
+   - Confirm when to commit the staged `1,498` temp-file removals plus `.gitignore`, `.dockerignore`, `tests/security-foundations.test.ts`, `tests/razorpay.test.ts`, `TASK11_VERIFICATION_REPORT.md`, `PAYMENT_PENDING.md`, `SECURITY_PENDING.md`, and `PRE_DEPLOYMENT_REPORT.md`.
    - Confirm whether you want to keep commit `9d9e573` as-is or rewrite Git history to drop the earlier `.task9-postgres` / `.tmp-chrome-profile-21068` binary blobs before pushing to `origin/main`.
 
-3. **Task 13 Deployment Gates (Deferred)**:
+2. **Task 13 Deployment Gates (Deferred)**:
    - Provision production restricted `NOBYPASSRLS` role + separate `MIGRATION_DATABASE_URL`, take a restorable Neon production backup, apply migrations `012`–`015`, configure production secrets (`CORS_ALLOWED_ORIGINS`, `RESEND_WEBHOOK_SECRET`, `RAZORPAY_WEBHOOK_SECRET`), and verify **external Razorpay webhook delivery** over HTTPS before enabling production payments.

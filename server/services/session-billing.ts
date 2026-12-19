@@ -2,6 +2,17 @@ import crypto from 'node:crypto';
 import type { Database } from '../db/database.ts';
 import { lockTableSession } from './table-operations.ts';
 
+// A paid order can still be at the pass. Keep the billing lock until service finishes.
+export async function updatePaidFloor(db: Database, restaurantId: string, tableId: string, visit: string) {
+  await db.prepare(`
+    UPDATE tables SET status = CASE WHEN EXISTS (
+      SELECT 1 FROM orders WHERE restaurant_id=? AND table_session_id=?
+        AND status NOT IN ('SERVED','COMPLETED','CANCELLED','REJECTED')
+    ) THEN 'BILL_REQUESTED' ELSE 'CLEANING' END
+    WHERE restaurant_id=? AND id=? AND status NOT IN ('AVAILABLE','INACTIVE')
+  `).run(restaurantId, visit, restaurantId, tableId);
+}
+
 export async function getOrCreateSessionBill(
   db: Database, restaurantId: string, tableSessionId: string, tableId: string, userId?: string,
 ) {

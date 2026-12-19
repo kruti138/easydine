@@ -1,3 +1,4 @@
+import { timed } from '../lib/timing.ts';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
@@ -22,29 +23,41 @@ export function createJsonCache(getStore: () => CacheStore | null) {
     const active = inFlight.get(key);
     if (active) return active as Promise<T>;
 
-    const pending = (async () => {
+    let pending!: Promise<T>;
+    pending = (async () => {
       const store = getStore();
+      let writable = true;
       if (store) {
         try {
-          const cached = await store.get(key);
+          const cached = await timed('redis', async () => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              return await Promise.race([store.get(key), new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Menu cache timeout')), 250);
+              })]);
+            } finally { clearTimeout(timer); }
+          });
           if (cached !== null) {
             try {
+              const parsed = JSON.parse(cached) as T;
               metrics.hits += 1;
-              return JSON.parse(cached) as T;
+              return parsed;
             } catch {
               metrics.redisFailures += 1;
             }
           }
         } catch {
+          writable = false;
           metrics.redisFailures += 1;
         }
       }
 
       metrics.misses += 1;
       const value = await load();
-      if (store) {
+      // A same-process invalidation may have detached this load while it awaited SQL.
+      if (store && writable && inFlight.get(key) === pending) {
         try {
-          await store.set(key, JSON.stringify(value), 'EX', ttlSeconds);
+          await timed('redis', () => store.set(key, JSON.stringify(value), 'EX', ttlSeconds));
         } catch {
           metrics.redisFailures += 1;
         }
@@ -65,7 +78,7 @@ export function createJsonCache(getStore: () => CacheStore | null) {
     inFlight.delete(key);
     if (!store) return;
     try {
-      await store.del(key);
+      await timed('redis', () => store.del(key));
     } catch {
       metrics.redisFailures += 1;
     }

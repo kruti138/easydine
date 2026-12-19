@@ -1,5 +1,6 @@
+import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { Bell, CheckCircle2, HandPlatter, LogOut, Settings, Utensils } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getDashboardThemeProps,
   PersonalSettingsModal,
@@ -17,6 +18,7 @@ interface WaiterWorkspaceProps {
 }
 
 export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome }: WaiterWorkspaceProps) {
+  const {guard,actionFailure}=useDashboardActions();
   const [tables, setTables] = useState<any[]>([]);
   const [readyOrders, setReadyOrders] = useState<any[]>([]);
   const [requests, setRequests] = useState<any[]>([]);
@@ -24,14 +26,24 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [actionError, setActionError] = useState('');
 
+  const [tableNotice, setTableNotice] = useState({ error:false, text:'' });
+  const [busy, setBusy] = useState<string[]>([]);
+  const pending = useRef(new Set<string>());
+  const floorRevision = useRef(0);
+  const snapshot = useRef<AbortController | null>(null);
   const loadData = async () => {
+    const revision = ++floorRevision.current;
+    snapshot.current?.abort();
+    const controller = new AbortController();
+    snapshot.current = controller;
     try {
-      const data = await apiFetch<{ tables: any[]; readyOrders: any[]; serviceRequests: any[] }>('/api/waiter/overview');
-      setTables(data.tables);
+      const data = await apiFetch<{ tables: any[]; readyOrders: any[]; serviceRequests: any[] }>('/api/waiter/overview', { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (revision === floorRevision.current) setTables(data.tables);
       setReadyOrders(data.readyOrders);
       setRequests(data.serviceRequests);
     } catch {
-      // ignore
+      if (!controller.signal.aborted) setTableNotice({ error:true, text:'Could not refresh the floor. Check your connection and retry.' });
     }
   };
 
@@ -43,12 +55,40 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
       soundFx.orderAlert();
       loadData();
     };
+    let timer: ReturnType<typeof setTimeout>;
+    let floorRequest: AbortController | undefined;
+    const onTable = () => {
+      clearTimeout(timer);
+      floorRequest?.abort();
+      const revision = ++floorRevision.current;
+      timer = setTimeout(async () => {
+        const controller = new AbortController();
+        floorRequest = controller;
+        try {
+          const data = await apiFetch<{tables:any[]}>('/api/waiter/tables', { signal:controller.signal });
+          if (!controller.signal.aborted && revision === floorRevision.current) setTables(data.tables);
+        } catch {
+          if (!controller.signal.aborted && revision === floorRevision.current) await loadData();
+        }
+      }, 80);
+    };
+    socket.on('table:changed', onTable);
+    socket.on('bill:updated', onTable);
+    socket.on('bill:paid', onTable);
     socket.on('connect', loadData);
+    socket.on('order:created', onTable);
     socket.on('order:updated', onUpdate);
     socket.on('service:created', onUpdate);
     socket.on('service:updated', loadData);
     return () => {
+      clearTimeout(timer);
+      floorRequest?.abort();
+      snapshot.current?.abort();
+      socket.off('table:changed', onTable);
+      socket.off('bill:updated', onTable);
+      socket.off('bill:paid', onTable);
       socket.off('connect', loadData);
+      socket.off('order:created', onTable);
       socket.off('order:updated', onUpdate);
       socket.off('service:created', onUpdate);
       socket.off('service:updated', loadData);
@@ -88,12 +128,30 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
     }
   };
 
-  const updateTableStatus = async (tableId: string, status: string) => {
-    await apiFetch(`/api/waiter/tables/${tableId}/status`, {
-      method: 'POST',
-      body: JSON.stringify({ status }),
-    });
-    loadData();
+  const updateTableStatus = async (table: { id:string; visit_id:string | null }) => {
+    if (pending.current.has(table.id)) return;
+    pending.current.add(table.id);
+    setBusy([...pending.current]);
+    setTableNotice({ error:false, text:'' });
+    try {
+      await apiFetch(`/api/waiter/tables/${table.id}/status`, {
+        method:'POST', body:JSON.stringify({ status:'AVAILABLE', visitId:table.visit_id }),
+      });
+      setTableNotice({ error:false, text:'Table is now available.' });
+      setTables(rows => rows.map(row => row.id === table.id && row.visit_id === table.visit_id
+        ? { ...row, status:'AVAILABLE', visit_id:null } : row));
+    } catch (err: any) {
+      const text = err.status === 409 ? (err.code ? err.message
+        : 'Table still in use. Check kitchen orders, outstanding payments and guest requests before releasing it.')
+        : err.status === 401 ? 'Sign in again to manage tables.'
+        : err.status === 403 ? 'You do not have permission to change this table.'
+        : 'Could not confirm the update. Check the refreshed floor before retrying.';
+      setTableNotice({ error:true, text });
+      if (![401,403].includes(err.status)) await loadData();
+    } finally {
+      pending.current.delete(table.id);
+      setBusy([...pending.current]);
+    }
   };
 
   const pendingReqs = requests.filter((r) => r.status !== 'COMPLETED');
@@ -104,9 +162,14 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
     <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] pb-20 ${themeProps.className}`}>
       <header className="ed-surface sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E5E7EB] px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center text-[#FC8019] shrink-0">
-            <HandPlatter className="w-5 h-5" />
-          </div>
+          <img
+            src="/ED_logo_mark.png"
+            alt="EasyDine"
+            width={256}
+            height={256}
+            decoding="async"
+            className="w-9 h-9 object-contain shrink-0 bg-transparent"
+          />
           <div className="min-w-0">
             <h1 className="text-base font-extrabold text-[#202124] ed-ink truncate">Waiter Service</h1>
             <p className="text-[11px] text-[#686B78] ed-muted truncate">{user.name}</p>
@@ -139,6 +202,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
       </header>
 
       <main className="max-w-4xl mx-auto p-4 space-y-5">
+        {actionFailure && <p className="col-span-full text-red-600" role="alert">{actionFailure}</p>}
         <div className="grid grid-cols-3 gap-2.5">
           {[
             { id: 'SERVE', count: readyOrders.length, label: 'Ready Orders' },
@@ -187,7 +251,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
                       <div className="text-xs text-[#686B78] ed-muted mt-0.5 font-mono">{ord.order_number}</div>
                     </div>
                     {ord.status === 'READY' && (
-                      <EdButton variant="success" onClick={() => serveOrder(ord.id)} className="min-h-[44px]">
+                      <EdButton variant="success" onClick={guard(() => serveOrder(ord.id))} className="min-h-[44px]">
                         <CheckCircle2 className="w-4 h-4" /> Mark Served
                       </EdButton>
                     )}
@@ -257,17 +321,17 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {sr.status === 'PENDING' && (
-                        <EdButton onClick={() => handleRequest(sr.id, 'accept')} className="min-h-[42px]">
+                        <EdButton onClick={guard(() => handleRequest(sr.id, 'accept'))} className="min-h-[42px]">
                           Accept
                         </EdButton>
                       )}
                       {!acceptedByOther && sr.status === 'ACCEPTED' && (
-                        <EdButton variant="secondary" onClick={() => handleRequest(sr.id, 'in-progress')} className="min-h-[42px]">
+                        <EdButton variant="secondary" onClick={guard(() => handleRequest(sr.id, 'in-progress'))} className="min-h-[42px]">
                           In Progress
                         </EdButton>
                       )}
                       {!acceptedByOther && sr.status !== 'PENDING' && (
-                        <EdButton variant="success" onClick={() => handleRequest(sr.id, 'complete')} className="min-h-[42px]">
+                        <EdButton variant="success" onClick={guard(() => handleRequest(sr.id, 'complete'))} className="min-h-[42px]">
                           Complete
                         </EdButton>
                       )}
@@ -309,6 +373,10 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
 
         {tab === 'TABLES' && (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {tableNotice.text && <div role={tableNotice.error ? 'alert' : 'status'}
+              className={`col-span-full text-sm ${tableNotice.error ? 'text-red-600' : 'text-green-700'}`}>
+              {tableNotice.text} {tableNotice.error && <button className="underline" onClick={loadData}>Refresh</button>}
+            </div>}
             {tables.map((tbl) => (
               <EdCard key={tbl.id} className="p-4 space-y-2">
                 <div className="flex items-center justify-between">
@@ -321,9 +389,14 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
                 <EdBadge tone={tbl.status === 'AVAILABLE' ? 'green' : tbl.status === 'CLEANING' ? 'warning' : 'orange'}>
                   {tbl.status}
                 </EdBadge>
-                {tbl.status === 'CLEANING' && (
-                  <EdButton variant="success" size="sm" onClick={() => updateTableStatus(tbl.id, 'AVAILABLE')} className="w-full mt-2">
-                    Mark Available
+                {tbl.releaseReason && !['AVAILABLE','INACTIVE'].includes(tbl.status) ? (
+                  <div className="text-xs ed-ink space-y-1">
+                    <p>{tbl.releaseReason}</p>
+                    <button type="button" className="underline" onClick={loadData}>Refresh table status</button>
+                  </div>
+                ) : !['AVAILABLE', 'INACTIVE'].includes(tbl.status) && (
+                  <EdButton variant="success" size="sm" disabled={busy.includes(tbl.id)} onClick={() => updateTableStatus(tbl)} className="w-full mt-2">
+                    {busy.includes(tbl.id) ? 'Checking…' : 'Make Available'}
                   </EdButton>
                 )}
               </EdCard>

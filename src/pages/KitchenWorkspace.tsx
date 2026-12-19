@@ -1,3 +1,4 @@
+import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { AlertTriangle, Check, CheckCircle2, ChefHat, Clock, LogOut, Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -17,6 +18,7 @@ interface KitchenWorkspaceProps {
 }
 
 export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome }: KitchenWorkspaceProps) {
+  const {guard,actionFailure}=useDashboardActions();
   const [stations, setStations] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [selectedStation, setSelectedStation] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
@@ -158,7 +160,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                 <EdButton
                   variant="success"
                   size="sm"
-                  onClick={() => act(`/api/kitchen/items/${item.id}/ready`)}
+                  onClick={guard(() => act(`/api/kitchen/items/${item.id}/ready`))}
                   className="shrink-0 min-h-[40px]"
                 >
                   Item Ready
@@ -174,7 +176,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
             <>
               <EdButton
                 variant="success"
-                onClick={() => act(`/api/kitchen/orders/${ord.id}/accept`)}
+                onClick={guard(() => act(`/api/kitchen/orders/${ord.id}/accept`))}
                 className="flex-1 min-h-[44px]"
               >
                 ACCEPT ORDER
@@ -190,7 +192,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           )}
           {ord.status === 'ACCEPTED' && (
             <EdButton
-              onClick={() => act(`/api/kitchen/orders/${ord.id}/start-prep`)}
+              onClick={guard(() => act(`/api/kitchen/orders/${ord.id}/start-prep`))}
               className="w-full min-h-[44px]"
             >
               START PREPARATION
@@ -199,7 +201,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           {(ord.status === 'PREPARING' || ord.status === 'PARTIALLY_READY') && (
             <EdButton
               variant="success"
-              onClick={() => act(`/api/kitchen/orders/${ord.id}/ready`)}
+              onClick={guard(() => act(`/api/kitchen/orders/${ord.id}/ready`))}
               className="w-full min-h-[44px]"
             >
               <Check className="w-4 h-4" /> MARK ORDER READY
@@ -216,9 +218,14 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
     <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] ${themeProps.className}`}>
       <header className="ed-surface sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center text-[#FC8019]">
-            <ChefHat className="w-5 h-5" />
-          </div>
+          <img
+            src="/ED_logo_mark.png"
+            alt="EasyDine"
+            width={256}
+            height={256}
+            decoding="async"
+            className="w-10 h-10 object-contain shrink-0 bg-transparent"
+          />
           <div>
             <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">Kitchen Display System</h1>
             <p className="text-xs text-[#686B78] ed-muted">{user.name} · Real-time KOT queue</p>
@@ -269,6 +276,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
       </header>
 
       <main className="p-4 sm:p-6 max-w-[1600px] mx-auto grid lg:grid-cols-3 gap-5">
+        {actionFailure && <p className="col-span-full text-red-600" role="alert">{actionFailure}</p>}
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-sm font-extrabold text-[#C45100] tracking-wide">NEW ORDERS</h2>
@@ -337,12 +345,13 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
             placeholder="Reason for rejection"
             className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#202124]"
           />
+          {actionFailure && <p role="alert">{actionFailure}</p>}
           <EdButton
             variant="danger"
-            onClick={async () => {
+            onClick={guard(async () => {
               await act(`/api/kitchen/orders/${rejectModalOrder.id}/reject`, { reason: rejectReason });
               setRejectModalOrder(null);
-            }}
+            })}
             className="w-full"
           >
             Confirm Rejection

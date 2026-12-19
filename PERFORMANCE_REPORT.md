@@ -1,5 +1,7 @@
 # EasyDine Task 6 Performance Report
 
+> **16 December 2026 · Task 11.1.** The [live Neon investigation](ADVANCED_PERFORMANCE_REPORT.md) measured cached menu p95 of 8,735 → 2,464 ms over 20 requests per version. Waiter overview dropped from 28 to 8 database commands. The local browser made two API requests per QR opening instead of three. Latency targets remain unmet.
+
 ## Executive summary
 
 EasyDine’s public QR entry loads its own route and skips staff session restoration. Dashboard routes, the camera scanner, waiting games, PDF receipts, charting, and the MFA QR encoder load on demand. Owner and manager workspace initialization is scoped to the current view. Order tracking, checkout validation, kitchen queue loading, and cashier billing issue fewer repeated SQL reads.

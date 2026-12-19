@@ -82,7 +82,24 @@ describe('tenant-scoped Redis cache', () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it('falls back to the loader when Redis reads and writes fail', async () => {
+  it('does not repopulate an invalidated menu from an older pending read', async () => {
+    const store = {
+      get: async () => null,
+      set: vi.fn(async () => 'OK'),
+      del: async () => 1,
+    };
+    const cache = createJsonCache(() => store);
+    let finish!: (value: string) => void;
+    const old = new Promise<string>((resolve) => { finish = resolve; });
+    const pending = cache.getOrLoad('menu', 180, () => old);
+    await cache.invalidate('menu');
+    await cache.getOrLoad('menu', 180, async () => 'new');
+    finish('old');
+    await pending;
+    expect(store.set).toHaveBeenCalledExactlyOnceWith('menu', '"new"', 'EX', 180);
+  });
+
+  it('falls back to the loader without a second failing call when Redis is offline', async () => {
     const store = {
       get: vi.fn(async () => { throw new Error('offline'); }),
       set: vi.fn(async () => { throw new Error('offline'); }),
@@ -92,6 +109,21 @@ describe('tenant-scoped Redis cache', () => {
     const value = await cache.getOrLoad('easydine:test:restaurant:a:public-menu', 180, async () => 'postgres');
 
     expect(value).toBe('postgres');
+    expect(store.set).not.toHaveBeenCalled();
+    expect(cache.metrics.redisFailures).toBe(1);
+  });
+
+  it('bounds a stalled cache read and preserves SQL results on write failure', async () => {
+    const store = {
+      get: vi.fn(async (): Promise<string|null> => new Promise(() => {})),
+      set: vi.fn(async () => { throw new Error('write failed'); }),
+      del: vi.fn(async () => 1),
+    };
+    const cache = createJsonCache(() => store);
+    expect(await cache.getOrLoad('menu',180,async () => 'fresh')).toBe('fresh');
+    expect(store.set).not.toHaveBeenCalled();
+    store.get.mockResolvedValue(null);
+    expect(await cache.getOrLoad('menu',180,async () => 'fresh')).toBe('fresh');
     expect(cache.metrics.redisFailures).toBe(2);
   });
 

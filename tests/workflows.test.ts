@@ -99,6 +99,73 @@ async function openAuthorizedTable(slug: string, tableNumber: string) {
 }
 
 describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
+  it.skipIf(process.env.ED_BENCH !== '1' || !configuredTestDatabaseUrl?.includes('127.0.0.1'))('local performance sample', async () => {
+    const token = await loginAs('waiter@saffronember.com', 'Waiter@123');
+    const auth = { Authorization: 'Bearer ' + token };
+    const release = (id: string) => request(app).post('/api/waiter/tables/' + id + '/status').set(auth).send({status:'AVAILABLE'});
+    const conflict = await release('tbl_s_08');
+    console.log('BENCH conflict', conflict.status, conflict.body.error);
+    expect(conflict.status).toBe(409);
+    const sample = async (label: string, concurrency: number, count: number, fn: () => PromiseLike<{status:number}>) => {
+      const times: number[] = [];
+      let errors = 0;
+      const cpu = process.cpuUsage();
+      const start = performance.now();
+      for (let i=0;i<count;i+=concurrency) await Promise.all(Array.from({length:concurrency}, async () => {
+        const t = performance.now();
+        const result = await fn();
+        times.push(performance.now()-t);
+        if (result.status >= 400) errors++;
+      }));
+      const elapsed = performance.now()-start;
+      times.sort((a,b)=>a-b);
+      const used = process.cpuUsage(cpu);
+      console.log('BENCH',label,concurrency,JSON.stringify({ms:[.5,.95,.99].map(p=>+times[Math.ceil(times.length*p)-1].toFixed(2)),errors,rps:Math.round(count*1000/elapsed),cpuMs:Math.round((used.user+used.system)/1000),rssMB:Math.round(process.memoryUsage().rss/1048576)}));
+      expect(errors).toBe(0);
+    };
+    const overview = () => request(app).get('/api/waiter/overview').set(auth);
+    const menu = () => request(app).get('/api/public/r/saffron-ember/menu');
+    await overview(); await menu();
+    await sample('overview',1,20,overview);
+    await sample('menu',1,20,menu);
+    await sample('login',1,5,()=>request(app).post('/api/auth/login').send({email:'waiter@saffronember.com',password:'Waiter@123'}));
+    for(let i=0;i<21;i++){
+      const entry = await openAuthorizedTable('saffron-ember','T04');
+      expect(entry.status).toBe(200);
+      const start=performance.now();
+      const result=await release('tbl_s_04');
+      expect(result.status).toBe(200);
+      if(i) console.log('BENCH release', (performance.now()-start).toFixed(2));
+    }
+    for (const n of [10,50,100]) await sample('overview',n,n,overview);
+    const socket=createSocketClient('http://127.0.0.1:'+socketServerPort,{
+      auth:{token},forceNew:true,transports:['websocket'],reconnection:false,
+    });
+    const receive = (name:string) => new Promise<number>((resolve,reject)=>{
+      const timeout=setTimeout(()=>reject(new Error('Missing event')),5000);
+      socket.once(name,()=>{clearTimeout(timeout);resolve(performance.now());});
+    });
+    try {
+      await receive('joined:staff');
+      const delays=[];
+      for(let i=0;i<8;i++){
+        const occupied=receive('table:changed');
+        await openAuthorizedTable('saffron-ember','T04');
+        await occupied;
+        const available=receive('table:changed');
+        const t=performance.now();
+        await release('tbl_s_04').expect(200);
+        delays.push(+((await available)-t).toFixed(2));
+      }
+      console.log('BENCH release-to-event',JSON.stringify(delays));
+      socket.disconnect();
+      const rejoined=receive('joined:staff');
+      socket.connect();
+      await rejoined;
+      const floor=await request(app).get('/api/waiter/tables').set(auth).expect(200);
+      expect(floor.body.tables.find((row:any)=>row.id==='tbl_s_04').status).toBe('AVAILABLE');
+    } finally { socket.disconnect(); }
+  });
   beforeAll(async () => {
     if (!configuredTestDatabaseUrl) {
       throw new Error('TEST_DATABASE_URL must point to a dedicated disposable PostgreSQL database');
@@ -191,6 +258,190 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     else delete process.env.DATABASE_URL;
   });
 
+  it.skipIf(process.env.ED_BENCH !== '1' || !configuredTestDatabaseUrl?.includes('127.0.0.1'))('local workflow sample', async () => {
+    const cashier=await loginAs('cashier@saffronember.com','Cashier@123');
+    const root='/api/public/r/saffron-ember';
+    for(let i=0;i<5;i++){
+      const t=performance.now();
+      await request(app).post('/api/auth/register-restaurant').send({
+        restaurantName:'Bench '+i,slug:'bench-'+i,ownerName:'Sample Owner',email:'sample'+i+'@example.test',
+        password:'TestingOnly@123',vegetarianConfirmed:true,
+      }).expect(202);
+      const signup=performance.now()-t;
+      const entry=await openAuthorizedTable('saffron-ember',['T02','T04','T06','T07','T09'][i]);
+      const tableSessionId=entry.body.tableSession.id;
+      const a=performance.now();
+      await asCustomer(request(app).post(root+'/orders'),entry)
+        .send({tableSessionId,idempotencyKey:'sample-order-'+i,items:[{menuItemId:'item_01',quantity:1}]}).expect(201);
+      const b=performance.now();
+      await asCustomer(request(app).post(root+'/service-requests'),entry).send({tableSessionId,type:'WATER'}).expect(201);
+      const c=performance.now();
+      await request(app).post('/api/cashier/bills/generate').set('Authorization','Bearer '+cashier).send({tableSessionId}).expect(201);
+      console.log('BENCH signup/order/service/bill',JSON.stringify([signup,b-a,c-b,performance.now()-c].map(n=>+n.toFixed(2))));
+    }
+    for(const sql of ["SELECT id FROM bills WHERE table_session_id='sess_saffron_t08' AND restaurant_id='rest_saffron_ember'",
+      "SELECT id FROM payments WHERE bill_id='bill_seed_01'","SELECT id FROM service_requests WHERE table_session_id='sess_saffron_t03' AND status IN ('PENDING','ACCEPTED','IN_PROGRESS')"]){
+      const rows=await db.prepare('EXPLAIN (ANALYZE,BUFFERS) '+sql).all();
+      console.log('BENCH plan',rows[0]['QUERY PLAN'],rows.at(-1)?.['QUERY PLAN']);
+    }
+  });
+
+  it('serializes waiter release, rejects stale visits and retains history', async () => {
+    const waiter = await loginAs('waiter@saffronember.com', 'Waiter@123');
+    const second = await loginAs('waiter2@saffronember.com', 'Waiter@123');
+    const kitchen = await loginAs('kitchen@saffronember.com', 'Kitchen@123');
+    const owner = await loginAs('owner@saffronember.com', 'Owner@123');
+    const created = await request(app).post('/api/owner/tables').set('Authorization','Bearer '+owner)
+      .send({tableNumber:'T89', label:'Release fixture',capacity:2}).expect(201);
+    const id = created.body.table.id;
+    const base = '/api/public/r/saffron-ember';
+    const release = (visitId:string, token=waiter, target=id) => request(app)
+      .post('/api/waiter/tables/'+target+'/status').set('Authorization','Bearer '+token)
+      .send({status:'AVAILABLE',visitId});
+    const qr = await getTableQr('saffron-ember','T89');
+    const open = () => request(app).get(base+'/table/T89?qr='+encodeURIComponent(qr)).expect(200);
+    const entry = await open();
+    const first = entry.body.tableSession.id;
+    await release(first,kitchen).expect(403);
+    await release(first,waiter,'tbl_c_01').expect(404);
+    const socket = createSocketClient('http://127.0.0.1:'+socketServerPort, {
+      auth:{token:waiter},forceNew:true,transports:['websocket'],reconnection:false,
+    });
+    const event = (name:string) => new Promise<any>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('Missing '+name)),5000);
+      socket.once(name,data=>{ clearTimeout(timer); resolve(data); });
+    });
+    try {
+      await event('joined:staff');
+      const notice=event('table:changed');
+      const results=await Promise.all([release(first),release(first,second)]);
+      expect(results.map(r=>r.status)).toEqual([200,200]);
+      expect(await notice).toEqual({tableId:id});
+    } finally { socket.disconnect(); }
+    await release(first).expect(200);
+    await asCustomer(request(app).get(base+'/session/'+first),entry).expect(403);
+    const next=await open();
+    const visit=next.body.tableSession.id;
+    expect(visit).not.toBe(first);
+    expect((await release(first).expect(409)).body.code).toBe('VISIT_CHANGED');
+    await asCustomer(request(app).get(base+'/session/'+first),next).expect(403);
+    const service=await asCustomer(request(app).post(base+'/service-requests'),next)
+      .send({tableSessionId:visit,type:'WATER'}).expect(201);
+    expect((await release(visit).expect(409)).body.details.pendingServiceRequests).toBe(1);
+    for(const action of ['accept','complete']) await request(app)
+      .post('/api/waiter/requests/'+service.body.serviceRequest.id+'/'+action)
+      .set('Authorization','Bearer '+waiter).expect(200);
+    await release(visit).expect(200);
+    const third=await open();
+    const last=third.body.tableSession.id;
+    const state=await asCustomer(request(app).get(base+'/session/'+last),third).expect(200);
+    expect(state.body.serviceRequests).toEqual([]);
+    expect(state.body.orders).toEqual([]);
+    expect(state.body.payments).toEqual([]);
+    const [order,reset] = await Promise.all([
+      asCustomer(request(app).post(base+'/orders'),third).send({tableSessionId:last,
+        idempotencyKey:'visit-release-race',items:[{menuItemId:'item_01',quantity:1}]}),
+      release(last),
+    ]);
+    if (order.status === 201) {
+      expect(reset.status).toBe(409);
+      await asCustomer(request(app).post(base+'/orders/'+order.body.order.id+'/cancel'),third)
+        .send({tableSessionId:last}).expect(200);
+      await release(last).expect(200);
+    } else {
+      expect([403,409]).toContain(order.status);
+      expect(reset.status).toBe(200);
+    }
+    const fourth=await open();
+    const current=fourth.body.tableSession.id;
+    const [help,close]=await Promise.all([
+      asCustomer(request(app).post(base+'/service-requests'),fourth).send({tableSessionId:current,type:'WATER'}),
+      release(current),
+    ]);
+    if(help.status===201){
+      expect(close.status).toBe(409);
+      for(const action of ['accept','complete']) await request(app)
+        .post('/api/waiter/requests/'+help.body.serviceRequest.id+'/'+action)
+        .set('Authorization','Bearer '+waiter).expect(200);
+      await release(current).expect(200);
+    } else {
+      expect([403,409]).toContain(help.status);
+      expect(close.status).toBe(200);
+    }
+  });
+
+  it.skipIf(!configuredTestDatabaseUrl?.includes('127.0.0.1'))('checks PostgreSQL release blockers and rollback on synthetic fixtures', async () => {
+    const waiter=await loginAs('waiter@saffronember.com','Waiter@123');
+    const owner=await loginAs('owner@saffronember.com','Owner@123');
+    const created=await request(app).post('/api/owner/tables').set('Authorization','Bearer '+owner)
+      .send({tableNumber:'T91',label:'Payment fixture',capacity:2}).expect(201);
+    const id=created.body.table.id;
+    const release=()=>request(app).post('/api/waiter/tables/'+id+'/status')
+      .set('Authorization','Bearer '+waiter).send({status:'AVAILABLE'});
+    const rest='rest_saffron_ember';
+    const first=await openAuthorizedTable('saffron-ember','T91');
+    const visit=first.body.tableSession.id;
+    await db.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount)
+      VALUES ('life_order',?,?,?,'LIFE-1',100,0,100)`).run(rest,id,visit);
+    expect((await release().expect(409)).body.details.activeOrders).toBe(1);
+    await db.prepare("UPDATE orders SET status='SERVED' WHERE id='life_order'").run();
+    expect((await release().expect(409)).body.details.unbilledVisits).toBe(1);
+    await db.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
+      VALUES('life_bill',?,?,?,'LIFE-1',100,0,100,'UNPAID')`).run(rest,id,visit);
+    expect((await release().expect(409)).body.details.unpaidBills).toBe(1);
+    await db.prepare("UPDATE bills SET status='PARTIAL' WHERE id='life_bill'").run();
+    expect((await release().expect(409)).body.details.partialBills).toBe(1);
+    await db.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number)
+      VALUES('life_p1',?,'life_bill',50,'CASH','PAID','life_rc1'),
+            ('life_p2',?,'life_bill',50,'RAZORPAY','PENDING_ONLINE','life_rc2')`).run(rest,rest);
+    expect((await release().expect(409)).body.details.pendingVerifications).toBe(1);
+    await db.prepare("UPDATE payments SET status='PAID',verified_at=CURRENT_TIMESTAMP WHERE id='life_p2'").run();
+    await db.prepare("UPDATE bills SET status='PAID' WHERE id='life_bill'").run();
+    await db.prepare("UPDATE orders SET status='COMPLETED' WHERE id='life_order'").run();
+    await db.prepare("UPDATE table_sessions SET status='EXPIRED' WHERE id=?").run(visit);
+    await db.prepare("ALTER TABLE audit_logs ADD CONSTRAINT reject_fixture CHECK (resource_id <> '"+id.replaceAll("'","''")+"')").run();
+    try { await release().expect(500); }
+    finally { await db.prepare('ALTER TABLE audit_logs DROP CONSTRAINT reject_fixture').run(); }
+    expect((await db.prepare('SELECT status FROM table_sessions WHERE id=?').get(visit))?.status).toBe('EXPIRED');
+    await release().expect(200);
+    const again=await openAuthorizedTable('saffron-ember','T91');
+    await db.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount,status)
+      VALUES ('life_void',?,?,?,'LIFE-2',100,0,100,'CANCELLED')`).run(rest,id,again.body.tableSession.id);
+    await release().expect(200);
+    expect((await db.prepare("SELECT sum(amount) total FROM payments WHERE bill_id='life_bill'").get())?.total).toBe(100);
+    expect((await db.prepare("SELECT status FROM bills WHERE id='life_bill'").get())?.status).toBe('PAID');
+
+    const checkout=await openAuthorizedTable('saffron-ember','T91');
+    const online=checkout.body.tableSession.id;
+    await db.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
+      VALUES('web_bill',?,?,?,'LIFE-3',100,0,100,'UNPAID')`).run(rest,id,online);
+    await db.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number,razorpay_order_id)
+      VALUES('web_p',?,'web_bill',100,'RAZORPAY','PENDING_ONLINE','life_rc3','order_fixture')`).run(rest);
+    await db.prepare(`INSERT INTO service_requests(id,restaurant_id,table_id,table_session_id,type)
+      VALUES('web_sr',?,?,?,'REQUEST_BILL'),('water_sr',?,?,?,'WATER')`).run(rest,id,online,rest,id,online);
+    const key=crypto.randomBytes(32).toString('hex');
+    vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',key);
+    const hook=(amount:number)=>{
+      const payload=JSON.stringify({id:'web_fixture',event:'payment.captured',payload:{payment:{entity:{
+        id:'pay_fixture',order_id:'order_fixture',status:'captured',currency:'INR',amount,
+      }}}});
+      return request(app).post('/api/public/webhooks/razorpay').type('json')
+        .set('X-Razorpay-Signature',crypto.createHmac('sha256',key).update(payload).digest('hex')).send(payload);
+    };
+    try {
+      await hook(50).expect(500);
+      const [payment,blocked]=await Promise.all([hook(10000),release()]);
+      expect(payment.status).toBe(200);
+      expect(blocked.status).toBe(409);
+      expect((await hook(10000)).body.duplicate).toBe(true);
+      expect((await release()).body.details.pendingServiceRequests).toBe(1);
+      expect((await db.prepare("SELECT status FROM service_requests WHERE id='web_sr'").get())?.status).toBe('COMPLETED');
+      for(const action of ['accept','complete']) await request(app)
+        .post('/api/waiter/requests/water_sr/'+action).set('Authorization','Bearer '+waiter).expect(200);
+      await release().expect(200);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('rolls back a PostgreSQL transaction when the callback fails', async () => {
     const slug = `rollback-${Date.now()}`;
     await expect(
@@ -276,6 +527,21 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${first.body.token}`);
     expect(revokedAccess.status).toBe(401);
+  });
+
+  it('keeps overlapping transaction reads bound to their captured signed tenant', async () => {
+    let closed!: Database;
+    await withTransaction(async (tx) => {
+      closed = tx;
+      const read = (tenant: string) => withDatabaseTenant(tenant, () =>
+        tx.prepare(`SELECT current_setting('app.tenant_id') AS tenant,
+                           easydine_private.context_valid() AS valid`).get());
+      const tenants = ['rest_saffron_ember', 'rest_saffron_ember', 'rest_coastal_spice', 'rest_saffron_ember'];
+      expect(await Promise.all(tenants.map(read))).toEqual(tenants.map(tenant => ({ tenant, valid: true })));
+      await withDatabaseTenant(tenants[0], () => tx.query("SELECT set_config('app.tenant_id', '', true)"));
+      expect(await read(tenants[0])).toEqual({ tenant: tenants[0], valid: true });
+    });
+    await expect(closed.query('SELECT 1')).rejects.toThrow('Transaction is closed');
   });
 
   it('1. Customer QR ordering calculates totals server-side and deduplicates via idempotencyKey', async () => {
@@ -417,7 +683,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       request(app)
         .post(`/api/cashier/bills/${billId}/pay`)
         .set('Authorization', `Bearer ${cashierToken}`)
-        .send({ method: 'UPI' });
+        .send({ method: 'UPI', confirmed:true, expectedOutstanding:disc.body.bill.total_amount });
     const simulatedOnlinePayment = await request(app)
       .post(`/api/cashier/bills/${billId}/pay`)
       .set('Authorization', `Bearer ${cashierToken}`)
@@ -590,7 +856,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
 
   it('9. Owner registration, 7-step onboarding settings, categories CRUD, custom staff sections & staff invitation acceptance', async () => {
     // 1. Register new restaurant owner
-    const reg = await request(app).post('/api/auth/register-restaurant').send({
+    const registration = {
       restaurantName: 'Royal Thali House',
       slug: 'royal-thali-house',
       ownerName: 'Kiran Patel',
@@ -601,8 +867,10 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       restaurantType: 'GUJARATI_THALI',
       foodCategory: 'Gujarati',
       vegetarianConfirmed: true,
-    });
+    };
+    const reg = await request(app).post('/api/auth/register-restaurant').send(registration);
     expect(reg.status).toBe(202);
+    await request(app).post('/api/auth/register-restaurant').send(registration).expect(202);
     const verificationEmail = getTestEmailOutbox().find((email) => email.to === 'kiran@royalthali.com');
     expect(verificationEmail).toBeTruthy();
     const verificationToken = new URL(verificationEmail!.text.match(/https?:\/\/\S+/)![0]).searchParams.get('token');
@@ -724,6 +992,12 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       password: changedPassword,
     });
     expect(reusedReset.status).toBe(400);
+    await request(app).post('/api/auth/password/forgot').send({ email: 'kiran@royalthali.com' }).expect(202);
+    const nextReset = getTestEmailOutbox().filter((mail) =>
+      mail.to === 'kiran@royalthali.com' && mail.subject.toLowerCase().includes('reset')
+    ).at(-1);
+    expect(nextReset?.text).toContain('/reset-password?token=');
+    expect(nextReset?.text).not.toContain(resetToken!);
     const expiredResetToken = crypto.randomBytes(32).toString('base64url');
     await db.prepare(`
       INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
@@ -1002,6 +1276,11 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
 
     const previewSaffron = await request(app).get('/api/public/r/saffron-ember/menu');
     expect(previewSaffron.status).toBe(200);
+    expect(previewSaffron.body.reviews.length).toBeLessThanOrEqual(10);
+    expect(previewSaffron.body.tablesList.length).toBeGreaterThan(0);
+    for (const table of previewSaffron.body.tablesList) {
+      expect(Object.keys(table).sort()).toEqual(['capacity', 'label', 'status', 'table_number']);
+    }
     expect(previewSaffron.body.menuItems.some((m: any) => m.id === 'item_legacy_nv')).toBe(false);
 
     const t4 = await openAuthorizedTable('saffron-ember', 'T04');
@@ -1183,12 +1462,20 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     await request(app).patch(`/api/owner/tables/${tableId}`).set(ownerHeader)
       .send({ status: 'AVAILABLE' }).expect(409);
     await request(app).post(`/api/cashier/bills/${bill.id}/pay`).set(cashierHeader)
-      .send({ method: 'CASH' }).expect(200);
+      .send({ method: 'CASH' }).expect(400);
+    const collect=(method:string,expectedOutstanding:number,amount?:number)=>request(app)
+      .post('/api/cashier/bills/'+bill.id+'/pay').set(cashierHeader)
+      .send({method,confirmed:true,expectedOutstanding,amount});
+    await collect('CASH',bill.total_amount,Number((bill.total_amount-0.01).toFixed(2))).expect(200);
+    await collect('CASH',bill.total_amount).expect(409);
+    await collect('CARD',0.01).expect(200);
 
     await asCustomer(request(app).post('/api/public/r/saffron-ember/bill/receipt-email'), winner)
       .send({ tableSessionId: sessionId, billId: bill.id, email: 'operations-fixture@example.test' }).expect(202);
-    await request(app).patch(`/api/owner/tables/${tableId}`).set(ownerHeader)
-      .send({ status: 'AVAILABLE' }).expect(200);
+    const floor = await request(app).get('/api/waiter/overview').set('Authorization','Bearer '+waiter);
+    expect(floor.body.tables.find((t:any)=>t.id===tableId).status).toBe('CLEANING');
+    await request(app).post(`/api/waiter/tables/${tableId}/status`).set('Authorization','Bearer '+waiter)
+      .send({status:'AVAILABLE',visitId:sessionId}).expect(200);
     await asCustomer(request(app).post(ordersUrl), winner).send(orderBody('task8-reset')).expect(403);
     const stock = await db.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_last_stock');
     expect(stock?.stock_qty).toBe(0);
@@ -1220,6 +1507,22 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       await expect(select()).resolves.toEqual([]);
       await expect(withDatabaseTenant('rest_saffron_ember', select)).resolves.toEqual([{ status: 'CONSUMED' }]);
       await expect(withDatabaseTenant('rest_coastal_spice', select)).resolves.toEqual([]);
+      await ownerDb.query(`GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA "${testSchema}" TO "${role}"`);
+      await ownerDb.query(`INSERT INTO payments(id, restaurant_id, bill_id, amount, method, status, receipt_number, razorpay_payment_id)
+        VALUES('rls_refund','rest_saffron_ember','bill_hist_01',5,'RAZORPAY','PAID','rls_refund','pay_restricted')`);
+      const reference='pay_restricted';
+      expect((await restricted.prepare('SELECT easydine_payment_tenant(?, false) AS tenant').get(reference))?.tenant).toBeNull();
+      const key=crypto.randomBytes(32).toString('hex');
+      vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',key);
+      setDbForTest(restricted);
+      try {
+        const payload=JSON.stringify({id:'restricted-refund',event:'payment.refunded',payload:{
+          payment:{entity:{id:reference,amount_refunded:100}},
+        }});
+        await request(app).post('/api/public/webhooks/razorpay').type('json')
+          .set('X-Razorpay-Signature',crypto.createHmac('sha256',key).update(payload).digest('hex')).send(payload).expect(200);
+        expect((await ownerDb.query("SELECT refund_amount FROM payments WHERE id='rls_refund'")).rows[0]?.refund_amount).toBe(1);
+      } finally { setDbForTest(db); vi.unstubAllEnvs(); }
     } finally {
       await restricted.close();
       await ownerDb.query(`DROP OWNED BY "${role}"`);
@@ -1228,6 +1531,57 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     }
   });
 
+
+  it('cashier verifies a pending checkout, rejects cash and reconciles one captured payment', async () => {
+    const auth={Authorization:'Bearer '+await loginAs('cashier@saffronember.com','Cashier@123')};
+    const owner={Authorization:'Bearer '+await loginAs('owner@saffronember.com','Owner@123')};
+    await request(app).post('/api/owner/tables').set(owner).send({tableNumber:'T92'}).expect(201);
+    const guest=await openAuthorizedTable('saffron-ember','T92');
+    const tableSessionId=guest.body.tableSession.id;
+    await asCustomer(request(app).post('/api/public/r/saffron-ember/orders'),guest)
+      .send({tableSessionId,idempotencyKey:'cashier-provider-test',items:[{menuItemId:'item_01',quantity:1}]}).expect(201);
+    const bill=(await request(app).post('/api/cashier/bills/generate').set(auth).send({tableSessionId}).expect(201)).body.bill;
+    const root='/api/cashier/bills/'+bill.id;
+    const amount=Math.round(bill.total_amount*100);
+    const order='order_cashier_test';
+    const pay=(method:string)=>request(app).post(root+'/pay').set(auth).send({method,confirmed:true,expectedOutstanding:bill.total_amount});
+    const check=()=>request(app).post(root+'/reconcile').set(auth);
+    const checkout=()=>request(app).post(root+'/checkout').set(auth).send({expectedOutstanding:bill.total_amount});
+    let status='created';
+    const provider=vi.fn(async (url:string)=>{
+      const captured=status==='captured';
+      if(status==='offline') throw new Error('test outage');
+      if(url.endsWith('/payments')) return Response.json({items:[{id:'pay_cashier_test',order_id:order,amount,amount_refunded:0,currency:'INR',status}]});
+      return Response.json({id:order,amount,currency:'INR',status:captured?'paid':'attempted',amount_due:captured?0:amount,amount_paid:captured?amount:0});
+    });
+    vi.stubEnv('PAYMENT_MODE','test');
+    vi.stubEnv('RAZORPAY_KEY_ID','rzp_test_fixture');
+    vi.stubEnv('RAZORPAY_KEY_SECRET','fixture-only');
+    vi.stubGlobal('fetch',provider);
+    try {
+      await checkout().expect(200);
+      await checkout().expect(200);
+      expect(provider).toHaveBeenCalledTimes(1);
+      const overview=await request(app).get('/api/cashier/overview').set(auth).expect(200);
+      expect(overview.body.bills.find((b:any)=>b.id===bill.id).settlement).toMatchObject({
+        status:'PENDING_ONLINE',outstanding:bill.total_amount,paid:0,canCollect:false,
+      });
+      for(const state of ['created','failed','authorized','offline']){
+        status=state;
+        const response=await check().expect(state==='offline'?502:200);
+        expect(response.body.settled).not.toBe(true);
+        await pay('CASH').expect(409);
+      }
+      status='captured';
+      const results=await Promise.all([check(),check()]);
+      expect(results.map(r=>r.status).sort()).toEqual([200,409]);
+      const paid=await request(app).get('/api/cashier/overview').set(auth).expect(200);
+      const updated=paid.body.bills.find((b:any)=>b.id===bill.id);
+      expect(updated.settlement).toMatchObject({status:'PAID',paid:bill.total_amount,outstanding:0,canCollect:false});
+      expect(updated.payments).toHaveLength(1);
+      await pay('CARD').expect(400);
+    } finally { vi.unstubAllGlobals();vi.unstubAllEnvs(); }
+  });
 
   it('19. Concurrent online checkout and refund requests use a single mocked provider operation', async () => {
     const owner = await loginAs('owner@saffronember.com', 'Owner@123');
@@ -1266,21 +1620,27 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     vi.stubGlobal('fetch', provider);
     try {
       const payUrl = '/api/public/r/saffron-ember/bill/pay';
+      const floorReason = async (route:string) => {
+        const response=await request(app).get('/api/waiter/'+route).set('Authorization','Bearer '+owner).expect(200);
+        return response.body.tables.find((row:any)=>row.table_number==='T90').releaseReason;
+      };
       const checkoutBody = { tableSessionId, billId: bill.id, method: 'RAZORPAY' };
       const checkouts = await Promise.all([0, 1].map(() =>
         asCustomer(request(app).post(payUrl), entry).send(checkoutBody)));
       expect(checkouts.map((result) => result.status)).toEqual([200, 200]);
       expect(checkouts.map((result) => result.body.razorpayOrderId)).toEqual([orderId, orderId]);
+      expect(await floorReason('overview')).toMatch(/kitchen.*online payment/);
       expect(provider).toHaveBeenCalledTimes(1);
 
       await request(app).post(`/api/cashier/bills/${bill.id}/pay`)
-        .set('Authorization', `Bearer ${cashier}`).send({ method: 'CASH' }).expect(409);
+        .set('Authorization', `Bearer ${cashier}`).send({ method: 'CASH',confirmed:true,expectedOutstanding:bill.total_amount }).expect(409);
       const sig = crypto.createHmac('sha256', key).update(orderId + '|' + paymentId).digest('hex');
       await asCustomer(request(app).post(payUrl), entry).send({
         ...checkoutBody, razorpayOrderId: orderId, razorpayPaymentId: paymentId, razorpaySignature: sig,
       }).expect(200);
       const current = await db.prepare('SELECT status FROM orders WHERE id = ?').get(placed.body.order.id);
       expect(current?.status).toBe('PENDING');
+      expect(await floorReason('tables')).toBe('Finish and serve the active kitchen orders.');
 
       const refunds = await Promise.all([0, 1].map(() => request(app)
         .post(`/api/cashier/bills/${bill.id}/refund`).set('Authorization', `Bearer ${cashier}`)

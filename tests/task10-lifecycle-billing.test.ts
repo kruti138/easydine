@@ -255,7 +255,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     expect(Math.round(splitSum * 100) / 100).toBe(357);
 
     await request(app).post(`/api/cashier/bills/${bill.id}/pay`).set('Authorization', `Bearer ${staffTokens.CASHIER}`).send({
-      method: 'CASH',
+      method: 'CASH', confirmed:true, expectedOutstanding:bill.total_amount,
     }).expect(200);
 
     // 11. Verify inventory consumed (1000 - 200 = 800)

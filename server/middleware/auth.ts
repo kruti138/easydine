@@ -93,8 +93,10 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
   setDatabaseAuthLookup(true);
   const db = getDb();
   const dbUser = await db
-    .prepare('SELECT id, restaurant_id, name, email, role, kitchen_station_id, is_active FROM users WHERE id = ?')
-    .get(decoded.userId) as
+    .prepare(`SELECT u.id, u.restaurant_id, u.name, u.email, u.role, u.kitchen_station_id, u.is_active
+              FROM users u JOIN auth_sessions s ON s.user_id = u.id
+              WHERE u.id = ? AND s.id = ? AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP`)
+    .get(decoded.userId, decoded.sessionId) as
     | {
         id: string;
         restaurant_id: string | null;
@@ -106,14 +108,7 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
       }
     | undefined;
 
-  const activeSession = await db
-    .prepare(
-      `SELECT id FROM auth_sessions
-       WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP`
-    )
-    .get(decoded.sessionId, decoded.userId);
-
-  if (!dbUser || dbUser.is_active !== 1 || !activeSession) {
+  if (!dbUser || dbUser.is_active !== 1) {
     logDeniedAccess(req, undefined, 'REVOKED_OR_INACTIVE_SESSION');
     res.status(401).json({ error: 'Account inactive or not found' });
     return;
@@ -258,9 +253,9 @@ export async function recordAuditLog(params: {
   resourceId?: string;
   details?: Record<string, unknown>;
   ipAddress?: string;
-}): Promise<void> {
+}, transaction?: ReturnType<typeof getDb>): Promise<void> {
   try {
-    const db = getDb();
+    const db = transaction ?? getDb();
     await db.prepare(`
       INSERT INTO audit_logs (id, restaurant_id, user_id, actor_email, action, resource, resource_id, details_json, ip_address)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -275,7 +270,8 @@ export async function recordAuditLog(params: {
       JSON.stringify(params.details ?? {}),
       params.ipAddress ?? ''
     );
-  } catch {
+  } catch (error) {
+    if (transaction) throw error;
     // Non-blocking audit logging
   }
 }

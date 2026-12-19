@@ -1,5 +1,32 @@
+import { timed } from '../lib/timing.ts';
 import crypto from 'crypto';
 import https from 'node:https';
+
+// A failed payment is not a closed order. The same checkout can be retried.
+export async function inspectRazorpayOrder(id:string, expected:number) {
+  if (!/^order_[a-zA-Z0-9_]+$/.test(id)) throw new Error('Missing provider order');
+  const path = '/v1/orders/'+encodeURIComponent(id);
+  type Attempt = { id:string; order_id:string; status:string; currency:string; amount:number; amount_refunded:number };
+  const [order,list] = await Promise.all([
+    razorpayRequest<RazorpayOrder & {amount_due:number;amount_paid:number}>(path,{errorMessage:'Order lookup failed'}),
+    razorpayRequest<{items:Attempt[]}>(path+'/payments',{errorMessage:'Payment lookup failed'}),
+  ]);
+  if(order.id!==id || order.currency!=='INR' || order.amount!==expected || !Array.isArray(list.items) ||
+    list.items.some(p=>p.order_id!==id || p.currency!=='INR')) throw new Error('Provider reference mismatch');
+  const captured=list.items.filter(p=>p.status==='captured');
+  const payment=captured[0];
+  if(order.status==='paid' && order.amount_due===0 && order.amount_paid===expected &&
+    captured.length===1 && payment.amount===expected && payment.amount_refunded===0 &&
+    /^pay_[a-zA-Z0-9_]+$/.test(payment.id) && list.items.every(p=>p===payment || p.status==='failed')) {
+    return { paymentId:payment.id, message:'Razorpay capture verified.' };
+  }
+  if (order.status==='paid' || captured.length || order.amount_paid ||
+      list.items.some(p=>p.status==='refunded')) throw new Error('Payment requires review');
+  const message=list.items.some(p=>p.status==='authorized') ? 'Payment authorized. Await capture or reversal.'
+    : list.items.length && list.items.every(p=>p.status==='failed') ? 'Payment failed, but the order can still be retried.'
+    : 'Razorpay checkout is still open. Complete the original checkout or contact payment support.';
+  return { message };
+}
 
 export interface RazorpayOrder {
   id: string;
@@ -24,7 +51,11 @@ function authorizationHeader(keyId: string, keySecret: string): string {
   return `Basic ${Buffer.from(`${keyId}:${keySecret}`, 'utf8').toString('base64')}`;
 }
 
-async function razorpayRequest<T>(
+function razorpayRequest<T>(path:string, options: Parameters<typeof sendRazorpayRequest>[1]) {
+  return timed('gateway', () => sendRazorpayRequest<T>(path, options));
+}
+
+async function sendRazorpayRequest<T>(
   path: string,
   options: { method?: 'GET' | 'POST'; body?: Record<string, unknown>; errorMessage: string }
 ): Promise<T> {

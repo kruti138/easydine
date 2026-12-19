@@ -1,3 +1,4 @@
+import { publishTableChange } from '../services/socket.ts';
 import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
 import { groupRowsBy } from '../db/group-rows.ts';
 import crypto from 'crypto';
@@ -1038,6 +1039,7 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     return;
   }
   const b = input.data;
+  let revoked: Awaited<ReturnType<typeof closeTableSessions>> = [];
   const changed = await withTransaction(async (tx) => {
     await lockTableSession(tx, restaurantId, req.params.tableId);
     if (b.assignedWaiterId && !await tx.prepare(`
@@ -1045,7 +1047,7 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     `).get(b.assignedWaiterId, restaurantId)) return false;
     if (b.status) {
       if (await hasUnresolvedTableWork(tx, restaurantId, req.params.tableId)) return false;
-      await closeTableSessions(tx, restaurantId, req.params.tableId);
+      revoked = await closeTableSessions(tx, restaurantId, req.params.tableId);
     }
     const result = await tx.prepare(`
       UPDATE tables SET label = COALESCE(?, label), capacity = COALESCE(?, capacity),
@@ -1060,16 +1062,18 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     res.status(409).json({ error: 'Table changes conflict with an active workflow or an invalid waiter assignment' });
     return;
   }
-  res.json({ table: await db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.tableId) });
+  publishTableChange(restaurantId, String(req.params.tableId), revoked);
+  res.json({ table: await db.prepare('SELECT * FROM tables WHERE id = ? AND restaurant_id = ?').get(req.params.tableId, restaurantId) });
 });
 
 router.delete('/tables/:tableId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
+  let revoked: Awaited<ReturnType<typeof closeTableSessions>> = [];
   const deactivated = await withTransaction(async (tx) => {
     await lockTableSession(tx, restaurantId, req.params.tableId);
     if (await hasUnresolvedTableWork(tx, restaurantId, req.params.tableId)) return false;
-    await closeTableSessions(tx, restaurantId, req.params.tableId);
+    revoked = await closeTableSessions(tx, restaurantId, req.params.tableId);
     return (await tx.prepare("UPDATE tables SET status = 'INACTIVE' WHERE id = ? AND restaurant_id = ?")
       .run(req.params.tableId, restaurantId)).changes === 1;
   });
@@ -1077,6 +1081,7 @@ router.delete('/tables/:tableId', async (req: AuthedRequest, res) => {
     res.status(409).json({ error: 'Table was not found or has unresolved operational activity' });
     return;
   }
+  publishTableChange(restaurantId, String(req.params.tableId), revoked);
   res.json({ deleted: true, deactivated: true });
 });
 

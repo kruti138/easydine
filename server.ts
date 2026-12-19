@@ -68,13 +68,16 @@ export function createApp() {
     store: createDistributedRateLimitStore('login'),
     passOnStoreError: false,
   });
+  const { production, appUrl } = getSecurityConfig();
+  const localDev = !production && process.env.NODE_ENV !== 'test'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(appUrl.hostname);
   const createRecoveryLimiter = (storePrefix: string) => rateLimit({
-    windowMs: 15 * 60 * 1000,
+    windowMs: localDev ? 60_000 : 15 * 60 * 1000,
     max: 5,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Unable to process this request. Try again later.' },
-    store: createDistributedRateLimitStore(storePrefix),
+    store: createDistributedRateLimitStore(localDev ? 'local-' + storePrefix : storePrefix),
     passOnStoreError: false,
   });
   const mfaLimiter = rateLimit({
@@ -106,11 +109,12 @@ export function createApp() {
     passOnStoreError: false,
   });
   const enrollmentLimiter = rateLimit({
-    windowMs: 60 * 60 * 1000,
+    windowMs: localDev ? 60_000 : 60 * 60 * 1000,
     max: 5,
     standardHeaders: true,
     legacyHeaders: false,
-    store: createDistributedRateLimitStore('enrollment'),
+    message: { error: 'Too many registration attempts. Please wait before trying again.' },
+    store: createDistributedRateLimitStore(localDev ? 'local-enrollment' : 'enrollment'),
     passOnStoreError: false,
   });
   app.use('/api', (_req, res, next) => {

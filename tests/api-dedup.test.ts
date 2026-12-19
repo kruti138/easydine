@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch, setAuthToken } from '../src/lib/api.ts';
 
+  it('preserves actionable release conflicts without a retry', async () => {
+    const conflict={code:'TABLE_HAS_UNRESOLVED_ITEMS',error:'Finish service.',details:{activeOrders:1}};
+    const fetchMock=vi.fn(async()=>new Response(JSON.stringify(conflict),{status:409,headers:{'content-type':'application/json'}}));
+    vi.stubGlobal('fetch',fetchMock);
+    vi.stubGlobal('document',{cookie:''});
+    await expect(apiFetch('/api/waiter/tables/example/status',{method:'POST'}))
+      .rejects.toMatchObject({status:409,message:conflict.error,details:conflict.details,code:conflict.code});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
 describe('API request deduplication', () => {
   afterEach(() => {
     vi.unstubAllGlobals();

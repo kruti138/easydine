@@ -20,6 +20,17 @@ import { resolveCustomerSessionToken } from './customer-session.ts';
 import { sha256 } from '../lib/secure-tokens.ts';
 import { getRedisClient, verifyRedisPubSub } from './redis.ts';
 
+export function publishTableChange(restaurantId: string, tableId: string,
+  revoked: { id: string; table_session_id: string }[] = []) {
+  const io = getIO();
+  if (!io) return;
+  const rooms = ['waiter','cashier','owner','kitchen'].map(role => `restaurant:${restaurantId}:${role}`);
+  io.to(rooms).emit('table:changed', { tableId });
+  for (const customer of revoked) {
+    io.to('customer:' + customer.id).emit('session:closed', { tableSessionId: customer.table_session_id });
+  }
+}
+
 let ioInstance: SocketIOServer | null = null;
 let socketRedisClients: Redis[] = [];
 

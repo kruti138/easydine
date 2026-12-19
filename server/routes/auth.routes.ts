@@ -2,7 +2,7 @@ import { getSecurityConfig } from '../config/security.ts';
 import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { getDb, withTransaction } from '../db/database.ts';
+import { getDb, withTransaction, type Database } from '../db/database.ts';
 import { generateTablePin, isEligibleVegetarianRestaurantType } from '../lib/vegetarian.ts';
 import {
   authenticate,
@@ -95,15 +95,22 @@ async function createMfaChallenge(userId: string, purpose: 'LOGIN' | 'ENROLL'): 
 
 async function queueAccountLink(
   userId: string, email: string, restaurantId: string | null, purpose: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET',
+  transaction?: Database,
 ): Promise<void> {
   const token = randomToken();
   const verification = purpose === 'EMAIL_VERIFICATION';
   const minutes = verification ? 1440 : 30;
   const url = new URL(verification ? '/verify-email' : '/reset-password', getSecurityConfig().appUrl);
   url.searchParams.set('token', token);
-  await withTransaction(async (db) => {
+  const enqueue = async (db: Database) => {
+    // A completed reset must not suppress a new request in the same time window.
+    const lastReset = verification ? undefined : await db.prepare(`
+      SELECT id FROM auth_one_time_tokens
+      WHERE user_id = ? AND purpose = 'PASSWORD_RESET' AND consumed_at IS NOT NULL
+      ORDER BY consumed_at DESC, id DESC LIMIT 1
+    `).get<{ id: string }>(userId);
     const queued = await enqueueSecurityEmail({
-      dedupKey: `${purpose}:${userId}:${Math.floor(Date.now() / 900000)}`,
+      dedupKey: `${purpose}:${userId}:${Math.floor(Date.now() / (verification ? 60_000 : 900_000))}` + (lastReset ? ':' + lastReset.id : ''),
       restaurantId,
       to: email,
       subject: verification ? 'Verify your EasyDine email' : 'Reset your EasyDine password',
@@ -118,7 +125,9 @@ async function queueAccountLink(
       INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + (?::int * INTERVAL '1 minute'))
     `).run('aot_' + crypto.randomBytes(12).toString('hex'), userId, sha256(token), purpose, minutes);
-  });
+  };
+  if (transaction) await enqueue(transaction);
+  else await withTransaction(enqueue);
 }
 
 async function createVerificationToken(userId: string, email: string, restaurantId: string | null = null) {
@@ -153,16 +162,15 @@ router.post('/login', async (req, res) => {
   const db = getDb();
   const identifierHash = sha256(parsed.data.email);
   const ipHash = sha256(req.ip || 'unknown');
-  const attempt = await db
-    .prepare('SELECT locked_until FROM auth_login_attempts WHERE identifier_hash = ? AND ip_hash = ?')
-    .get(identifierHash, ipHash) as { locked_until: string | null } | undefined;
   const user = await db
     .prepare(
       `SELECT id, restaurant_id, name, email, phone, password_hash, role, kitchen_station_id,
-              is_active, preferences_json, email_verified, failed_login_attempts, locked_until
+              is_active, preferences_json, email_verified, failed_login_attempts, locked_until,
+              (SELECT locked_until FROM auth_login_attempts
+               WHERE identifier_hash = ? AND ip_hash = ?) AS attempt_locked_until
        FROM users WHERE lower(email) = lower(?)`
     )
-    .get(parsed.data.email) as
+    .get(identifierHash, ipHash, parsed.data.email) as
     | {
         id: string;
         restaurant_id: string | null;
@@ -176,12 +184,13 @@ router.post('/login', async (req, res) => {
         preferences_json: string;
         email_verified: number;
         failed_login_attempts: number;
+        attempt_locked_until: string | null;
         locked_until: string | null;
       }
     | undefined;
 
   const locked =
-    Boolean(attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) ||
+    Boolean(user?.attempt_locked_until && new Date(user.attempt_locked_until).getTime() > Date.now()) ||
     Boolean(user?.locked_until && new Date(user.locked_until).getTime() > Date.now());
   const passwordMatches = await verifyPassword(
     parsed.data.password,
@@ -229,23 +238,34 @@ router.post('/login', async (req, res) => {
     return;
   }
 
-  await db.prepare('DELETE FROM auth_login_attempts WHERE identifier_hash = ? AND ip_hash = ?')
-    .run(identifierHash, ipHash);
-  await db.prepare('UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(user.id);
-
   if (await needsPasswordRehash(user.password_hash)) {
     await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
       .run(await hashPassword(parsed.data.password), user.id);
   }
 
-  let restaurant: Record<string, unknown> | null = null;
-  if (user.restaurant_id) {
-    const rest = await db
-      .prepare(
-        'SELECT id, slug, name, logo_url, restaurant_type, currency_symbol, primary_color, is_active, subscription_status, onboarding_completed, onboarding_step FROM restaurants WHERE id = ?'
-      )
-      .get(user.restaurant_id) as Record<string, unknown> | undefined;
-    if (rest && rest.is_active !== 1) {
+  // Use one post-password snapshot. Only the MFA flag is needed to choose the challenge.
+  const state = await db.prepare(`
+    WITH restaurant AS (
+      SELECT id, slug, name, logo_url, restaurant_type, currency_symbol, primary_color,
+             is_active, subscription_status, onboarding_completed, onboarding_step
+      FROM restaurants WHERE id = ?
+    ), cleared AS (
+      DELETE FROM auth_login_attempts WHERE identifier_hash = ? AND ip_hash = ?
+    )
+    UPDATE users u SET failed_login_attempts = 0, locked_until = NULL,
+      last_login_at = CASE WHEN EXISTS (SELECT 1 FROM restaurant WHERE is_active <> 1)
+                           THEN u.last_login_at ELSE CURRENT_TIMESTAMP::text END
+    WHERE u.id = ? AND u.is_active = 1 AND u.email_verified = 1
+      AND u.restaurant_id IS NOT DISTINCT FROM ? AND u.role = ?
+    RETURNING (SELECT row_to_json(r) FROM restaurant r) AS restaurant,
+              EXISTS (SELECT 1 FROM user_mfa WHERE user_id = u.id AND enabled_at IS NOT NULL) AS mfa_enabled
+  `).get(user.restaurant_id, identifierHash, ipHash, user.id, user.restaurant_id, user.role);
+  if (!state) {
+    res.status(401).json({ error: 'Invalid email or password' });
+    return;
+  }
+  const restaurant = state.restaurant;
+  if (user.restaurant_id && restaurant?.is_active !== 1) {
       await recordSecurityEvent({
         restaurantId: user.restaurant_id,
         userId: user.id,
@@ -257,15 +277,9 @@ router.post('/login', async (req, res) => {
       });
       res.status(401).json({ error: 'Invalid email or password' });
       return;
-    }
-    restaurant = rest ?? null;
   }
 
-  await db.prepare("UPDATE users SET last_login_at = CURRENT_TIMESTAMP::text WHERE id = ?").run(user.id);
-
-  const mfa = await db.prepare('SELECT enabled_at, secret_encrypted FROM user_mfa WHERE user_id = ?')
-    .get(user.id) as { enabled_at: string | null; secret_encrypted: string } | undefined;
-  if (privilegedRoles.includes(user.role) && !mfa?.enabled_at) {
+  if (privilegedRoles.includes(user.role) && !state.mfa_enabled) {
     const challengeToken = await createMfaChallenge(user.id, 'ENROLL');
     res.json({
       mfaSetupRequired: true,
@@ -274,7 +288,7 @@ router.post('/login', async (req, res) => {
     });
     return;
   }
-  if (mfa?.enabled_at) {
+  if (state.mfa_enabled) {
     const challengeToken = await createMfaChallenge(user.id, 'LOGIN');
     res.json({
       mfaRequired: true,
@@ -286,7 +300,7 @@ router.post('/login', async (req, res) => {
 
   const authUser = toAuthenticatedUser(user);
   const sessionTokens = await createAuthSession(authUser, req, res);
-  await recordAuditLog({
+  await Promise.all([recordAuditLog({
     restaurantId: user.restaurant_id,
     userId: user.id,
     actorEmail: user.email,
@@ -294,15 +308,14 @@ router.post('/login', async (req, res) => {
     resource: 'USER',
     resourceId: user.id,
     ipAddress: req.ip,
-  });
-  await recordSecurityEvent({
+  }), recordSecurityEvent({
     restaurantId: user.restaurant_id,
     userId: user.id,
     eventType: 'LOGIN',
     outcome: 'SUCCESS',
     requestId: String(res.locals.requestId || ''),
     ipAddress: req.ip,
-  });
+  })]);
   res.json({
     token: sessionTokens.token,
     csrfToken: sessionTokens.csrfToken,
@@ -433,14 +446,18 @@ router.post('/password/forgot', async (req, res) => {
     const user = await getDb().prepare('SELECT id, email, restaurant_id FROM users WHERE lower(email) = lower(?)')
       .get(parsed.data.email) as { id: string; email: string; restaurant_id: string | null } | undefined;
     if (user) {
-      await queueAccountLink(user.id, user.email, user.restaurant_id, 'PASSWORD_RESET').catch(() => {
+      let queued = true;
+      try {
+        await queueAccountLink(user.id, user.email, user.restaurant_id, 'PASSWORD_RESET');
+      } catch {
+        queued = false;
         console.error('Unable to enqueue password reset');
-      });
+      }
       await recordSecurityEvent({
         restaurantId: user.restaurant_id ?? null,
         userId: user.id,
         eventType: 'PASSWORD_RESET_REQUESTED',
-        outcome: 'SUCCESS',
+        outcome: queued ? 'SUCCESS' : 'FAILURE',
         requestId: String(res.locals.requestId || ''),
         ipAddress: req.ip,
       });
@@ -734,8 +751,17 @@ router.post('/register-restaurant', async (req, res) => {
   }
 
   const db = getDb();
-  const existsSlug = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(parsed.data.slug);
+  const existsSlug = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get<{ id: string }>(parsed.data.slug);
   if (existsSlug) {
+    const pendingOwner = await db.prepare(`
+      SELECT id, email FROM users WHERE restaurant_id = ? AND role = 'OWNER'
+        AND lower(email) = lower(?) AND email_verified = 0
+    `).get<{ id: string; email: string }>(existsSlug.id, parsed.data.email);
+    if (pendingOwner) {
+      await createVerificationToken(pendingOwner.id, pendingOwner.email, existsSlug.id);
+      res.status(202).json({ verificationRequired: true });
+      return;
+    }
     res.status(409).json({ error: 'Restaurant URL slug is already taken' });
     return;
   }
@@ -745,7 +771,7 @@ router.post('/register-restaurant', async (req, res) => {
     return;
   }
 
-  const plan = await db.prepare('SELECT * FROM plans WHERE code = ?').get(parsed.data.planCode) as
+  const plan = await db.prepare('SELECT id,monthly_price,trial_days FROM plans WHERE code = ?').get(parsed.data.planCode) as
     | { id: string; monthly_price: number; trial_days: number }
     | undefined;
   if (!plan) {
@@ -807,37 +833,24 @@ router.post('/register-restaurant', async (req, res) => {
       ['Waiter', 'WAITER', 'Floor service & table requests', 3],
       ['Kitchen', 'KITCHEN_STAFF', 'Chefs & kitchen prep stations', 4],
     ];
-    for (const [secName, mappedRole, secDesc, sortOrd] of defaultSections) {
-      await txDb
-        .prepare(
-          'INSERT INTO staff_sections (id, restaurant_id, name, mapped_role, description, is_default, sort_order) VALUES (?, ?, ?, ?, ?, 1, ?)'
-        )
-        .run(`sec_${crypto.randomBytes(5).toString('hex')}`, restId, secName, mappedRole, secDesc, sortOrd);
-    }
+    await txDb.prepare(`
+      INSERT INTO staff_sections (id, restaurant_id, name, mapped_role, description, is_default, sort_order)
+      VALUES ${defaultSections.map(() => '(?,?,?,?,?,1,?)').join(',')}
+    `).run(...defaultSections.flatMap(([name, role, description, sort]) =>
+      ['sec_' + crypto.randomBytes(5).toString('hex'), restId, name, role, description, sort]));
 
     await txDb.prepare('INSERT INTO floors (id, restaurant_id, name, sort_order) VALUES (?, ?, ?, 1)').run(floorId, restId, 'Main Dining');
     await txDb.prepare("INSERT INTO kitchen_stations (id, restaurant_id, name, code, sort_order) VALUES (?, ?, 'Main Kitchen', 'MAIN', 1)").run(stationId, restId);
     await txDb.prepare("INSERT INTO categories (id, restaurant_id, name, sort_order, dietary_type) VALUES (?, ?, 'Popular Plates', 1, 'VEGETARIAN')").run(catId, restId);
 
-    for (let i = 1; i <= 4; i++) {
-      const tNum = `T0${i}`;
-      const pin = generateTablePin();
-      await txDb
-        .prepare(
-          `INSERT INTO tables
-             (id, restaurant_id, floor_id, table_number, label, capacity, qr_token, dining_pin, dining_pin_hash)
-           VALUES (?, ?, ?, ?, ?, 4, ?, '', ?)`
-        )
-        .run(
-          `tbl_${crypto.randomBytes(5).toString('hex')}`,
-          restId,
-          floorId,
-          tNum,
-          `Table ${i}`,
-          `qr_${randomToken()}`,
-          hashTablePin(pin)
-        );
-    }
+    const numbers = [1,2,3,4];
+    await txDb.prepare(`
+      INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, qr_token, dining_pin, dining_pin_hash)
+      VALUES ${numbers.map(() => "(?,?,?,?,?,4,?,'',?)").join(',')}
+    `).run(...numbers.flatMap(i => [
+      'tbl_' + crypto.randomBytes(5).toString('hex'), restId, floorId, 'T0' + i, 'Table ' + i,
+      'qr_' + randomToken(), hashTablePin(generateTablePin()),
+    ]));
 
     // Seed default 10 game entries disabled/enabled for new tenant
     const gameCodes = [
@@ -852,14 +865,12 @@ router.post('/register-restaurant', async (req, res) => {
       ['CATCH_FOOD', 'Catch the Food', 'ARCADE'],
       ['WORD_SCRAMBLE', 'Word Scramble', 'WORD'],
     ];
-    for (const [code, title, cat] of gameCodes) {
-      await txDb
-        .prepare('INSERT INTO games (id, restaurant_id, code, title, category) VALUES (?, ?, ?, ?, ?)')
-        .run(`gm_${crypto.randomBytes(5).toString('hex')}`, restId, code, title, cat);
-    }
+    await txDb.prepare(`
+      INSERT INTO games (id, restaurant_id, code, title, category)
+      VALUES ${gameCodes.map(() => '(?,?,?,?,?)').join(',')}
+    `).run(...gameCodes.flatMap(game => ['gm_' + crypto.randomBytes(5).toString('hex'), restId, ...game]));
+    await queueAccountLink(ownerId, parsed.data.email, restId, 'EMAIL_VERIFICATION', txDb);
       });
-
-      await createVerificationToken(ownerId, parsed.data.email, restId);
       await recordSecurityEvent({
         restaurantId: restId,
         userId: ownerId,

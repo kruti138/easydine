@@ -1,3 +1,4 @@
+import { timed } from '../lib/timing.ts';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 
@@ -8,15 +9,15 @@ function bcryptInput(password: string): string {
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  const hash = await bcrypt.hash(bcryptInput(password), BCRYPT_COST);
+  const hash = await timed('password', () => bcrypt.hash(bcryptInput(password), BCRYPT_COST));
   return `$bcrypt-sha256$${hash}`;
 }
 
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
   if (storedHash.startsWith('$bcrypt-sha256$')) {
-    return bcrypt.compare(bcryptInput(password), storedHash.slice('$bcrypt-sha256$'.length));
+    return timed('password', () => bcrypt.compare(bcryptInput(password), storedHash.slice('$bcrypt-sha256$'.length)));
   }
-  return bcrypt.compare(password, storedHash);
+  return timed('password', () => bcrypt.compare(password, storedHash));
 }
 
 export async function needsPasswordRehash(storedHash: string): Promise<boolean> {

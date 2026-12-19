@@ -1,11 +1,13 @@
+import { notifyBillChange } from '../services/bill-events.ts';
+import { billState, paise } from '../services/bill-state.ts';
 import { reserveOrderStock } from '../services/order-inventory.ts';
-import { getOrCreateSessionBill } from '../services/session-billing.ts';
+import { updatePaidFloor, getOrCreateSessionBill } from '../services/session-billing.ts';
 import { lockTableSession } from '../services/table-operations.ts';
 import { isRestaurantTakingOrders, OrderUnavailableError } from '../lib/operations.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
 import { emailRecipient } from '../services/email-template.ts';
 import crypto from 'crypto';
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { groupRowsBy } from '../db/group-rows.ts';
 import { getDb, withTransaction } from '../db/database.ts';
@@ -18,7 +20,7 @@ import {
 import { getSecurityConfig } from '../config/security.ts';
 import { hashTablePin, randomToken, secureHexEqual, sha256 } from '../lib/secure-tokens.ts';
 import { dispatchNotification } from '../services/notification.ts';
-import { getIO } from '../services/socket.ts';
+import { getIO, publishTableChange } from '../services/socket.ts';
 import { publicMenuCache, publicMenuCacheKey } from '../services/redis.ts';
 import { getOrCreateCustomerSession, resolveCustomerSession } from '../services/customer-session.ts';
 import { recordSecurityEvent } from '../middleware/auth.ts';
@@ -26,6 +28,7 @@ import {
   setDatabasePublicLookup,
   setDatabaseTableId,
   setDatabaseTenantId,
+  setDatabaseUserId,
   setDatabaseWebhookAccess,
   withDatabaseTenant,
 } from '../db/tenant-context.ts';
@@ -71,44 +74,49 @@ const ELIGIBLE_TYPES_SQL = Array.from(ELIGIBLE_RESTAURANT_TYPE_CODES)
   .map((c) => `'${c}'`)
   .join(', ');
 
-async function mapPublicMenuItems(db: ReturnType<typeof getDb>, restaurantId: string): Promise<Record<string, unknown>[]> {
-  return (await db
-    .prepare(
-      `SELECT m.*, c.name as category_name, ks.name as station_name, ks.code as station_code
-       FROM menu_items m
-       LEFT JOIN categories c ON c.id = m.category_id
-       LEFT JOIN kitchen_stations ks ON ks.id = m.kitchen_station_id
-       WHERE m.restaurant_id = ?
-         AND m.is_veg = 1 AND m.is_available = 1
-         AND (m.category_id IS NULL OR (c.is_active = 1 AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'))
-         AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) != 'NON_VEG'
-       ORDER BY c.sort_order ASC, m.is_bestseller DESC, m.name ASC`
-    )
-    .all(restaurantId))
-    .map((item: any) => ({
-      ...item,
-      variants: JSON.parse(item.variants_json || '[]'),
-      addons: JSON.parse(item.addons_json || '[]'),
-      customizations: JSON.parse(item.customizations_json || '[]'),
-      dietaryTags:
-        normalizeVegetarianTags({
-          dietaryTags: item.dietary_tags_json ? JSON.parse(item.dietary_tags_json) : undefined,
-          dietaryType: item.dietary_type,
-        }) ?? ['VEGETARIAN'],
-    }));
-}
-
 function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string) {
-  return publicMenuCache.getOrLoad(publicMenuCacheKey(restaurantId), 180, async () => ({
-    categories: await db
-      .prepare("SELECT * FROM categories WHERE restaurant_id = ? AND is_active = 1 AND upper(COALESCE(dietary_type, 'VEGETARIAN')) != 'NON_VEG' ORDER BY sort_order ASC")
-      .all(restaurantId),
-    menuItems: await mapPublicMenuItems(db, restaurantId),
-  }));
+  return publicMenuCache.getOrLoad(publicMenuCacheKey(restaurantId), 180, async () => {
+    // Separate aggregates preserve empty categories and avoid multiplying menu rows.
+    const menu = await db.prepare(`
+      SELECT COALESCE((
+        SELECT json_agg(c ORDER BY c.sort_order)
+        FROM categories c
+        WHERE c.restaurant_id = ? AND c.is_active = 1
+          AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'
+      ), '[]') AS categories,
+      COALESCE((
+        SELECT json_agg(items) FROM (
+          SELECT m.*, c.name AS category_name, ks.name AS station_name, ks.code AS station_code
+          FROM menu_items m
+          LEFT JOIN categories c ON c.id = m.category_id AND c.restaurant_id = m.restaurant_id
+          LEFT JOIN kitchen_stations ks ON ks.id = m.kitchen_station_id AND ks.restaurant_id = m.restaurant_id
+          WHERE m.restaurant_id = ? AND m.is_veg = 1 AND m.is_available = 1
+            AND (m.category_id IS NULL OR (c.is_active = 1 AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'))
+            AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'
+          ORDER BY c.sort_order ASC, m.is_bestseller DESC, m.name ASC
+        ) items
+      ), '[]') AS items
+    `).get<{ categories: Record<string, unknown>[]; items: Record<string, unknown>[] }>(restaurantId, restaurantId);
+    if (!menu) throw new Error('Menu aggregation returned no row');
+    return {
+      categories: menu.categories,
+      menuItems: menu.items.map((item: any) => ({
+          ...item,
+          variants: JSON.parse(item.variants_json || '[]'),
+          addons: JSON.parse(item.addons_json || '[]'),
+          customizations: JSON.parse(item.customizations_json || '[]'),
+          dietaryTags:
+            normalizeVegetarianTags({
+              dietaryTags: item.dietary_tags_json ? JSON.parse(item.dietary_tags_json) : undefined,
+              dietaryType: item.dietary_type,
+            }) ?? ['VEGETARIAN'],
+        })),
+    };
+  });
 }
 
-async function ensureActiveTableSession(restaurantId: string, tableId: string): Promise<{ id: string } | null> {
-  return withTransaction(async (txDb) => {
+async function ensureActiveTableSession(restaurantId: string, tableId: string, req: Request, res: Response) {
+  const visit = await withTransaction(async (txDb) => {
     await lockTableSession(txDb, restaurantId, tableId);
     const table = await txDb.prepare('SELECT status FROM tables WHERE id = ? AND restaurant_id = ?')
       .get(tableId, restaurantId);
@@ -127,7 +135,10 @@ async function ensureActiveTableSession(restaurantId: string, tableId: string): 
     const existing = await txDb
       .prepare("SELECT id FROM table_sessions WHERE restaurant_id = ? AND table_id = ? AND status = 'ACTIVE' AND expires_at > CURRENT_TIMESTAMP ORDER BY started_at DESC LIMIT 1")
       .get(restaurantId, tableId) as { id: string } | undefined;
-    if (existing) return existing;
+    if (existing) {
+      const customer = await getOrCreateCustomerSession(txDb, restaurantId, existing.id, req, res);
+      return { id:existing.id, customer };
+    }
     if (table.status !== 'AVAILABLE') return null;
 
     const sessId = `sess_${randomToken(18)}`;
@@ -143,8 +154,10 @@ async function ensureActiveTableSession(restaurantId: string, tableId: string): 
       getSecurityConfig().customerSessionTtlHours
     );
     await txDb.prepare("UPDATE tables SET status = 'OCCUPIED' WHERE id = ? AND restaurant_id = ?").run(tableId, restaurantId);
-    return { id: sessId };
+    return { id: sessId, opened:true, customer: await getOrCreateCustomerSession(txDb, restaurantId, sessId, req, res) };
   });
+  if (visit && 'opened' in visit) publishTableChange(restaurantId, tableId);
+  return visit;
 }
 
 // List public restaurants for pure-vegetarian discovery directory
@@ -163,17 +176,21 @@ router.get('/restaurants', async (_req, res) => {
     )
     .all();
   const restaurants = [];
-  for (const restaurant of rows as Array<Record<string, unknown> & { id: string }>) {
-    const publicData = await withDatabaseTenant(restaurant.id, async () => {
-      const details = await db.prepare(`
-        SELECT
-          (SELECT COUNT(*) FROM menu_items m WHERE m.restaurant_id = ? AND m.is_veg = 1
-            AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) != 'NON_VEG' AND m.is_available = 1) AS veg_item_count,
-          (SELECT table_number FROM tables t WHERE t.restaurant_id = ? ORDER BY t.table_number ASC LIMIT 1) AS first_table
-      `).get(restaurant.id, restaurant.id);
-      return details;
-    });
-    restaurants.push({ ...restaurant, ...publicData });
+  // Bound concurrent tenant contexts so discovery cannot claim the whole pool.
+  for (let offset = 0; offset < rows.length; offset += 3) {
+    const batch = await Promise.all(rows.slice(offset, offset+3).map(async restaurant => {
+      const publicData = await withDatabaseTenant(restaurant.id, async () => {
+        const details = await db.prepare(`
+          SELECT
+            (SELECT COUNT(*) FROM menu_items m WHERE m.restaurant_id = ? AND m.is_veg = 1
+              AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) != 'NON_VEG' AND m.is_available = 1) AS veg_item_count,
+            (SELECT table_number FROM tables t WHERE t.restaurant_id = ? ORDER BY t.table_number ASC LIMIT 1) AS first_table
+        `).get(restaurant.id, restaurant.id);
+        return details;
+      });
+      return { ...restaurant, ...publicData };
+    }));
+    restaurants.push(...batch);
   }
   res.json({ restaurants });
 });
@@ -181,7 +198,21 @@ router.get('/restaurants', async (_req, res) => {
 // Read-only public menu preview (does NOT create an authorized table session)
 router.get('/r/:slug/menu', async (req, res) => {
   const db = getDb();
-  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
+  // Keep live table state and recent reviews out of the shared menu cache.
+  const restaurant = await db.prepare(`
+    SELECT r.id, r.slug, r.name, r.tagline, r.logo_url, r.cover_image_url, r.address,
+           r.opening_hours, r.currency_symbol, r.restaurant_type, r.food_category,
+           r.rating, r.is_active, r.vegetarian_confirmed,
+           COALESCE((SELECT json_agg(recent ORDER BY recent.created_at DESC) FROM (
+             SELECT id, customer_name, food_rating, service_rating, cleanliness_rating,
+                    overall_rating, comment, owner_reply, created_at
+             FROM reviews WHERE restaurant_id = r.id ORDER BY created_at DESC LIMIT 10
+           ) recent), '[]') AS reviews,
+           COALESCE((SELECT json_agg(seating ORDER BY seating.table_number) FROM (
+             SELECT table_number, label, capacity, status FROM tables WHERE restaurant_id = r.id
+           ) seating), '[]') AS seating
+    FROM restaurants r WHERE r.slug = ? AND r.is_active = 1
+  `).get(req.params.slug) as
     | Record<string, any>
     | undefined;
 
@@ -192,12 +223,7 @@ router.get('/r/:slug/menu', async (req, res) => {
 
   const restaurantId = restaurant.id as string;
   const { categories, menuItems } = await getPublicMenuData(db, restaurantId);
-  const reviews = await db
-    .prepare('SELECT id, customer_name, food_rating, service_rating, cleanliness_rating, overall_rating, comment, owner_reply, created_at FROM reviews WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 10')
-    .all(restaurantId);
-  const tablesList = await db
-    .prepare('SELECT table_number, label, capacity, status FROM tables WHERE restaurant_id = ? ORDER BY table_number ASC')
-    .all(restaurantId);
+  const { reviews, seating: tablesList } = restaurant;
 
   res.json({
     restaurant: {
@@ -298,12 +324,12 @@ router.post('/r/:slug/verify-table', async (req, res) => {
   await db.prepare('DELETE FROM table_pin_attempts WHERE table_id = ? AND ip_hash = ?').run(table.id, ipHash);
 
   setDatabaseTableId(table.id);
-  const session = await ensureActiveTableSession(restaurant.id, table.id);
+  const session = await ensureActiveTableSession(restaurant.id, table.id, req, res);
   if (!session) {
     res.status(409).json({ error: 'Please ask staff to reset this table before starting a new session' });
     return;
   }
-  const customerSession = await getOrCreateCustomerSession(db, restaurant.id, session.id, req, res);
+  const customerSession = session.customer;
   res.json({
     verified: true,
     tableNumber: table.table_number,
@@ -322,9 +348,25 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   const qrToken = req.query.qr as string | undefined;
   const db = getDb();
 
-  const restaurant = await db
-    .prepare('SELECT * FROM restaurants WHERE slug = ? AND is_active = 1')
-    .get(slug) as Record<string, any> | undefined;
+  // Preserve separate restaurant/table errors while resolving the QR in one snapshot.
+  const restaurant = await db.prepare(`
+    SELECT r.id, r.slug, r.name, r.tagline, r.logo_url, r.cover_image_url, r.address,
+           r.phone, r.opening_hours, r.currency, r.currency_symbol, r.restaurant_type,
+           r.food_category, r.gst_registered, r.tax_rate, r.service_charge_rate,
+           r.primary_color, r.secondary_color, r.theme_mode, r.menu_appearance,
+           r.show_food_images, r.wifi_ssid, r.wifi_visible, r.wifi_password, r.rating,
+           r.onboarding_completed, r.operational_status, r.operational_timezone,
+           r.operational_hours, r.is_active, r.vegetarian_confirmed,
+           CASE WHEN t.id IS NOT NULL THEN json_build_object(
+             'id', t.id, 'table_number', t.table_number, 'label', t.label,
+             'capacity', t.capacity, 'status', t.status, 'qr_token', t.qr_token,
+             'floor_name', f.name
+           ) END AS qr_table
+    FROM restaurants r
+    LEFT JOIN tables t ON t.restaurant_id = r.id AND upper(t.table_number) = upper(?)
+    LEFT JOIN floors f ON f.id = t.floor_id AND f.restaurant_id = r.id
+    WHERE r.slug = ? AND r.is_active = 1
+  `).get(tableNumber, slug) as Record<string, any> | undefined;
 
   if (!restaurant || !isRestaurantPubliclyEligible(restaurant)) {
     res.status(404).json({ error: 'Restaurant not found or inactive' });
@@ -332,15 +374,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   }
 
   const restaurantId = restaurant.id as string;
-  const table = await db
-    .prepare(
-      `SELECT t.id, t.table_number, t.label, t.capacity, t.status, t.qr_token,
-              t.previous_qr_token, t.previous_qr_token_expires_at, f.name as floor_name
-       FROM tables t
-       LEFT JOIN floors f ON f.id = t.floor_id
-       WHERE t.restaurant_id = ? AND upper(t.table_number) = upper(?)`
-    )
-    .get(restaurantId, tableNumber) as Record<string, any> | undefined;
+  const table = restaurant.qr_table;
 
   if (!table) {
     res.status(404).json({ error: 'Invalid table QR code for this restaurant' });
@@ -361,12 +395,12 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   }
 
   setDatabaseTableId(table.id as string);
-  const session = await ensureActiveTableSession(restaurantId, table.id as string);
+  const session = await ensureActiveTableSession(restaurantId, table.id as string, req, res);
   if (!session) {
     res.status(409).json({ error: 'Please ask staff to reset this table before starting a new session' });
     return;
   }
-  const customerSession = await getOrCreateCustomerSession(db, restaurantId, session.id, req, res);
+  const customerSession = session.customer;
 
   const [settings, { categories, menuItems }, campaigns, reviews, tablesList] = await Promise.all([
     db
@@ -743,15 +777,15 @@ router.post('/r/:slug/orders', async (req, res) => {
       const orderId = `ord_${crypto.randomBytes(6).toString('hex')}`;
       const orderNum = `ORD-${Math.floor(1050 + Math.random() * 8900)}`;
 
-      await txDb
+      const fullOrder = await txDb
         .prepare(
           `INSERT INTO orders (
                id, restaurant_id, table_id, table_session_id, customer_session_id, customer_id, customer_key, order_number, status,
              subtotal, tax_amount, service_charge, discount_amount, total_amount, coupon_code,
              special_instructions, estimated_prep_mins, idempotency_key, inventory_reservation_recorded
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, true)`
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, true) RETURNING *`
         )
-        .run(
+        .get(
           orderId,
           rest.id,
           table.id,
@@ -773,38 +807,21 @@ router.post('/r/:slug/orders', async (req, res) => {
 
       await reserveOrderStock(txDb, rest.id, orderId, computedItems);
 
-      const insertOI = txDb.prepare(`
+      const itemsRows = await txDb.prepare(`
         INSERT INTO order_items (
           id, order_id, restaurant_id, menu_item_id, item_name, quantity, unit_price, total_price,
           variant_name, addons_json, spice_level, special_instructions, kitchen_station_id, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')
-      `);
-
-      const stations = new Set<string | null>();
-      for (const ci of computedItems) {
-        await insertOI.run(
-          ci.id,
-          orderId,
-          rest.id,
-          ci.menuItemId,
-          ci.name,
-          ci.quantity,
-          ci.unitPrice,
-          ci.totalPrice,
-          ci.variantName,
-          ci.addonsJson,
-          ci.spiceLevel,
-          ci.specialInstructions,
-          ci.kitchenStationId
-        );
-        stations.add(ci.kitchenStationId);
-      }
-
-      for (const stId of stations) {
-        await txDb
-          .prepare('INSERT INTO kitchen_tickets (id, order_id, restaurant_id, kitchen_station_id, status) VALUES (?, ?, ?, ?, ?)')
-          .run(`kt_${crypto.randomBytes(5).toString('hex')}`, orderId, rest.id, stId, 'PENDING');
-      }
+        ) VALUES ${computedItems.map(() => "(?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDING')").join(',')}
+        RETURNING *
+      `).all(...computedItems.flatMap(ci => [
+        ci.id, orderId, rest.id, ci.menuItemId, ci.name, ci.quantity, ci.unitPrice, ci.totalPrice,
+        ci.variantName, ci.addonsJson, ci.spiceLevel, ci.specialInstructions, ci.kitchenStationId,
+      ]));
+      const stations = [...new Set(computedItems.map(ci => ci.kitchenStationId))];
+      await txDb.prepare(`
+        INSERT INTO kitchen_tickets (id, order_id, restaurant_id, kitchen_station_id, status)
+        VALUES ${stations.map(() => "(?,?,?,?,'PENDING')").join(',')}
+      `).run(...stations.flatMap(id => ['kt_' + crypto.randomBytes(5).toString('hex'), orderId, rest.id, id]));
 
       await txDb
         .prepare("INSERT INTO order_status_history (id, order_id, restaurant_id, from_status, to_status, note) VALUES (?, ?, ?, '', 'PENDING', 'Order placed via table QR')")
@@ -823,8 +840,6 @@ router.post('/r/:slug/orders', async (req, res) => {
         }
       }
 
-      const fullOrder = await txDb.prepare('SELECT * FROM orders WHERE id = ?').get(orderId) as Record<string, unknown>;
-      const itemsRows = await txDb.prepare('SELECT * FROM order_items WHERE order_id = ?').all(orderId);
       return {
         order: { ...fullOrder, table_number: table.table_number, items: itemsRows },
         deduplicated: false as const,
@@ -960,7 +975,7 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
   const bill = await db
     .prepare(`
       SELECT b.id, b.bill_number, b.total_amount, b.status, b.created_at, b.paid_at,
-             b.subtotal, b.gst_amount, b.service_charge, b.discount_amount, b.tip_amount
+             b.subtotal, b.gst_amount, b.service_charge, b.discount_amount, b.tip_amount,b.split_count
       FROM bills b
       WHERE b.restaurant_id = ? AND b.table_session_id = ?
         AND easydine_customer_sole_order_owner(
@@ -972,7 +987,7 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
 
   const payments = bill
     ? await db.prepare(`
-        SELECT id, amount, method, status, receipt_number, created_at
+        SELECT id, amount, method, status, receipt_number, created_at,refund_amount,reconciliation_status
         FROM payments
         WHERE bill_id = ? AND (customer_session_id = ? OR customer_session_id IS NULL)
         ORDER BY created_at DESC
@@ -982,7 +997,7 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
   res.json({
     orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) ?? [] })),
     serviceRequests,
-    bill,
+    bill: bill ? {...bill,settlement:billState(bill,payments),razorpayEnabled:process.env.PAYMENT_MODE==='test'} : null,
     payments,
   });
 });
@@ -1206,6 +1221,7 @@ router.post('/r/:slug/bill/request', async (req, res) => {
   }
   const io = getIO();
   if (io) {
+    io.to(`restaurant:${rest.id}:waiter`).emit('table:changed', { tableId:session.table_id });
     io.to(`restaurant:${rest.id}:cashier`).emit('bill:updated', bill);
     io.to(`customer:${customerSession.id}`).emit('bill:updated');
   }
@@ -1218,7 +1234,7 @@ router.post('/r/:slug/bill/request', async (req, res) => {
     title: 'Bill requested',
     message: 'A guest requested a bill for an active table.',
   });
-  res.json({ bill });
+  res.json({ bill: {...bill,razorpayEnabled:process.env.PAYMENT_MODE==='test'} });
 });
 
 // Razorpay order creation + server-verified payment settlement (supports live Razorpay keys or explicit sandbox test verification)
@@ -1281,6 +1297,10 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
     return;
   }
 
+  if (bill.status !== 'UNPAID') {
+    res.status(409).json({error:'Please settle the remaining balance with the cashier.'});
+    return;
+  }
   const tip = tipAmount ?? 0;
   const maxTip = Math.round(Number(bill.total_amount) * 0.5 * 100) / 100;
   if (tip > maxTip) {
@@ -1343,6 +1363,9 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
         res.status(409).json({ error: 'This bill already has a collection or settlement in progress' });
         return;
       }
+      const io=getIO();
+      io?.to(['cashier','owner','waiter'].map(role=>'restaurant:'+rest.id+':'+role)).emit('bill:updated',{id:bill.id});
+      io?.to('customer:'+customerSession.id).emit('bill:updated');
       res.json({
         checkoutRequired: true, keyId: process.env.RAZORPAY_KEY_ID,
         razorpayOrderId: checkout.orderId, amount: checkout.amount, currency: 'INR', paymentId: checkout.paymentId,
@@ -1367,7 +1390,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
       return;
     }
     if (
-      providerPayment.order_id !== razorpayOrderId ||
+      providerPayment.id !== razorpayPaymentId || providerPayment.order_id !== razorpayOrderId ||
       providerPayment.status !== 'captured' ||
       providerPayment.amount !== Math.round(finalTotal * 100) ||
       providerPayment.currency !== 'INR'
@@ -1377,9 +1400,12 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
     }
 
     const result = await withTransaction(async (txDb) => {
+      await lockTableSession(txDb, rest.id, session.table_id);
+      const payable = await txDb.prepare("SELECT id FROM bills WHERE id=? AND restaurant_id=? AND status='UNPAID' AND ROUND(total_amount*100)=? FOR UPDATE").get(bill.id,rest.id,paise(finalTotal));
+      if (!payable) return null;
       const pending = await txDb.prepare(
-        "SELECT id FROM payments WHERE bill_id = ? AND razorpay_order_id = ? AND status = 'PENDING_ONLINE' FOR UPDATE"
-      ).get(bill.id, razorpayOrderId) as { id: string } | undefined;
+        "SELECT id FROM payments WHERE bill_id = ? AND razorpay_order_id = ? AND status = 'PENDING_ONLINE' AND ROUND(amount*100)=? FOR UPDATE"
+      ).get(bill.id, razorpayOrderId,paise(finalTotal)) as { id: string } | undefined;
       if (!pending) return null;
       await txDb.prepare(
         `UPDATE payments SET status = 'PAID', razorpay_payment_id = ?, razorpay_signature = ?,
@@ -1392,7 +1418,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
       await txDb.prepare(
         "UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = ? AND status = 'SERVED'"
       ).run(tableSessionId);
-      await txDb.prepare("UPDATE tables SET status = 'CLEANING' WHERE id = ?").run(session.table_id);
+      await updatePaidFloor(txDb, rest.id, session.table_id, tableSessionId);
       await txDb.prepare(`
         UPDATE service_requests SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text
         WHERE restaurant_id = ? AND table_session_id = ? AND type = 'REQUEST_BILL'
@@ -1401,7 +1427,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
       await deductInventoryForSession(txDb, rest.id, tableSessionId);
       return {
         bill: await txDb.prepare('SELECT * FROM bills WHERE id = ?').get(bill.id),
-        payment: await txDb.prepare('SELECT * FROM payments WHERE id = ?').get(pending.id),
+        payment: await txDb.prepare('SELECT id,amount,method,status,receipt_number,created_at FROM payments WHERE id = ?').get(pending.id),
       };
     });
     if (!result) {
@@ -1411,6 +1437,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
 
     const io = getIO();
     if (io) {
+      io.to(`restaurant:${rest.id}:waiter`).emit('table:changed', { tableId:session.table_id });
       io.to(`restaurant:${rest.id}:cashier`).emit('bill:paid', result);
       io.to(`restaurant:${rest.id}:owner`).emit('bill:paid', result);
       io.to(`customer:${customerSession.id}`).emit('bill:paid');
@@ -1445,10 +1472,10 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
           discount_amount: number;
         }
       | undefined;
-    if (!lockedBill || lockedBill.status === 'PAID') return null;
+    if (!lockedBill || lockedBill.status !== 'UNPAID') return null;
     const pendingPayment = await txDb.prepare(`
       SELECT id FROM payments WHERE bill_id = ? AND restaurant_id = ?
-        AND status IN ('PENDING_COLLECTION','PENDING_ONLINE') LIMIT 1
+        AND status IN ('PAID','PENDING_COLLECTION','PENDING_ONLINE','AUTHORIZED','CREATED','PENDING') LIMIT 1
     `).get(lockedBill.id, rest.id);
     if (pendingPayment) return null;
 
@@ -1479,7 +1506,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
 
     return {
       bill: await txDb.prepare('SELECT * FROM bills WHERE id = ?').get(lockedBill.id),
-      payment: await txDb.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId),
+      payment: await txDb.prepare('SELECT id,amount,method,status,receipt_number,created_at FROM payments WHERE id = ?').get(paymentId),
     };
   });
 
@@ -1490,16 +1517,15 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
 
   const io = getIO();
   if (io) {
-    io.to(`restaurant:${rest.id}:cashier`).emit('bill:paid', result);
-    io.to(`restaurant:${rest.id}:owner`).emit('bill:paid', result);
-    io.to(`customer:${customerSession.id}`).emit('bill:paid');
+    io.to(['cashier','owner','waiter'].map(role=>'restaurant:'+rest.id+':'+role)).emit('bill:updated',{id:bill.id});
+    io.to('customer:'+customerSession.id).emit('bill:updated');
   }
 
   await dispatchNotification({
     restaurantId: rest.id,
     targetRole: 'CASHIER',
-    type: 'PAYMENT_RECEIVED',
-      dedupKey: String((result.payment as any).id),
+    type: 'BILL_REQUESTED',
+    dedupKey: String((result.payment as any).id),
     title: 'Payment Collection Requested',
     message: `₹${finalTotal} via ${method} for Bill ${(result.bill as any).bill_number}`,
   });
@@ -1534,14 +1560,17 @@ export async function deductInventoryForSession(txDb: ReturnType<typeof getDb>, 
       SELECT id FROM ingredients WHERE restaurant_id = ? AND id = ANY(?::text[]) ORDER BY id FOR UPDATE
     `).all(restaurantId, [...new Set(usage.map((row) => row.ingredient_id))]);
   }
+  // Take a fresh snapshot after locking. Multiple orders can consume the same ingredient.
+  const stockRows = usage.length ? await txDb.prepare(`
+    SELECT i.id, i.stock_qty, i.min_threshold, i.name, COALESCE((SELECT SUM(r.quantity) FROM order_inventory_reservations r
+      WHERE r.restaurant_id = i.restaurant_id AND r.ingredient_id = i.id AND r.status = 'RESERVED'
+        AND NOT (r.order_id = ANY(?::text[]))), 0) AS other_reserved
+    FROM ingredients i WHERE i.id = ANY(?::text[]) AND i.restaurant_id = ?
+  `).all(ids, [...new Set(usage.map(row => row.ingredient_id))], restaurantId) : [];
+  const stockById = new Map(stockRows.map(row => [row.id,row]));
   const lowStock: { id: string; name: string; remaining: number }[] = [];
   for (const row of usage) {
-    const stock = await txDb.prepare(`
-      SELECT i.stock_qty, i.min_threshold, i.name, COALESCE((SELECT SUM(r.quantity) FROM order_inventory_reservations r
-        WHERE r.restaurant_id = i.restaurant_id AND r.ingredient_id = i.id AND r.status = 'RESERVED'
-          AND NOT (r.order_id = ANY(?::text[]))), 0) AS other_reserved
-      FROM ingredients i WHERE i.id = ? AND i.restaurant_id = ?
-    `).get(ids, row.ingredient_id, restaurantId);
+    const stock = stockById.get(row.ingredient_id);
     if (!stock) continue;
     const actual = Math.max(0, Math.min(Number(row.qty), Number(stock.stock_qty) - Number(stock.other_reserved)));
     if (actual > 0) {
@@ -1549,6 +1578,7 @@ export async function deductInventoryForSession(txDb: ReturnType<typeof getDb>, 
       if (Number(stock.stock_qty) > Number(stock.min_threshold) && remaining <= Number(stock.min_threshold)) {
         lowStock.push({ id: row.ingredient_id, name: stock.name, remaining });
       }
+      stock.stock_qty = remaining;
       await txDb.prepare("UPDATE ingredients SET stock_qty = stock_qty - ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ?")
         .run(actual, row.ingredient_id, restaurantId);
       await txDb.prepare(`
@@ -1644,7 +1674,6 @@ router.post('/r/:slug/reviews', async (req, res) => {
 
 // Razorpay webhook endpoint (verifies X-Razorpay-Signature HMAC SHA-256)
 router.post('/webhooks/razorpay', async (req, res) => {
-  setDatabaseWebhookAccess(true);
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   const sig = req.headers['x-razorpay-signature'] as string | undefined;
   if (!secret) {
@@ -1685,70 +1714,111 @@ router.post('/webhooks/razorpay', async (req, res) => {
     res.status(400).json({ error: 'Invalid webhook payload' });
     return;
   }
-  const inserted = await getDb().prepare(`
+  // Only an authenticated provider event can resolve its restaurant. Never trust a payload tenant.
+  setDatabaseWebhookAccess(true);
+  try {
+    const processed = await withTransaction(async txDb => {
+      const inserted = await txDb.prepare(`
     INSERT INTO payment_webhook_events (event_id, event_type, payload_sha256)
     VALUES (?, ?, ?)
     ON CONFLICT(event_id) DO NOTHING
   `).run(event.id, event.event, crypto.createHash('sha256').update(req.body).digest('hex'));
 
-  if (inserted.changes > 0) {
-    try {
+      if (!inserted.changes) return { duplicate:true };
       const payload = JSON.parse(req.body.toString('utf8')) as {
         payload?: {
           payment?: { entity?: Record<string, any> };
           refund?: { entity?: Record<string, any> };
         };
       };
-      if (event.event === 'payment.captured') {
-        const payment = payload.payload?.payment?.entity;
-        if (payment?.id && payment?.order_id && payment?.status === 'captured') {
-          await withTransaction(async (txDb) => {
-            const pending = await txDb.prepare(
-              "SELECT * FROM payments WHERE razorpay_order_id = ? AND status = 'PENDING_ONLINE' FOR UPDATE"
-            ).get(payment.order_id) as Record<string, any> | undefined;
-            if (!pending) return;
-            const bill = await txDb.prepare(
-              'SELECT * FROM bills WHERE id = ? AND restaurant_id = ?'
-            ).get(pending.bill_id, pending.restaurant_id) as Record<string, any> | undefined;
-            if (!bill || Number(payment.amount) !== Math.round(Number(pending.amount) * 100)) return;
-            await txDb.prepare(
-              `UPDATE payments SET status = 'PAID', razorpay_payment_id = ?, amount = ?,
-               reconciliation_status = 'MATCHED', verification_source = 'RAZORPAY_WEBHOOK', verified_at = CURRENT_TIMESTAMP
-               WHERE id = ?`
-            ).run(payment.id, Number(payment.amount) / 100, pending.id);
-            await txDb.prepare(
-              "UPDATE bills SET status = 'PAID', paid_at = CURRENT_TIMESTAMP::text WHERE id = ?"
-            ).run(pending.bill_id);
-            await txDb.prepare(
-              "UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = (SELECT table_session_id FROM bills WHERE id = ?) AND status = 'SERVED'"
-            ).run(pending.bill_id);
-            await txDb.prepare(
-              "UPDATE tables SET status = 'CLEANING' WHERE id = (SELECT table_id FROM bills WHERE id = ?)"
-            ).run(pending.bill_id);
-            await deductInventoryForSession(txDb, pending.restaurant_id, bill.table_session_id);
-          });
+      const entity = payload.payload?.payment?.entity;
+      const capture = event.event === 'payment.captured';
+      const reference = capture ? entity?.order_id : payload.payload?.refund?.entity?.payment_id || entity?.id;
+      if (!reference || typeof reference !== 'string') return { duplicate:false };
+      const scope = await txDb.prepare('SELECT easydine_payment_tenant(?, ?) AS tenant').get(reference, capture);
+      if (!scope?.tenant) return { duplicate:false };
+      return withDatabaseTenant(scope.tenant, async () => {
+        // Tenant-scoped service principal, without system access.
+        setDatabaseUserId('service:razorpay');
+        if (event.event === 'payment.captured') {
+          const payment = payload.payload?.payment?.entity;
+          if (payment?.id && payment?.order_id && payment?.status === 'captured') {
+            const settled = await (async () => {
+              const target = await txDb.prepare(`
+                SELECT b.id AS bill_id, b.restaurant_id, b.table_id FROM payments p JOIN bills b
+                ON b.id=p.bill_id AND b.restaurant_id=p.restaurant_id
+                WHERE p.razorpay_order_id=? AND p.status='PENDING_ONLINE' AND p.restaurant_id=?
+              `).get(payment.order_id, scope.tenant);
+              if (!target) return;
+              await lockTableSession(txDb, target.restaurant_id, target.table_id);
+              const pending = await txDb.prepare(
+                "SELECT * FROM payments WHERE razorpay_order_id = ? AND restaurant_id = ? AND status = 'PENDING_ONLINE' FOR UPDATE"
+              ).get(payment.order_id, scope.tenant) as Record<string, any> | undefined;
+              if (!pending) return;
+              const bill = await txDb.prepare(
+                'SELECT * FROM bills WHERE id = ? AND restaurant_id = ?'
+              ).get(pending.bill_id, pending.restaurant_id) as Record<string, any> | undefined;
+              if (!bill || bill.status !== 'UNPAID' || payment.currency !== 'INR' ||
+                  Number(payment.amount) !== Math.round(Number(pending.amount) * 100) ||
+                  Number(payment.amount) !== Math.round(Number(bill.total_amount) * 100)) {
+                throw new Error('Payment requires reconciliation');
+              }
+              await txDb.prepare(
+                `UPDATE payments SET status = 'PAID', razorpay_payment_id = ?, amount = ?,
+                 reconciliation_status = 'MATCHED', verification_source = 'RAZORPAY_WEBHOOK', verified_at = CURRENT_TIMESTAMP
+                 WHERE id = ?`
+              ).run(payment.id, Number(payment.amount) / 100, pending.id);
+              await txDb.prepare(
+                "UPDATE bills SET status = 'PAID', paid_at = CURRENT_TIMESTAMP::text WHERE id = ?"
+              ).run(pending.bill_id);
+              await txDb.prepare(
+                "UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = (SELECT table_session_id FROM bills WHERE id = ?) AND status = 'SERVED'"
+              ).run(pending.bill_id);
+              await updatePaidFloor(txDb, pending.restaurant_id, bill.table_id, bill.table_session_id);
+              await txDb.prepare(`
+                UPDATE service_requests SET status='COMPLETED', completed_at=CURRENT_TIMESTAMP::text
+                WHERE restaurant_id=? AND table_session_id=? AND type='REQUEST_BILL'
+                  AND status IN ('PENDING','ACCEPTED','IN_PROGRESS')
+              `).run(pending.restaurant_id, bill.table_session_id);
+              await deductInventoryForSession(txDb, pending.restaurant_id, bill.table_session_id);
+              return target;
+            })();
+            return { duplicate:false, settled };
+          }
         }
-      }
-      if (event.event === 'refund.processed' || event.event === 'payment.refunded') {
-        const refund = payload.payload?.refund?.entity;
-        const paymentEntity = payload.payload?.payment?.entity;
-        const paymentId = refund?.payment_id || paymentEntity?.id;
-        const cumulativePaise = Number(paymentEntity?.amount_refunded);
-        if (paymentId && Number.isSafeInteger(cumulativePaise) && cumulativePaise > 0) {
-          await getDb().prepare(`
-            UPDATE payments SET status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUND_PROCESSED'
-                ELSE 'PARTIALLY_REFUND_PROCESSED' END,
-              reconciliation_status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUNDED'
-                ELSE 'PARTIALLY_REFUNDED' END,
-              refund_amount = ?, razorpay_refund_id = COALESCE(?, razorpay_refund_id), refunded_at = CURRENT_TIMESTAMP::text
-            WHERE razorpay_payment_id = ? AND method = 'RAZORPAY' AND ROUND(amount * 100) >= ?
-              AND ROUND(refund_amount * 100) < ?
-          `).run(cumulativePaise, cumulativePaise, cumulativePaise / 100, refund?.id ?? null, paymentId,
-            cumulativePaise, cumulativePaise);
-        }
+        if (event.event === 'refund.processed' || event.event === 'payment.refunded') {
+          const refund = payload.payload?.refund?.entity;
+          const paymentEntity = payload.payload?.payment?.entity;
+          const paymentId = refund?.payment_id || paymentEntity?.id;
+          const cumulativePaise = Number(paymentEntity?.amount_refunded);
+          if (paymentId && Number.isSafeInteger(cumulativePaise) && cumulativePaise > 0) {
+            const refunded = await txDb.prepare(`
+              UPDATE payments SET status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUND_PROCESSED'
+                  ELSE 'PARTIALLY_REFUND_PROCESSED' END,
+                reconciliation_status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUNDED'
+                  ELSE 'PARTIALLY_REFUNDED' END,
+                refund_amount = ?, razorpay_refund_id = COALESCE(?, razorpay_refund_id), refunded_at = CURRENT_TIMESTAMP::text
+              WHERE razorpay_payment_id = ? AND restaurant_id = ? AND method = 'RAZORPAY' AND ROUND(amount * 100) >= ?
+                AND ROUND(refund_amount * 100) < ? RETURNING restaurant_id, bill_id
+            `).get(cumulativePaise, cumulativePaise, cumulativePaise / 100, refund?.id ?? null, paymentId, scope.tenant,
+              cumulativePaise, cumulativePaise);
+            if (refunded) return {duplicate:false, refunded};
+          }
 
-      }
-    } catch (error) {
+        }
+        return { duplicate:false };
+      });
+    });
+    const changed = 'settled' in processed ? processed.settled : 'refunded' in processed ? processed.refunded : undefined;
+    if (changed) {
+      if ('table_id' in changed) publishTableChange(changed.restaurant_id, changed.table_id);
+      await withDatabaseTenant(changed.restaurant_id, async () => {
+        setDatabaseUserId('service:razorpay');
+        await notifyBillChange(changed.restaurant_id, changed.bill_id, 'settled' in processed);
+      });
+    }
+    res.json({ received:true, duplicate:processed.duplicate });
+  } catch (error) {
       await recordSecurityEvent({
         eventType: 'PAYMENT_WEBHOOK_PROCESSING_ERROR',
         outcome: 'FAILURE',
@@ -1757,9 +1827,7 @@ router.post('/webhooks/razorpay', async (req, res) => {
       });
       res.status(500).json({ error: 'Webhook accepted but reconciliation failed' });
       return;
-    }
   }
-  res.json({ received: true, duplicate: inserted.changes === 0 });
 });
 
 export default router;

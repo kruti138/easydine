@@ -1,3 +1,4 @@
+import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import {
   Bell,
@@ -41,6 +42,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
   const [kitchenData, setKitchenData] = useState<any>(null);
   const [invData, setInvData] = useState<any>(null);
   const [staffData, setStaffData] = useState<any[]>([]);
+  const { guard, actionFailure } = useDashboardActions();
   const [toast, setToast] = useState('');
 
   const notify = (msg: string) => {
@@ -100,19 +102,23 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
       setToast(event.title);
     };
     socket.on('notification:new', onNotification);
+    socket.on('table:changed', refreshSection);
     socket.on('connect', refreshSection);
     socket.on('order:created', refreshOrders);
     socket.on('order:updated', refreshOrders);
     socket.on('service:created', refreshRequests);
     socket.on('service:updated', refreshRequests);
+    socket.on('bill:updated', refreshOrders);
     socket.on('bill:paid', refreshOrders);
     return () => {
       socket.off('notification:new', onNotification);
+      socket.off('table:changed', refreshSection);
       socket.off('connect', refreshSection);
       socket.off('order:created', refreshOrders);
       socket.off('order:updated', refreshOrders);
       socket.off('service:created', refreshRequests);
       socket.off('service:updated', refreshRequests);
+      socket.off('bill:updated', refreshOrders);
       socket.off('bill:paid', refreshOrders);
     };
   }, [section, loadSection, loadWaiter]);
@@ -190,11 +196,21 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">
-              {navItems.find((n) => n.id === section)?.label}
-            </h1>
-            <p className="text-xs text-[#686B78] ed-muted">{overview.restaurant.name} · Manager Operations</p>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/ED_logo_mark.png"
+              alt="EasyDine"
+              width={256}
+              height={256}
+              decoding="async"
+              className="md:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
+            />
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">
+                {navItems.find((n) => n.id === section)?.label}
+              </h1>
+              <p className="text-xs text-[#686B78] ed-muted">{overview.restaurant.name} · Manager Operations</p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <select
@@ -227,7 +243,8 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           </div>
         </header>
 
-        {toast && (
+        {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
+        {!actionFailure && toast && (
           <div role="status" className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-xs font-semibold">
             {toast}
           </div>
@@ -354,14 +371,14 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                     <label className="block text-[10px] font-semibold text-[#686B78] mb-1">Assigned Waiter</label>
                     <select
                       value={tbl.assigned_waiter_id || ''}
-                      onChange={async (e) => {
+                      onChange={guard(async (e) => {
                         await apiFetch(`/api/owner/tables/${tbl.id}`, {
                           method: 'PATCH',
                           body: JSON.stringify({ assignedWaiterId: e.target.value || null }),
                         });
                         notify(`Assigned waiter for ${tbl.table_number}`);
                         void loadSection(section);
-                      }}
+                      })}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-xs text-[#202124]"
                     >
                       <option value="">Unassigned</option>
@@ -410,14 +427,14 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                     <EdButton
                       variant="secondary"
                       size="sm"
-                      onClick={async () => {
+                      onClick={guard(async () => {
                         await apiFetch(`/api/owner/ingredients/${ing.id}/adjust`, {
                           method: 'POST',
                           body: JSON.stringify({ qtyDelta: 5, type: 'PURCHASE', note: 'Manager restock' }),
                         });
                         notify(`Restocked ${ing.name}`);
                         void loadSection(section);
-                      }}
+                      })}
                       className="w-full"
                     >
                       +5 Restock

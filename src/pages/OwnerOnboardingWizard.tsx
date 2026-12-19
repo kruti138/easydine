@@ -1,3 +1,4 @@
+import { useDashboardActions } from '../lib/use-dashboard-actions';
 import {
   ArrowDown,
   ArrowLeft,
@@ -71,6 +72,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const { guard, actionFailure } = useDashboardActions();
   const [toast, setToast] = useState('');
 
   const [form, setForm] = useState({
@@ -310,7 +312,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <EdButton variant="outline" size="sm" onClick={() => saveProgress(step, true)}>
+            <EdButton variant="outline" size="sm" onClick={guard(() => saveProgress(step, true))}>
               Skip to Dashboard
             </EdButton>
             <button
@@ -357,7 +359,8 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
       </header>
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
-        {toast && (
+        {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
+        {!actionFailure && toast && (
           <div role="status" className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-xs font-semibold">
             {toast}
           </div>
@@ -433,7 +436,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   </span>
                   <label className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer flex items-center gap-1 hover:border-[#FC8019]">
                     <Upload className="w-3 h-3" /> Upload File
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload('logoUrl', e.target.files?.[0])} />
+                    <input type="file" accept="image/*" className="hidden" onChange={guard((e) => handleImageUpload('logoUrl', e.target.files?.[0]))} />
                   </label>
                 </div>
                 {form.logoUrl && (
@@ -449,7 +452,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   </span>
                   <label className="px-3 py-1.5 rounded-xl bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer flex items-center gap-1 hover:border-[#FC8019]">
                     <Upload className="w-3 h-3" /> Upload File
-                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload('coverImageUrl', e.target.files?.[0])} />
+                    <input type="file" accept="image/*" className="hidden" onChange={guard((e) => handleImageUpload('coverImageUrl', e.target.files?.[0]))} />
                   </label>
                 </div>
                 {form.coverImageUrl && (
@@ -827,7 +830,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   <button
                     key={sc.name}
                     type="button"
-                    onClick={() => addCategory(sc.name, sc.dietaryType)}
+                    onClick={guard(() => addCategory(sc.name, sc.dietaryType))}
                     className="px-3 py-1.5 rounded-xl bg-[#F9FAFB] hover:bg-[#FFF3E8] border border-[#E5E7EB] text-xs font-semibold text-[#202124] flex items-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3 h-3 text-[#FC8019]" /> {sc.name}
@@ -849,7 +852,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   ))}
                 </select>
               </div>
-              <EdButton type="button" onClick={() => addCategory(newCatName, newCatDietary)}>
+              <EdButton type="button" onClick={guard(() => addCategory(newCatName, newCatDietary))}>
                 <Plus className="w-3.5 h-3.5" /> Add Category
               </EdButton>
             </div>
@@ -868,7 +871,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       <EdButton
                         size="sm"
                         variant="success"
-                        onClick={async () => {
+                        onClick={guard(async () => {
                           await apiFetch(`/api/owner/categories/${cat.id}`, {
                             method: 'PATCH',
                             body: JSON.stringify({ name: editingCatName, dietaryType: editingCatDietary }),
@@ -876,7 +879,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                           setEditingCatId(null);
                           await refreshCategories();
                           notify('Category updated');
-                        }}
+                        })}
                       >
                         Save
                       </EdButton>
@@ -894,10 +897,10 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   )}
 
                   <div className="flex items-center gap-1.5">
-                    <button type="button" disabled={idx === 0} onClick={() => moveCategory(idx, -1)} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Up">
+                    <button type="button" disabled={idx === 0} onClick={guard(() => moveCategory(idx, -1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Up">
                       <ArrowUp className="w-3.5 h-3.5" />
                     </button>
-                    <button type="button" disabled={idx === categories.length - 1} onClick={() => moveCategory(idx, 1)} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Down">
+                    <button type="button" disabled={idx === categories.length - 1} onClick={guard(() => moveCategory(idx, 1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Down">
                       <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                     <button
@@ -914,11 +917,11 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
+                      onClick={guard(async () => {
                         await apiFetch(`/api/owner/categories/${cat.id}`, { method: 'DELETE' });
                         await refreshCategories();
                         notify('Category removed');
-                      }}
+                      })}
                       className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                       title="Delete Category"
                     >
@@ -958,11 +961,11 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
           </EdButton>
 
           {step < 8 ? (
-            <EdButton disabled={saving} onClick={handleNext}>
+            <EdButton disabled={saving} onClick={guard(handleNext)}>
               {saving ? 'Saving...' : 'Save & Continue'} <ArrowRight className="w-4 h-4" />
             </EdButton>
           ) : (
-            <EdButton variant="success" disabled={saving} onClick={() => saveProgress(8, true)}>
+            <EdButton variant="success" disabled={saving} onClick={guard(() => saveProgress(8, true))}>
               <Sparkles className="w-4 h-4" /> {saving ? 'Finishing...' : 'Finish Setup & Open Owner Dashboard'}
             </EdButton>
           )}
