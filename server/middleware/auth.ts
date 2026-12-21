@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { getDb } from '../db/database.ts';
+import { timed } from '../lib/timing.ts';
 import {
   getDatabaseTenantContext,
   setDatabaseAuthLookup,
@@ -41,6 +42,11 @@ export interface AuthUser {
 
 export interface AuthedRequest extends Request {
   user?: AuthUser;
+  profile?: {
+    phone: string | null;
+    preferencesJson: string | null;
+    restaurant: Record<string, unknown> | null;
+  };
 }
 
 export function signAuthToken(user: AuthUser, expiresInSeconds = 900): string {
@@ -74,7 +80,20 @@ export function verifyAuthToken(token: string): AuthUser | null {
   }
 }
 
-export async function authenticate(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+export function authenticate(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  return timed('auth', () => authenticateRequest(req, res, next, false));
+}
+
+export function authenticateWithProfile(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  return timed('auth', () => authenticateRequest(req, res, next, true));
+}
+
+async function authenticateRequest(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction,
+  includeProfile: boolean
+): Promise<void> {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     logDeniedAccess(req, undefined, 'UNAUTHENTICATED_ACCESS');
@@ -92,9 +111,19 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
 
   setDatabaseAuthLookup(true);
   const db = getDb();
+  const profileColumns = includeProfile ? `,
+    u.phone, u.preferences_json,
+    r.id AS r_id, r.slug AS r_slug, r.name AS r_name, r.logo_url AS r_logo_url,
+    r.restaurant_type AS r_restaurant_type, r.currency_symbol AS r_currency_symbol,
+    r.primary_color AS r_primary_color, r.subscription_status AS r_subscription_status,
+    r.onboarding_completed AS r_onboarding_completed, r.onboarding_step AS r_onboarding_step` : '';
+  const restaurantJoin = includeProfile ? 'LEFT JOIN restaurants r ON r.id = u.restaurant_id' : '';
   const dbUser = await db
-    .prepare(`SELECT u.id, u.restaurant_id, u.name, u.email, u.role, u.kitchen_station_id, u.is_active
+    .prepare(`SELECT u.id, u.restaurant_id, u.name, u.email, u.role, u.kitchen_station_id, u.is_active,
+                     m.enabled_at AS mfa_enabled_at${profileColumns}
               FROM users u JOIN auth_sessions s ON s.user_id = u.id
+              LEFT JOIN user_mfa m ON m.user_id = u.id
+              ${restaurantJoin}
               WHERE u.id = ? AND s.id = ? AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP`)
     .get(decoded.userId, decoded.sessionId) as
     | {
@@ -105,6 +134,19 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
         role: StaffRole;
         kitchen_station_id: string | null;
         is_active: number;
+        mfa_enabled_at: string | null;
+        phone?: string | null;
+        preferences_json?: string | null;
+        r_id?: string | null;
+        r_slug?: string | null;
+        r_name?: string | null;
+        r_logo_url?: string | null;
+        r_restaurant_type?: string | null;
+        r_currency_symbol?: string | null;
+        r_primary_color?: string | null;
+        r_subscription_status?: string | null;
+        r_onboarding_completed?: number | null;
+        r_onboarding_step?: number | null;
       }
     | undefined;
 
@@ -114,10 +156,7 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
     return;
   }
   if (dbUser.role === 'OWNER' || dbUser.role === 'SUPER_ADMIN') {
-    const mfa = await db.prepare('SELECT enabled_at FROM user_mfa WHERE user_id = ?').get(dbUser.id) as
-      | { enabled_at: string | null }
-      | undefined;
-    if (!mfa?.enabled_at) {
+    if (!dbUser.mfa_enabled_at) {
       logDeniedAccess(req, {
         userId: dbUser.id,
         email: dbUser.email,
@@ -145,6 +184,24 @@ export async function authenticate(req: AuthedRequest, res: Response, next: Next
     kitchenStationId: dbUser.kitchen_station_id,
     sessionId: decoded.sessionId,
   };
+  if (includeProfile) {
+    req.profile = {
+      phone: dbUser.phone ?? null,
+      preferencesJson: dbUser.preferences_json ?? null,
+      restaurant: dbUser.r_id ? {
+        id: dbUser.r_id,
+        slug: dbUser.r_slug,
+        name: dbUser.r_name,
+        logo_url: dbUser.r_logo_url,
+        restaurant_type: dbUser.r_restaurant_type,
+        currency_symbol: dbUser.r_currency_symbol,
+        primary_color: dbUser.r_primary_color,
+        subscription_status: dbUser.r_subscription_status,
+        onboarding_completed: dbUser.r_onboarding_completed,
+        onboarding_step: dbUser.r_onboarding_step,
+      } : null,
+    };
+  }
   next();
 }
 

@@ -112,10 +112,14 @@ router.post('/orders/:orderId/serve', async (req: AuthedRequest, res) => {
     return;
   }
 
-  const updated = await db
-    .prepare('SELECT o.*, t.table_number FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ?')
-    .get(order.id) as any;
-  updated.items = await db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
+  const updated = await db.prepare(`
+    SELECT o.*, t.table_number,
+      COALESCE((SELECT json_agg(i)
+        FROM order_items i WHERE i.order_id = o.id AND i.restaurant_id = o.restaurant_id), '[]'::json) AS items
+    FROM orders o
+    JOIN tables t ON t.id = o.table_id AND t.restaurant_id = o.restaurant_id
+    WHERE o.id = ? AND o.restaurant_id = ?
+  `).get(order.id, restaurantId) as any;
 
   const io = getIO();
   if (io) {
@@ -136,20 +140,6 @@ router.post('/orders/:orderId/serve', async (req: AuthedRequest, res) => {
   res.json({ order: updated });
 });
 
-function getHydratedServiceRequest(requestId: string) {
-  return getDb()
-    .prepare(
-      `SELECT sr.*, t.table_number, t.label as table_label,
-              u_acc.name as accepted_by_name, u_asg.name as assigned_waiter_name
-       FROM service_requests sr
-       JOIN tables t ON t.id = sr.table_id
-       LEFT JOIN users u_acc ON u_acc.id = sr.accepted_by_user_id
-       LEFT JOIN users u_asg ON u_asg.id = sr.assigned_waiter_id
-       WHERE sr.id = ?`
-    )
-    .get(requestId);
-}
-
 const requestTransitions: Record<string, readonly string[]> = {
   PENDING: ['ACCEPTED'],
   ACCEPTED: ['PENDING'],
@@ -168,14 +158,15 @@ async function changeServiceStatus(req: AuthedRequest, res: Response, status: st
   const userId = req.user!.userId;
   const waiter = req.user!.role === 'WAITER';
   const row = await getDb().prepare(`
-    UPDATE service_requests sr SET
+    WITH changed AS (
+      UPDATE service_requests sr SET
       status = ?,
       accepted_by_user_id = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.accepted_by_user_id, ?) END,
       assigned_waiter_id = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.assigned_waiter_id, ?) END,
       accepted_at = CASE WHEN ? = 'PENDING' THEN NULL ELSE COALESCE(sr.accepted_at, CURRENT_TIMESTAMP::text) END,
       completed_by_user_id = CASE WHEN ? = 'COMPLETED' THEN ? ELSE sr.completed_by_user_id END,
       completed_at = CASE WHEN ? = 'COMPLETED' THEN CURRENT_TIMESTAMP::text ELSE sr.completed_at END
-    WHERE sr.id = ? AND sr.restaurant_id = ? AND sr.status = ANY(?::text[])
+      WHERE sr.id = ? AND sr.restaurant_id = ? AND sr.status = ANY(?::text[])
       AND (NOT ?::boolean OR (
         (sr.accepted_by_user_id IS NULL OR sr.accepted_by_user_id = ?)
         AND sr.type <> 'REQUEST_BILL'
@@ -185,7 +176,14 @@ async function changeServiceStatus(req: AuthedRequest, res: Response, status: st
             AND u.role = 'WAITER' AND u.id <> ?
         ))
       ))
-    RETURNING id, customer_session_id
+      RETURNING sr.*
+    )
+    SELECT changed.*, t.table_number, t.label AS table_label,
+           u_acc.name AS accepted_by_name, u_asg.name AS assigned_waiter_name
+    FROM changed
+    JOIN tables t ON t.id = changed.table_id AND t.restaurant_id = changed.restaurant_id
+    LEFT JOIN users u_acc ON u_acc.id = changed.accepted_by_user_id
+    LEFT JOIN users u_asg ON u_asg.id = changed.assigned_waiter_id
   `).get(status, status, userId, status, userId, status, status, userId, status,
     req.params.requestId, restaurantId, predecessors, waiter, userId, userId, userId);
   if (!row) {
@@ -198,13 +196,12 @@ async function changeServiceStatus(req: AuthedRequest, res: Response, status: st
     res.status(409).json({ error: 'This request has changed or is assigned to another staff member' });
     return;
   }
-  const updated = await getHydratedServiceRequest(row.id);
   const io = getIO();
   if (io) {
-    io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', updated);
-    if (row.customer_session_id) io.to(`customer:${row.customer_session_id}`).emit('service:updated', updated);
+    io.to(`restaurant:${restaurantId}:waiter`).emit('service:updated', row);
+    if (row.customer_session_id) io.to(`customer:${row.customer_session_id}`).emit('service:updated', row);
   }
-  res.json({ serviceRequest: updated });
+  res.json({ serviceRequest: row });
 }
 
 router.post('/requests/:requestId/accept', (req, res) => changeServiceStatus(req, res, 'ACCEPTED'));

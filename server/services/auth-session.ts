@@ -142,8 +142,15 @@ export async function rotateRefreshSession(
   const metadata = requestMetadata(req);
   const result = await withTransaction(async (txDb) => {
     const session = await txDb.prepare(`
-      SELECT id, user_id, family_id, refresh_token_hash, replaced_by_session_id, revoked_at, expires_at
-      FROM auth_sessions WHERE refresh_token_hash = ? FOR UPDATE
+      SELECT s.id, s.user_id, s.family_id, s.refresh_token_hash, s.replaced_by_session_id,
+             s.revoked_at, s.expires_at,
+             u.email, u.name, u.role, u.restaurant_id, u.kitchen_station_id, u.is_active,
+             r.is_active AS restaurant_active
+      FROM auth_sessions s
+      JOIN users u ON u.id = s.user_id
+      LEFT JOIN restaurants r ON r.id = u.restaurant_id
+      WHERE s.refresh_token_hash = ?
+      FOR UPDATE OF s
     `).get(tokenHash) as
       | {
           id: string;
@@ -153,6 +160,13 @@ export async function rotateRefreshSession(
           replaced_by_session_id: string | null;
           revoked_at: string | null;
           expires_at: string;
+          email: string;
+          name: string;
+          role: AuthUser['role'];
+          restaurant_id: string | null;
+          kitchen_station_id: string | null;
+          is_active: number;
+          restaurant_active: number | null;
         }
       | undefined;
     if (!session) return { failure: 'INVALID' as const };
@@ -174,25 +188,19 @@ export async function rotateRefreshSession(
         new Date(successor.expires_at).getTime() > Date.now() &&
         successor.refresh_token_hash === sha256(childToken)
       ) {
-        const user = await txDb.prepare(`
-          SELECT u.id, u.email, u.name, u.role, u.restaurant_id, u.kitchen_station_id, u.is_active,
-                 r.is_active AS restaurant_active
-          FROM users u LEFT JOIN restaurants r ON r.id = u.restaurant_id
-          WHERE u.id = ?
-        `).get(session.user_id) as any;
-        if (!user || user.is_active !== 1 || (user.restaurant_id && user.restaurant_active !== 1)) {
+        if (session.is_active !== 1 || (session.restaurant_id && session.restaurant_active !== 1)) {
           return { failure: 'INACTIVE' as const };
         }
         return {
           sessionId: successor.id,
           refreshToken: childToken,
           user: {
-            userId: user.id,
-            email: user.email,
-            name: user.name,
-            role: user.role,
-            restaurantId: user.restaurant_id,
-            kitchenStationId: user.kitchen_station_id,
+            userId: session.user_id,
+            email: session.email,
+            name: session.name,
+            role: session.role,
+            restaurantId: session.restaurant_id,
+            kitchenStationId: session.kitchen_station_id,
           } as AuthenticatedUser,
         };
       }
@@ -208,13 +216,7 @@ export async function rotateRefreshSession(
       return { failure: 'INVALID' as const };
     }
 
-    const user = await txDb.prepare(`
-      SELECT u.id, u.email, u.name, u.role, u.restaurant_id, u.kitchen_station_id, u.is_active,
-             r.is_active AS restaurant_active
-      FROM users u LEFT JOIN restaurants r ON r.id = u.restaurant_id
-      WHERE u.id = ?
-    `).get(session.user_id) as any;
-    if (!user || user.is_active !== 1 || (user.restaurant_id && user.restaurant_active !== 1)) {
+    if (session.is_active !== 1 || (session.restaurant_id && session.restaurant_active !== 1)) {
       await txDb.prepare(`
         UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'ACCOUNT_INACTIVE'
         WHERE family_id = ? AND revoked_at IS NULL
@@ -247,12 +249,12 @@ export async function rotateRefreshSession(
       sessionId: childSessionId,
       refreshToken: childToken,
       user: {
-        userId: user.id,
-        email: user.email,
-        name: user.name,
-        role: user.role,
-        restaurantId: user.restaurant_id,
-        kitchenStationId: user.kitchen_station_id,
+        userId: session.user_id,
+        email: session.email,
+        name: session.name,
+        role: session.role,
+        restaurantId: session.restaurant_id,
+        kitchenStationId: session.kitchen_station_id,
       } as AuthenticatedUser,
     };
   });

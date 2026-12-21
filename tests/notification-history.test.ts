@@ -21,7 +21,11 @@ const app = express().use(express.json()).use('/api/owner', ownerRoutes);
 beforeEach(() => {
   vi.resetAllMocks();
   db.prepare.mockImplementation((sql: string) => ({
-    get: vi.fn().mockResolvedValue({ total: 2 }),
+    get: vi.fn().mockResolvedValue({
+      total: 2,
+      unread_count: 2,
+      notifications: Array.from({ length: 21 }, (_, index) => ({ id: String(index) })),
+    }),
     all: vi.fn().mockResolvedValue(Array.from({ length: 21 }, (_, index) => ({ id: String(index) }))),
     run: db.run,
     sql,
@@ -37,7 +41,8 @@ describe('tenant notification history', () => {
     const page = db.prepare.mock.results[0].value;
     expect(page.sql).toContain('n.target_user_id = ?');
     expect(page.sql).toContain('n.restaurant_id = ?');
-    expect(page.all).toHaveBeenCalledWith('owner-a', 'restaurant-a', 'owner-a', 'OWNER', 20);
+    expect(page.get).toHaveBeenCalledWith('owner-a', 'restaurant-a', 'owner-a', 'OWNER', 20,
+      'restaurant-a', 'owner-a', 'OWNER', 'owner-a');
     await request(app).get('/api/owner/notifications?restaurantId=restaurant-b').expect(403);
   });
 

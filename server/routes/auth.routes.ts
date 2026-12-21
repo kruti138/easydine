@@ -6,6 +6,7 @@ import { getDb, withTransaction, type Database } from '../db/database.ts';
 import { generateTablePin, isEligibleVegetarianRestaurantType } from '../lib/vegetarian.ts';
 import {
   authenticate,
+  authenticateWithProfile,
   recordAuditLog,
   recordSecurityEvent,
   type AuthedRequest,
@@ -356,29 +357,24 @@ router.post('/email/verify', async (req, res) => {
     res.status(400).json({ error: 'Invalid or expired verification link' });
     return;
   }
-  const result = await withTransaction(async (txDb) => {
-    const token = await txDb.prepare(`
-      SELECT id, user_id FROM auth_one_time_tokens
+  const result = await getDb().prepare(`
+    WITH consumed AS (
+      UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP
       WHERE token_hash = ? AND purpose = 'EMAIL_VERIFICATION'
         AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-      FOR UPDATE
-    `).get(sha256(parsed.data.token)) as { id: string; user_id: string } | undefined;
-    if (!token) return undefined;
-    await txDb.prepare(`
-      UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?
-    `).run(token.id);
-    await txDb.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(token.user_id);
-    return txDb.prepare(`
-      SELECT id, email, name, role, restaurant_id, kitchen_station_id FROM users WHERE id = ?
-    `).get(token.user_id) as Promise<{
+      RETURNING user_id
+    )
+    UPDATE users u SET email_verified = 1
+    FROM consumed c WHERE u.id = c.user_id
+    RETURNING u.id, u.email, u.name, u.role, u.restaurant_id, u.kitchen_station_id
+  `).get(sha256(parsed.data.token)) as {
       id: string;
       email: string;
       name: string;
       role: StaffRole;
       restaurant_id: string | null;
       kitchen_station_id: string | null;
-    }>;
-  });
+    } | undefined;
   if (!result) {
     res.status(400).json({ error: 'Invalid or expired verification link' });
     return;
@@ -473,30 +469,25 @@ router.post('/password/reset', async (req, res) => {
     return;
   }
   const hashedPassword = await hashPassword(parsed.data.password);
-  const user = await withTransaction(async (txDb) => {
-    const token = await txDb.prepare(`
-      SELECT id, user_id FROM auth_one_time_tokens
+  const user = await getDb().prepare(`
+    WITH consumed AS (
+      UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP
       WHERE token_hash = ? AND purpose = 'PASSWORD_RESET'
         AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-      FOR UPDATE
-    `).get(sha256(parsed.data.token)) as { id: string; user_id: string } | undefined;
-    if (!token) return undefined;
-    await txDb.prepare(`
-      UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?
-    `).run(token.id);
-    await txDb.prepare(`
-      UPDATE users SET password_hash = ?, password_changed_at = CURRENT_TIMESTAMP::text,
+      RETURNING user_id
+    ), updated_user AS (
+      UPDATE users u SET password_hash = ?, password_changed_at = CURRENT_TIMESTAMP::text,
         failed_login_attempts = 0, locked_until = NULL
-      WHERE id = ?
-    `).run(hashedPassword, token.user_id);
-    await txDb.prepare(`
-      UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'PASSWORD_RESET'
-      WHERE user_id = ? AND revoked_at IS NULL
-    `).run(token.user_id);
-    return txDb.prepare(`
-      SELECT id, restaurant_id, email FROM users WHERE id = ?
-    `).get(token.user_id) as Promise<{ id: string; restaurant_id: string | null; email: string }>;
-  });
+      FROM consumed c WHERE u.id = c.user_id
+      RETURNING u.id, u.restaurant_id, u.email
+    ), revoked_sessions AS (
+      UPDATE auth_sessions s SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'PASSWORD_RESET'
+      FROM updated_user u WHERE s.user_id = u.id AND s.revoked_at IS NULL
+      RETURNING s.id
+    )
+    SELECT u.id, u.restaurant_id, u.email FROM updated_user u
+    LEFT JOIN (SELECT COUNT(*) AS revoked_count FROM revoked_sessions) r ON true
+  `).get(sha256(parsed.data.token), hashedPassword) as { id: string; restaurant_id: string | null; email: string } | undefined;
   if (!user) {
     res.status(400).json({ error: 'Invalid or expired password reset link' });
     return;
@@ -573,15 +564,13 @@ router.post('/mfa/confirm', async (req, res) => {
     await txDb.prepare('UPDATE auth_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?')
       .run(challenge.challenge_id);
     await txDb.prepare('DELETE FROM user_mfa_recovery_codes WHERE user_id = ?').run(challenge.id);
-    const recoveryCodes: string[] = [];
-    for (let index = 0; index < 10; index += 1) {
-      const code = createRecoveryCode();
-      recoveryCodes.push(code);
-      await txDb.prepare(`
-        INSERT INTO user_mfa_recovery_codes (id, user_id, code_hash)
-        VALUES (?, ?, ?)
-      `).run(`mrc_${crypto.randomBytes(12).toString('hex')}`, challenge.id, sha256(code));
-    }
+    const recoveryCodes = Array.from({ length: 10 }, () => createRecoveryCode());
+    await txDb.prepare(`
+      INSERT INTO user_mfa_recovery_codes (id, user_id, code_hash)
+      VALUES ${recoveryCodes.map(() => '(?, ?, ?)').join(',')}
+    `).run(...recoveryCodes.flatMap((code) => [
+      `mrc_${crypto.randomBytes(12).toString('hex')}`, challenge.id, sha256(code),
+    ]));
     return { user: challenge as AuthenticatedUser & Record<string, any>, recoveryCodes };
   });
   if (!result) {
@@ -751,30 +740,41 @@ router.post('/register-restaurant', async (req, res) => {
   }
 
   const db = getDb();
-  const existsSlug = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get<{ id: string }>(parsed.data.slug);
-  if (existsSlug) {
-    const pendingOwner = await db.prepare(`
-      SELECT id, email FROM users WHERE restaurant_id = ? AND role = 'OWNER'
-        AND lower(email) = lower(?) AND email_verified = 0
-    `).get<{ id: string; email: string }>(existsSlug.id, parsed.data.email);
-    if (pendingOwner) {
-      await createVerificationToken(pendingOwner.id, pendingOwner.email, existsSlug.id);
+  const preflight = await db.prepare(`
+    SELECT r.id AS slug_restaurant_id,
+           pending.id AS pending_owner_id,
+           pending.email AS pending_owner_email,
+           EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(?)) AS email_exists,
+           p.id AS plan_id, p.monthly_price, p.trial_days
+    FROM (SELECT 1) request
+    LEFT JOIN restaurants r ON r.slug = ?
+    LEFT JOIN users pending ON pending.restaurant_id = r.id
+      AND pending.role = 'OWNER' AND lower(pending.email) = lower(?) AND pending.email_verified = 0
+    LEFT JOIN plans p ON p.code = ?
+  `).get(parsed.data.email, parsed.data.slug, parsed.data.email, parsed.data.planCode) as {
+    slug_restaurant_id?: string;
+    pending_owner_id?: string;
+    pending_owner_email?: string;
+    email_exists: boolean;
+    plan_id?: string;
+    monthly_price?: number;
+    trial_days?: number;
+  };
+  if (preflight.slug_restaurant_id) {
+    if (preflight.pending_owner_id && preflight.pending_owner_email) {
+      await createVerificationToken(preflight.pending_owner_id, preflight.pending_owner_email, preflight.slug_restaurant_id);
       res.status(202).json({ verificationRequired: true });
       return;
     }
     res.status(409).json({ error: 'Restaurant URL slug is already taken' });
     return;
   }
-  const existsEmail = await db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(parsed.data.email);
-  if (existsEmail) {
+  if (preflight.email_exists) {
     res.status(202).json({ verificationRequired: true });
     return;
   }
 
-  const plan = await db.prepare('SELECT id,monthly_price,trial_days FROM plans WHERE code = ?').get(parsed.data.planCode) as
-    | { id: string; monthly_price: number; trial_days: number }
-    | undefined;
-  if (!plan) {
+  if (!preflight.plan_id || preflight.trial_days === undefined) {
     res.status(400).json({ error: 'Selected plan not found' });
     return;
   }
@@ -803,9 +803,9 @@ router.post('/register-restaurant', async (req, res) => {
         parsed.data.phone,
         parsed.data.restaurantType.toUpperCase(),
         parsed.data.foodCategory || 'Multi-Cuisine',
-        plan.id,
-        plan.trial_days,
-        plan.trial_days
+        preflight.plan_id,
+        preflight.trial_days,
+        preflight.trial_days
       );
 
     await txDb
@@ -817,7 +817,7 @@ router.post('/register-restaurant', async (req, res) => {
         `INSERT INTO subscriptions (id, restaurant_id, plan_id, billing_cycle, status, amount, expires_at)
          VALUES (?, ?, ?, 'MONTHLY', 'TRIAL', 0, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text)`
       )
-      .run(`sub_${crypto.randomBytes(6).toString('hex')}`, restId, plan.id, plan.trial_days);
+      .run(`sub_${crypto.randomBytes(6).toString('hex')}`, restId, preflight.plan_id, preflight.trial_days);
 
     await txDb
       .prepare(
@@ -889,30 +889,15 @@ router.post('/register-restaurant', async (req, res) => {
   });
 });
 
-router.get('/me', authenticate, async (req: AuthedRequest, res) => {
-  const db = getDb();
-  const dbUser = await db
-    .prepare('SELECT id, restaurant_id, name, email, phone, role, kitchen_station_id, preferences_json FROM users WHERE id = ?')
-    .get(req.user!.userId) as any;
-
-  let restaurant: Record<string, unknown> | null = null;
-  if (req.user?.restaurantId) {
-    restaurant =
-      (await db
-        .prepare(
-          'SELECT id, slug, name, logo_url, restaurant_type, currency_symbol, primary_color, subscription_status, onboarding_completed, onboarding_step FROM restaurants WHERE id = ?'
-        )
-        .get(req.user.restaurantId) as Record<string, unknown> | undefined) ?? null;
-  }
+router.get('/me', authenticateWithProfile, async (req: AuthedRequest, res) => {
   res.json({
     user: {
       ...req.user,
-      id: dbUser?.id || req.user?.userId,
-      name: dbUser?.name || req.user?.name,
-      phone: dbUser?.phone || '',
-      preferences: parseUserPreferences(dbUser?.preferences_json),
+      id: req.user?.userId,
+      phone: req.profile?.phone || '',
+      preferences: parseUserPreferences(req.profile?.preferencesJson),
     },
-    restaurant,
+    restaurant: req.profile?.restaurant ?? null,
   });
 });
 
@@ -947,12 +932,11 @@ router.post('/logout', async (req, res) => {
   }
   const refreshToken = getRefreshCookie(req);
   if (refreshToken) {
-    const row = await getDb().prepare('SELECT user_id, restaurant_id FROM auth_sessions s JOIN users u ON u.id = s.user_id WHERE refresh_token_hash = ?')
-      .get(sha256(refreshToken)) as { user_id: string; restaurant_id: string | null } | undefined;
-    await getDb().prepare(`
-      UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP), revoke_reason = 'LOGOUT'
-      WHERE refresh_token_hash = ?
-    `).run(sha256(refreshToken));
+    const row = await getDb().prepare(`
+      UPDATE auth_sessions s SET revoked_at = COALESCE(s.revoked_at, CURRENT_TIMESTAMP), revoke_reason = 'LOGOUT'
+      FROM users u WHERE u.id = s.user_id AND s.refresh_token_hash = ?
+      RETURNING s.user_id, u.restaurant_id
+    `).get(sha256(refreshToken)) as { user_id: string; restaurant_id: string | null } | undefined;
     if (row) {
       await recordSecurityEvent({
         restaurantId: row.restaurant_id,
@@ -1044,10 +1028,10 @@ router.put('/profile', authenticate, async (req: AuthedRequest, res) => {
   }
   const { name, phone } = parsed.data;
   const db = getDb();
-  await db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(name.trim(), (phone ?? '').trim(), req.user!.userId);
-  const updated = await db
-    .prepare('SELECT id, name, email, phone, role, restaurant_id, kitchen_station_id, preferences_json FROM users WHERE id = ?')
-    .get(req.user!.userId) as any;
+  const updated = await db.prepare(`
+    UPDATE users SET name = ?, phone = ? WHERE id = ?
+    RETURNING id, name, email, phone, role, restaurant_id, kitchen_station_id, preferences_json
+  `).get(name.trim(), (phone ?? '').trim(), req.user!.userId) as any;
   res.json({
     user: {
       id: updated.id,

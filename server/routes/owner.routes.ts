@@ -1,6 +1,5 @@
 import { publishTableChange } from '../services/socket.ts';
 import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
-import { groupRowsBy } from '../db/group-rows.ts';
 import crypto from 'crypto';
 import { Router, type NextFunction, type Response } from 'express';
 import QRCode from 'qrcode';
@@ -224,22 +223,24 @@ const visibleNotifications = `
   )
 `;
 
-async function getNotificationPage(restaurantId: string, userId: string, role: string, offset = 0) {
-  const db = getDb();
-  const [notifications, unread] = await Promise.all([
-    db.prepare(`
+async function getNotificationPage(restaurantId: string, userId: string, role: string, offset = 0, db = getDb()) {
+  const row = await db.prepare(`
+    WITH page AS (
       SELECT n.id, n.type, n.title, n.message, n.created_at, r.read_at
       FROM notifications n LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = ?
       WHERE ${visibleNotifications}
       ORDER BY n.created_at DESC, n.id DESC LIMIT 21 OFFSET ?
-    `).all(userId, restaurantId, userId, role, offset),
-    db.prepare(`
+    ), unread AS (
       SELECT COUNT(*) AS total FROM notifications n
       WHERE ${visibleNotifications}
         AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = ?)
-    `).get(restaurantId, userId, role, userId),
-  ]);
-  return { notifications: notifications.slice(0, 20), unreadCount: Number(unread?.total ?? 0), hasMore: notifications.length > 20 };
+    )
+    SELECT COALESCE((SELECT json_agg(to_jsonb(page) ORDER BY page.created_at DESC, page.id DESC) FROM page), '[]'::json) AS notifications,
+      (SELECT total FROM unread) AS unread_count
+  `).get(userId, restaurantId, userId, role, offset, restaurantId, userId, role, userId) as
+    { notifications: Array<Record<string, unknown>>; unread_count: number | string };
+  const notifications = row?.notifications ?? [];
+  return { notifications: notifications.slice(0, 20), unreadCount: Number(row?.unread_count ?? 0), hasMore: notifications.length > 20 };
 }
 
 router.get('/notifications', async (req: AuthedRequest, res) => {
@@ -312,24 +313,19 @@ router.put('/operating-status', async (req: AuthedRequest, res) => {
 
 // Owner & Manager Complete Analytics Overview
 async function loadOverviewOrders(db: ReturnType<typeof getDb>, restaurantId: string, limit: number) {
-  const activeOrders = await db
-    .prepare(
-      `SELECT o.*, t.table_number
-       FROM orders o JOIN tables t ON t.id = o.table_id
-       WHERE o.restaurant_id = ?
-       ORDER BY o.created_at DESC LIMIT ?`
-    )
-    .all(restaurantId, limit) as Array<Record<string, any> & { id: string }>;
-  const activeOrderItems = activeOrders.length
-    ? await db.prepare(
-      `SELECT * FROM order_items WHERE order_id IN (${activeOrders.map(() => '?').join(', ')})`
-    ).all(...activeOrders.map((order) => order.id)) as Array<Record<string, any> & { order_id: string }>
-    : [];
-  const itemsByOrder = groupRowsBy(activeOrderItems, (item) => item.order_id);
-  return activeOrders.map((order) => ({
-    ...order,
-    items: itemsByOrder.get(order.id) ?? [],
-  }));
+  return db.prepare(`
+    SELECT o.*, t.table_number, COALESCE(items.rows, '[]'::json) AS items
+    FROM orders o
+    JOIN tables t ON t.id = o.table_id
+    LEFT JOIN LATERAL (
+      SELECT json_agg(to_jsonb(i)) AS rows
+      FROM order_items i
+      WHERE i.order_id = o.id
+    ) items ON TRUE
+    WHERE o.restaurant_id = ?
+    ORDER BY o.created_at DESC
+    LIMIT ?
+  `).all(restaurantId, limit) as Promise<Array<Record<string, any> & { id: string }>>;
 }
 
 function loadPaymentBreakdown(db: ReturnType<typeof getDb>, restaurantId: string) {
@@ -342,17 +338,86 @@ function loadPaymentBreakdown(db: ReturnType<typeof getDb>, restaurantId: string
     .all(restaurantId);
 }
 
-function loadRecentPayments(db: ReturnType<typeof getDb>, restaurantId: string) {
-  return db
-    .prepare(
-      `SELECT p.*, b.bill_number, t.table_number
-       FROM payments p
-       JOIN bills b ON b.id = p.bill_id
-       JOIN tables t ON t.id = b.table_id
-       WHERE p.restaurant_id = ?
-       ORDER BY p.created_at DESC LIMIT 30`
-    )
-    .all(restaurantId);
+async function loadPaymentData(db: ReturnType<typeof getDb>, restaurantId: string) {
+  return db.prepare(`
+    SELECT
+      COALESCE((
+        SELECT json_agg(to_jsonb(breakdown)) FROM (
+          SELECT method, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total
+          FROM payments WHERE restaurant_id = ? AND status = 'PAID'
+          GROUP BY method
+        ) breakdown
+      ), '[]'::json) AS payment_breakdown,
+      COALESCE((
+        SELECT json_agg(to_jsonb(recent) ORDER BY recent.created_at DESC) FROM (
+          SELECT p.*, b.bill_number, t.table_number
+          FROM payments p
+          JOIN bills b ON b.id = p.bill_id
+          JOIN tables t ON t.id = b.table_id
+          WHERE p.restaurant_id = ?
+          ORDER BY p.created_at DESC LIMIT 30
+        ) recent
+      ), '[]'::json) AS recent_payments
+  `).get(restaurantId, restaurantId) as Promise<{
+    payment_breakdown: Array<Record<string, unknown>>;
+    recent_payments: Array<Record<string, unknown>>;
+  }>;
+}
+
+async function loadOverviewOperationalData(db: ReturnType<typeof getDb>, restaurantId: string, summary: boolean) {
+  const limit = summary ? 10 : 30;
+  return db.prepare(`
+    SELECT
+      COALESCE((
+        SELECT json_agg(to_jsonb(active) ORDER BY active.created_at DESC) FROM (
+          SELECT o.*, t.table_number,
+            COALESCE(items.rows, '[]'::json) AS items
+          FROM orders o
+          JOIN tables t ON t.id = o.table_id
+          LEFT JOIN LATERAL (
+            SELECT json_agg(to_jsonb(i)) AS rows
+            FROM order_items i WHERE i.order_id = o.id
+          ) items ON TRUE
+          WHERE o.restaurant_id = ?
+          ORDER BY o.created_at DESC LIMIT ?
+        ) active
+      ), '[]'::json) AS active_orders,
+      COALESCE((
+        SELECT json_agg(to_jsonb(best) ORDER BY best.qty_sold DESC) FROM (
+          SELECT oi.item_name, SUM(oi.quantity) AS qty_sold, SUM(oi.total_price) AS revenue
+          FROM order_items oi JOIN orders o ON o.id = oi.order_id
+          WHERE oi.restaurant_id = ? AND o.status NOT IN ('REJECTED','CANCELLED')
+          GROUP BY oi.item_name ORDER BY qty_sold DESC LIMIT 6
+        ) best
+      ), '[]'::json) AS bestselling,
+      ${summary ? "NULL::json AS low_stock" : `COALESCE((
+        SELECT json_agg(to_jsonb(stock)) FROM (
+          SELECT * FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold
+        ) stock
+      ), '[]'::json) AS low_stock`},
+      ${summary ? 'NULL::json AS peak_hours' : `COALESCE((
+        SELECT json_agg(to_jsonb(hours) ORDER BY hours.hour ASC) FROM (
+          SELECT to_char(created_at::timestamp, 'HH24:00') AS hour,
+            COUNT(*) AS orders, COALESCE(SUM(total_amount),0) AS revenue
+          FROM orders WHERE restaurant_id = ?
+          GROUP BY to_char(created_at::timestamp, 'HH24:00')
+          ORDER BY hour ASC
+        ) hours
+      ), '[]'::json) AS peak_hours`},
+      ${summary
+        ? '(SELECT COUNT(*) FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold)'
+        : 'NULL::bigint'} AS low_stock_count
+  `).get(...(
+    summary
+      ? [restaurantId, limit, restaurantId, restaurantId]
+      : [restaurantId, limit, restaurantId, restaurantId, restaurantId]
+  )) as Promise<{
+    active_orders: Array<Record<string, unknown>>;
+    bestselling: Array<Record<string, unknown>>;
+    low_stock: Array<Record<string, unknown>> | null;
+    peak_hours: Array<Record<string, unknown>> | null;
+    low_stock_count: number | string;
+  }>;
 }
 
 router.get('/overview', async (req: AuthedRequest, res) => {
@@ -365,11 +430,8 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     return;
   }
   if (view === 'payments') {
-    const [paymentBreakdown, recentPayments] = await Promise.all([
-      loadPaymentBreakdown(db, restaurantId),
-      loadRecentPayments(db, restaurantId),
-    ]);
-    res.json({ paymentBreakdown, recentPayments });
+    const payments = await loadPaymentData(db, restaurantId);
+    res.json({ paymentBreakdown: payments.payment_breakdown, recentPayments: payments.recent_payments });
     return;
   }
   if (view === 'manager') {
@@ -402,15 +464,22 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     return;
   }
   const summary = view === 'summary';
-  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId);
-  const settings = await db.prepare(summary
-    ? 'SELECT notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?'
-    : 'SELECT * FROM restaurant_settings WHERE restaurant_id = ?').get(restaurantId);
-  const plan = await db
-    .prepare('SELECT p.* FROM plans p JOIN restaurants r ON r.subscription_plan_id = p.id WHERE r.id = ?')
-    .get(restaurantId);
-
-  const revenueStats = await db.prepare(`
+  const overview = await withTransaction(async (db) => {
+  const base = await db.prepare(`
+    SELECT to_jsonb(r) AS restaurant,
+      CASE WHEN ? THEN jsonb_build_object('notification_prefs_json', s.notification_prefs_json)
+        ELSE to_jsonb(s) END AS settings,
+      to_jsonb(p) AS plan
+    FROM restaurants r
+    LEFT JOIN restaurant_settings s ON s.restaurant_id = r.id
+    LEFT JOIN plans p ON p.id = r.subscription_plan_id
+    WHERE r.id = ?
+  `).get(summary, restaurantId) as {
+    restaurant: Record<string, unknown>;
+    settings: Record<string, any> | null;
+    plan: Record<string, unknown> | null;
+  } | undefined;
+  const stats = await db.prepare(`
     WITH collected AS (
       SELECT p.amount, p.refund_amount,
         COALESCE(p.verified_at, p.created_at::timestamptz) AT TIME ZONE r.operational_timezone AS collected_at,
@@ -418,7 +487,7 @@ router.get('/overview', async (req: AuthedRequest, res) => {
         CURRENT_TIMESTAMP AT TIME ZONE r.operational_timezone AS local_now
       FROM payments p JOIN restaurants r ON r.id = p.restaurant_id
       WHERE p.restaurant_id = ? AND p.status IN ('PAID','PARTIALLY_REFUND_PROCESSED','REFUND_PROCESSED')
-    )
+    ), revenue_stats AS (
     SELECT
       COALESCE(SUM(amount) FILTER (WHERE collected_at::date = local_now::date), 0)
         - COALESCE(SUM(refund_amount) FILTER (WHERE refunded_at::date = local_now::date), 0) AS today_revenue,
@@ -430,94 +499,68 @@ router.get('/overview', async (req: AuthedRequest, res) => {
       COALESCE(SUM(refund_amount), 0) AS total_refunded,
       COALESCE(SUM(amount - refund_amount), 0) AS net_collected
     FROM collected
-  `).get(restaurantId);
-
-  const orderStats = await db
-    .prepare(
-      `SELECT
+  ), order_stats AS (
+    SELECT
         COUNT(*) as total_orders,
         COALESCE(AVG(total_amount), 0) as avg_order_value,
         COALESCE(AVG(CASE WHEN ready_at IS NOT NULL AND created_at IS NOT NULL THEN EXTRACT(EPOCH FROM (ready_at::timestamp - created_at::timestamp)) / 60.0 ELSE NULL END), 16) as avg_prep_mins
-       FROM orders WHERE restaurant_id = ? AND status NOT IN ('REJECTED','CANCELLED')`
-    )
-    .get(restaurantId) as { total_orders: number; avg_order_value: number; avg_prep_mins: number };
-
-  const bestselling = await db
-    .prepare(
-      `SELECT oi.item_name, SUM(oi.quantity) as qty_sold, SUM(oi.total_price) as revenue
-       FROM order_items oi
-       JOIN orders o ON o.id = oi.order_id
-       WHERE oi.restaurant_id = ? AND o.status NOT IN ('REJECTED','CANCELLED')
-       GROUP BY oi.item_name
-       ORDER BY qty_sold DESC LIMIT 6`
-    )
-    .all(restaurantId);
-
-  const tableStats = await db
-    .prepare(
-      `SELECT COUNT(*) as total_tables,
+      FROM orders WHERE restaurant_id = ? AND status NOT IN ('REJECTED','CANCELLED')
+  ), table_stats AS (
+    SELECT COUNT(*) as total_tables,
               SUM(CASE WHEN status != 'AVAILABLE' THEN 1 ELSE 0 END) as occupied_tables
-       FROM tables WHERE restaurant_id = ?`
-    )
-    .get(restaurantId) as { total_tables: number; occupied_tables: number };
-
-  const lowStock = summary ? undefined : await db
-    .prepare('SELECT * FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold')
-    .all(restaurantId);
-
-  const gameMetrics = await db
-    .prepare(
-      `SELECT COUNT(*) as total_plays,
+      FROM tables WHERE restaurant_id = ?
+  ), game_metrics AS (
+    SELECT COUNT(*) as total_plays,
               COUNT(DISTINCT loyalty_account_id) as unique_players,
               COALESCE(SUM(points_awarded), 0) as total_points_awarded
-       FROM game_scores WHERE restaurant_id = ?`
-    )
-    .get(restaurantId);
+      FROM game_scores WHERE restaurant_id = ?
+  )
+  SELECT revenue_stats.*, order_stats.*, table_stats.*, game_metrics.*
+  FROM revenue_stats CROSS JOIN order_stats CROSS JOIN table_stats CROSS JOIN game_metrics
+  `).get(restaurantId, restaurantId, restaurantId, restaurantId);
 
   const couponsRedeemed = summary ? undefined : await db
     .prepare('SELECT COUNT(*) as cnt FROM coupon_redemptions WHERE restaurant_id = ?')
     .get(restaurantId) as { cnt: number };
 
-  const notificationPage = await getNotificationPage(restaurantId, req.user!.userId, req.user!.role);
+  const notificationPage = await getNotificationPage(restaurantId, req.user!.userId, req.user!.role, 0, db);
 
-  const peakHours = summary ? undefined : await db
-    .prepare(
-      `SELECT to_char(created_at::timestamp, 'HH24:00') as hour, COUNT(*) as orders, COALESCE(SUM(total_amount),0) as revenue
-       FROM orders WHERE restaurant_id = ?
-       GROUP BY to_char(created_at::timestamp, 'HH24:00')
-       ORDER BY hour ASC`
-    )
-    .all(restaurantId);
-
-  const [activeOrders, paymentBreakdown, recentPayments, lowStockCount] = await Promise.all([
-    loadOverviewOrders(db, restaurantId, summary ? 10 : 30),
-    summary ? undefined : loadPaymentBreakdown(db, restaurantId),
-    summary ? undefined : loadRecentPayments(db, restaurantId),
-    summary ? db.prepare('SELECT COUNT(*) as count FROM ingredients WHERE restaurant_id = ? AND stock_qty <= min_threshold')
-      .get(restaurantId).then((row) => Number(row?.count ?? 0)) : lowStock?.length,
+  const [operational, payments] = await Promise.all([
+    loadOverviewOperationalData(db, restaurantId, summary),
+    summary ? undefined : loadPaymentData(db, restaurantId),
   ]);
+  const gameMetrics = stats ? {
+    total_plays: stats.total_plays,
+    unique_players: stats.unique_players,
+    total_points_awarded: stats.total_points_awarded,
+  } : undefined;
 
-  res.json({
-    restaurant,
-    settings: summary ? undefined : settings,
-    receiptEmailEnabled: JSON.parse(settings?.notification_prefs_json || '{}')?.receiptEmail !== false,
-    plan,
+  return {
+    restaurant: base?.restaurant,
+    settings: summary ? undefined : base?.settings,
+    receiptEmailEnabled: JSON.parse(base?.settings?.notification_prefs_json || '{}')?.receiptEmail !== false,
+    plan: base?.plan ?? undefined,
     kpis: {
-      ...revenueStats,
-      ...orderStats,
-      ...tableStats,
-      lowStockCount,
+      ...stats,
+      total_plays: undefined,
+      unique_players: undefined,
+      total_points_awarded: undefined,
       gameMetrics,
+      lowStockCount: summary
+        ? Number(operational?.low_stock_count ?? 0)
+        : operational?.low_stock?.length ?? 0,
       couponsRedeemed: couponsRedeemed?.cnt,
     },
-    activeOrders,
-    bestselling,
-    paymentBreakdown,
-    recentPayments,
-    lowStock,
+    activeOrders: operational?.active_orders,
+    paymentBreakdown: payments?.payment_breakdown,
+    recentPayments: payments?.recent_payments,
+    lowStock: summary ? undefined : operational?.low_stock,
     ...notificationPage,
-    peakHours,
+    bestselling: operational?.bestselling,
+    peakHours: summary ? undefined : operational?.peak_hours,
+  };
   });
+  res.json(overview);
 });
 
 // Categories & Menu Management
@@ -525,9 +568,10 @@ router.get('/menu', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const categories = await db.prepare('SELECT * FROM categories WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId);
-  const stations = await db.prepare('SELECT * FROM kitchen_stations WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId);
-  const items = (await db
+  const [categories, stations, itemRows] = await Promise.all([
+    db.prepare('SELECT * FROM categories WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId),
+    db.prepare('SELECT * FROM kitchen_stations WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId),
+    db
     .prepare(
       `SELECT m.*, c.name as category_name, ks.name as station_name
        FROM menu_items m
@@ -535,8 +579,9 @@ router.get('/menu', async (req: AuthedRequest, res) => {
        LEFT JOIN kitchen_stations ks ON ks.id = m.kitchen_station_id
        WHERE m.restaurant_id = ? ORDER BY c.sort_order ASC, m.name ASC`
     )
-    .all(restaurantId))
-    .map((m: any) => ({
+    .all(restaurantId),
+  ]);
+  const items = itemRows.map((m: any) => ({
       ...m,
       variants: JSON.parse(m.variants_json || '[]'),
       addons: JSON.parse(m.addons_json || '[]'),
@@ -571,7 +616,7 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     max_ord: number;
   };
   const cid = `cat_${crypto.randomBytes(6).toString('hex')}`;
-  await db.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type) VALUES (?, ?, ?, ?, ?, ?)').run(
+  const category = await db.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type) VALUES (?, ?, ?, ?, ?, ?) RETURNING *').get(
     cid,
     restaurantId,
     name.trim(),
@@ -579,7 +624,7 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     sortOrder ?? maxRow.max_ord + 1,
     normalizedTags[0]
   );
-  res.status(201).json({ category: await db.prepare('SELECT * FROM categories WHERE id = ?').get(cid) });
+  res.status(201).json({ category });
 });
 
 router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
@@ -601,7 +646,7 @@ router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
     }
     nextCategoryDietary = normalized[0];
   }
-  await db.prepare('UPDATE categories SET name = ?, description = ?, sort_order = ?, is_active = ?, dietary_type = ? WHERE id = ? AND restaurant_id = ?').run(
+  const category = await db.prepare('UPDATE categories SET name = ?, description = ?, sort_order = ?, is_active = ?, dietary_type = ? WHERE id = ? AND restaurant_id = ? RETURNING *').get(
     b.name ?? existing.name,
     b.description ?? existing.description,
     b.sortOrder !== undefined ? Number(b.sortOrder) : existing.sort_order,
@@ -610,7 +655,7 @@ router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
     req.params.categoryId,
     restaurantId
   );
-  res.json({ category: await db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.categoryId) });
+  res.json({ category });
 });
 
 router.post('/categories/reorder', async (req: AuthedRequest, res) => {
@@ -622,9 +667,11 @@ router.post('/categories/reorder', async (req: AuthedRequest, res) => {
     return;
   }
   await withTransaction(async (txDb) => {
-    for (const [idx, cid] of categoryIds.entries()) {
-      await txDb.prepare('UPDATE categories SET sort_order = ? WHERE id = ? AND restaurant_id = ?').run(idx + 1, cid, restaurantId);
-    }
+    await txDb.prepare(`
+      UPDATE categories c SET sort_order = changes.sort_order
+      FROM jsonb_to_recordset(?::jsonb) AS changes(id text, sort_order bigint)
+      WHERE c.id = changes.id AND c.restaurant_id = ?
+    `).run(JSON.stringify(categoryIds.map((id, index) => ({ id, sort_order: index + 1 }))), restaurantId);
   });
   const categories = await getDb().prepare('SELECT * FROM categories WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId);
   res.json({ categories });
@@ -658,18 +705,20 @@ router.delete('/categories/:categoryId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const hasOrderedItems = await db
-    .prepare(
-      `SELECT oi.id FROM order_items oi
-       JOIN menu_items mi ON mi.id = oi.menu_item_id
-       WHERE mi.category_id = ? AND mi.restaurant_id = ? LIMIT 1`
-    )
-    .get(req.params.categoryId, restaurantId);
-  if (hasOrderedItems) {
+  const deleted = await db.prepare(`
+    DELETE FROM categories c
+    WHERE c.id = ? AND c.restaurant_id = ?
+      AND NOT EXISTS (SELECT 1 FROM menu_items mi JOIN order_items oi ON oi.menu_item_id = mi.id
+        WHERE mi.category_id = c.id AND mi.restaurant_id = c.restaurant_id AND oi.restaurant_id = c.restaurant_id)
+    RETURNING c.id
+  `).get(req.params.categoryId, restaurantId);
+  if (!deleted && await db.prepare(`
+    SELECT 1 FROM order_items oi JOIN menu_items mi ON mi.id = oi.menu_item_id
+    WHERE mi.category_id = ? AND mi.restaurant_id = ? AND oi.restaurant_id = ? LIMIT 1
+  `).get(req.params.categoryId, restaurantId, restaurantId)) {
     res.status(409).json({ error: 'Cannot delete a category whose items have historical orders. Disable or move the items instead.' });
     return;
   }
-  await db.prepare('DELETE FROM categories WHERE id = ? AND restaurant_id = ?').run(req.params.categoryId, restaurantId);
   res.json({ deleted: true });
 });
 
@@ -751,13 +800,14 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     }
   }
   const mid = `item_${crypto.randomBytes(6).toString('hex')}`;
-  await db.prepare(
+  const saved = await db.prepare(
     `INSERT INTO menu_items (
        id, restaurant_id, category_id, kitchen_station_id, name, description, price, discount_percent,
        image_url, is_veg, dietary_type, dietary_tags_json, is_available, prep_time_mins, spice_level, allergens,
        is_bestseller, is_todays_special, variants_json, addons_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING *`
+  ).get(
     mid,
     restaurantId,
     categoryId,
@@ -780,7 +830,6 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     JSON.stringify(addons ?? [])
   );
 
-  const saved = await db.prepare('SELECT * FROM menu_items WHERE id = ?').get(mid) as any;
   res.status(201).json({ item: { ...saved, dietaryTags: normalizedTags } });
 });
 
@@ -850,13 +899,14 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   }
   const nextDietary = nextTags.includes('VEGAN') && nextTags.length === 1 ? 'VEGAN' : nextTags[0];
 
-  await db.prepare(
+  const updated = await db.prepare(
     `UPDATE menu_items SET
        category_id = ?, name = ?, description = ?, price = ?, discount_percent = ?, image_url = ?,
        is_veg = 1, dietary_type = ?, dietary_tags_json = ?, is_available = ?, is_bestseller = ?, is_todays_special = ?,
        spice_level = ?, prep_time_mins = ?, variants_json = ?, addons_json = ?
-     WHERE id = ? AND restaurant_id = ?`
-  ).run(
+     WHERE id = ? AND restaurant_id = ?
+     RETURNING *`
+  ).get(
     b.categoryId ?? existing.category_id,
     b.name ?? existing.name,
     b.description ?? existing.description,
@@ -876,7 +926,6 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
     restaurantId
   );
 
-  const updated = await db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.params.itemId) as any;
   res.json({ item: { ...updated, dietaryTags: nextTags } });
 });
 
@@ -884,14 +933,16 @@ router.delete('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const hasOrders = await db
-    .prepare('SELECT id FROM order_items WHERE menu_item_id = ? AND restaurant_id = ? LIMIT 1')
-    .get(req.params.itemId, restaurantId);
-  if (hasOrders) {
+  const deleted = await db.prepare(`
+    DELETE FROM menu_items m WHERE m.id = ? AND m.restaurant_id = ?
+      AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.menu_item_id = m.id AND oi.restaurant_id = m.restaurant_id)
+    RETURNING m.id
+  `).get(req.params.itemId, restaurantId);
+  if (!deleted && await db.prepare('SELECT id FROM order_items WHERE menu_item_id = ? AND restaurant_id = ? LIMIT 1')
+    .get(req.params.itemId, restaurantId)) {
     res.status(409).json({ error: 'Cannot delete a menu item that has historical orders. Mark it unavailable instead.' });
     return;
   }
-  await db.prepare('DELETE FROM menu_items WHERE id = ? AND restaurant_id = ?').run(req.params.itemId, restaurantId);
   res.json({ deleted: true });
 });
 
@@ -900,12 +951,13 @@ router.get('/tables', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const restaurant = await db.prepare('SELECT slug, name FROM restaurants WHERE id = ?').get(restaurantId);
-  const floors = await db.prepare('SELECT * FROM floors WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId);
-  const waiters = await db
+  const [restaurant, floors, waiters, tables] = await Promise.all([
+    db.prepare('SELECT slug, name FROM restaurants WHERE id = ?').get(restaurantId),
+    db.prepare('SELECT * FROM floors WHERE restaurant_id = ? ORDER BY sort_order ASC').all(restaurantId),
+    db
     .prepare("SELECT id, name, email FROM users WHERE restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1")
-    .all(restaurantId);
-  const tables = await db
+    .all(restaurantId),
+    db
     .prepare(
       `SELECT t.*, f.name as floor_name, u.name as assigned_waiter_name
        FROM tables t
@@ -913,7 +965,8 @@ router.get('/tables', async (req: AuthedRequest, res) => {
        LEFT JOIN users u ON u.id = t.assigned_waiter_id
        WHERE t.restaurant_id = ? ORDER BY t.table_number ASC`
     )
-    .all(restaurantId);
+    .all(restaurantId),
+  ]);
   res.json({
     restaurant,
     floors,
@@ -937,20 +990,23 @@ router.post('/tables', async (req: AuthedRequest, res) => {
   const tid = `tbl_${crypto.randomBytes(6).toString('hex')}`;
   const qrToken = `qr_${randomToken()}`;
   const diningPin = generateTablePin();
-  if (floorId && !await getDb().prepare('SELECT id FROM floors WHERE id = ? AND restaurant_id = ?').get(floorId, restaurantId)) {
+  const assignments = await db.prepare(`
+    SELECT EXISTS (SELECT 1 FROM floors WHERE id = ? AND restaurant_id = ?) AS floor_valid,
+           EXISTS (SELECT 1 FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1) AS waiter_valid
+  `).get(floorId ?? null, restaurantId, assignedWaiterId ?? null, restaurantId) as { floor_valid: boolean; waiter_valid: boolean };
+  if (floorId && !assignments.floor_valid) {
     res.status(400).json({ error: 'Floor does not belong to this restaurant' });
     return;
   }
-  if (assignedWaiterId && !await getDb().prepare(`
-    SELECT id FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1
-  `).get(assignedWaiterId, restaurantId)) {
+  if (assignedWaiterId && !assignments.waiter_valid) {
     res.status(400).json({ error: 'Assigned staff member does not belong to this restaurant' });
     return;
   }
-  await db.prepare(
+  const table = await db.prepare(
     `INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, assigned_waiter_id, qr_token, dining_pin, dining_pin_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+     RETURNING *`
+  ).get(
     tid,
     restaurantId,
     floorId ?? null,
@@ -960,9 +1016,8 @@ router.post('/tables', async (req: AuthedRequest, res) => {
     assignedWaiterId ?? null,
     qrToken,
     hashTablePin(diningPin)
-  );
+  ) as any;
 
-  const table = await db.prepare('SELECT * FROM tables WHERE id = ?').get(tid) as any;
   const { dining_pin_hash: _pinHash, ...safeTable } = table;
   res.status(201).json({ table: { ...safeTable, dining_pin: diningPin } });
 });
@@ -977,11 +1032,15 @@ router.post('/tables/:tableId/regenerate-pin', async (req: AuthedRequest, res) =
     return;
   }
   const newPin = generateTablePin();
-  await db.prepare(`
+  const table = await db.prepare(`
     UPDATE tables SET dining_pin = '', dining_pin_hash = ?
     WHERE id = ? AND restaurant_id = ?
-  `).run(hashTablePin(newPin), req.params.tableId, restaurantId);
-  const table = await db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.tableId) as any;
+    RETURNING *
+  `).get(hashTablePin(newPin), req.params.tableId, restaurantId) as any;
+  if (!table) {
+    res.status(404).json({ error: 'Table not found' });
+    return;
+  }
   const { dining_pin_hash: _pinHash, ...safeTable } = table;
   await recordSecurityEvent({
     restaurantId,
@@ -997,17 +1056,16 @@ router.post('/tables/:tableId/regenerate-pin', async (req: AuthedRequest, res) =
 router.post('/tables/:tableId/regenerate-qr', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
-  const table = await getDb().prepare('SELECT id, qr_token FROM tables WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.tableId, restaurantId) as { id: string; qr_token: string } | undefined;
-  if (!table) {
+  const newToken = `qr_${randomToken()}`;
+  const rotated = await getDb().prepare(`
+    UPDATE tables SET previous_qr_token = qr_token, qr_token = ?, previous_qr_token_expires_at = CURRENT_TIMESTAMP
+    WHERE id = ? AND restaurant_id = ?
+    RETURNING id
+  `).get(newToken, req.params.tableId, restaurantId);
+  if (!rotated) {
     res.status(404).json({ error: 'Table not found' });
     return;
   }
-  const newToken = `qr_${randomToken()}`;
-  await getDb().prepare(`
-    UPDATE tables SET qr_token = ?, previous_qr_token = ?, previous_qr_token_expires_at = CURRENT_TIMESTAMP
-    WHERE id = ? AND restaurant_id = ?
-  `).run(newToken, table.qr_token, table.id, restaurantId);
   await recordSecurityEvent({
     restaurantId,
     userId: req.user?.userId,
@@ -1049,21 +1107,22 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
       if (await hasUnresolvedTableWork(tx, restaurantId, req.params.tableId)) return false;
       revoked = await closeTableSessions(tx, restaurantId, req.params.tableId);
     }
-    const result = await tx.prepare(`
+    const updated = await tx.prepare(`
       UPDATE tables SET label = COALESCE(?, label), capacity = COALESCE(?, capacity),
         assigned_waiter_id = CASE WHEN ? THEN ? ELSE assigned_waiter_id END,
         status = COALESCE(?, status)
       WHERE id = ? AND restaurant_id = ?
-    `).run(b.label ?? null, b.capacity ?? null, b.assignedWaiterId !== undefined, b.assignedWaiterId ?? null,
+      RETURNING *
+    `).get(b.label ?? null, b.capacity ?? null, b.assignedWaiterId !== undefined, b.assignedWaiterId ?? null,
       b.status ?? null, req.params.tableId, restaurantId);
-    return result.changes === 1;
+    return updated ? { table: updated, revoked } : null;
   });
   if (!changed) {
     res.status(409).json({ error: 'Table changes conflict with an active workflow or an invalid waiter assignment' });
     return;
   }
-  publishTableChange(restaurantId, String(req.params.tableId), revoked);
-  res.json({ table: await db.prepare('SELECT * FROM tables WHERE id = ? AND restaurant_id = ?').get(req.params.tableId, restaurantId) });
+  publishTableChange(restaurantId, String(req.params.tableId), changed.revoked);
+  res.json({ table: changed.table });
 });
 
 router.delete('/tables/:tableId', async (req: AuthedRequest, res) => {
@@ -1089,20 +1148,23 @@ router.get('/tables/:tableId/qr', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const table = await db.prepare('SELECT * FROM tables WHERE id = ? AND restaurant_id = ?').get(req.params.tableId, restaurantId) as
-    | { table_number: string; label: string; qr_token: string }
+  const table = await db.prepare(`
+    SELECT t.table_number, t.label, t.qr_token, r.slug, r.name
+    FROM tables t JOIN restaurants r ON r.id = t.restaurant_id
+    WHERE t.id = ? AND t.restaurant_id = ?
+  `).get(req.params.tableId, restaurantId) as
+    | { table_number: string; label: string; qr_token: string; slug: string; name: string }
     | undefined;
-  const rest = await db.prepare('SELECT slug, name FROM restaurants WHERE id = ?').get(restaurantId) as { slug: string; name: string };
   if (!table) {
     res.status(404).json({ error: 'Table not found' });
     return;
   }
 
   const baseUrl = process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' ? process.env.APP_URL : `${req.protocol}://${req.get('host')}`;
-  const targetUrl = `${baseUrl}/r/${rest.slug}/table/${table.table_number}?qr=${encodeURIComponent(table.qr_token)}`;
+  const targetUrl = `${baseUrl}/r/${table.slug}/table/${table.table_number}?qr=${encodeURIComponent(table.qr_token)}`;
   const pngDataUrl = await QRCode.toDataURL(targetUrl, { width: 320, margin: 2 });
   const svgString = await QRCode.toString(targetUrl, { type: 'svg', margin: 2 });
-  res.json({ targetUrl, pngDataUrl, svgString, tableNumber: table.table_number, restaurantName: rest.name });
+  res.json({ targetUrl, pngDataUrl, svgString, tableNumber: table.table_number, restaurantName: table.name });
 });
 
 async function ensureDefaultStaffSections(restaurantId: string): Promise<void> {
@@ -1129,22 +1191,19 @@ router.get('/staff', async (req: AuthedRequest, res) => {
   if (!restaurantId) return;
   await ensureDefaultStaffSections(restaurantId);
   const db = getDb();
-  const sections = await db
-    .prepare('SELECT * FROM staff_sections WHERE restaurant_id = ? ORDER BY sort_order ASC, created_at ASC')
-    .all(restaurantId);
-  const staff = (await db
-    .prepare(
+  const [sections, staffRows, invitationRows] = await Promise.all([
+    db.prepare('SELECT * FROM staff_sections WHERE restaurant_id = ? ORDER BY sort_order ASC, created_at ASC').all(restaurantId),
+    db.prepare(
       'SELECT id, name, email, phone, role, section_id, department_name, permissions_json, is_active, last_login_at, created_at FROM users WHERE restaurant_id = ? ORDER BY created_at ASC'
     )
-    .all(restaurantId))
-    .map((s: any) => ({
+    .all(restaurantId),
+    db.prepare('SELECT * FROM staff_invitations WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 50').all(restaurantId),
+  ]);
+  const staff = staffRows.map((s: any) => ({
       ...s,
       permissions: JSON.parse(s.permissions_json || '[]'),
     }));
-  const invitations = (await db
-    .prepare('SELECT * FROM staff_invitations WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 50')
-    .all(restaurantId))
-    .map((inv: any) => {
+  const invitations = invitationRows.map((inv: any) => {
       const { token: _token, token_hash: _tokenHash, ...safeInvitation } = inv;
       return { ...safeInvitation, permissions: JSON.parse(inv.permissions_json || '[]') };
     });
@@ -1166,27 +1225,30 @@ router.post('/staff-sections', ownerOnly, async (req: AuthedRequest, res) => {
     m: number;
   };
   const sid = `sec_${crypto.randomBytes(6).toString('hex')}`;
-  await db.prepare(
-    'INSERT INTO staff_sections (id, restaurant_id, name, mapped_role, description, is_default, sort_order) VALUES (?, ?, ?, ?, ?, 0, ?)'
-  ).run(sid, restaurantId, name.trim(), role, description ?? '', maxOrd.m + 1);
-  res.status(201).json({ section: await db.prepare('SELECT * FROM staff_sections WHERE id = ?').get(sid) });
+  const section = await db.prepare(
+    'INSERT INTO staff_sections (id, restaurant_id, name, mapped_role, description, is_default, sort_order) VALUES (?, ?, ?, ?, ?, 0, ?) RETURNING *'
+  ).get(sid, restaurantId, name.trim(), role, description ?? '', maxOrd.m + 1);
+  res.status(201).json({ section });
 });
 
 router.delete('/staff-sections/:sectionId', ownerOnly, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const sec = await db.prepare('SELECT * FROM staff_sections WHERE id = ? AND restaurant_id = ?').get(req.params.sectionId, restaurantId) as any;
+  const deleted = await db.prepare(`
+    DELETE FROM staff_sections WHERE id = ? AND restaurant_id = ? AND is_default <> 1 RETURNING id
+  `).get(req.params.sectionId, restaurantId);
+  if (deleted) {
+    res.json({ deleted: true });
+    return;
+  }
+  const sec = await db.prepare('SELECT is_default FROM staff_sections WHERE id = ? AND restaurant_id = ?')
+    .get(req.params.sectionId, restaurantId) as { is_default: number } | undefined;
   if (!sec) {
     res.status(404).json({ error: 'Section not found' });
     return;
   }
-  if (sec.is_default === 1) {
-    res.status(400).json({ error: 'Default staff sections cannot be deleted' });
-    return;
-  }
-  await db.prepare('DELETE FROM staff_sections WHERE id = ? AND restaurant_id = ?').run(req.params.sectionId, restaurantId);
-  res.json({ deleted: true });
+  res.status(400).json({ error: 'Default staff sections cannot be deleted' });
 });
 
 router.post('/staff', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1211,18 +1273,25 @@ router.post('/staff', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const db = getDb();
-  if (await db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(email.trim())) {
+  const validation = await db.prepare(`
+    SELECT
+      EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?)) AS email_exists,
+      EXISTS (SELECT 1 FROM staff_sections WHERE id = ? AND restaurant_id = ?) AS section_valid
+  `).get(email.trim(), sectionId ?? null, restaurantId) as { email_exists: boolean; section_valid: boolean };
+  if (validation.email_exists) {
     res.status(409).json({ error: 'Email already exists' });
     return;
   }
-  if (sectionId && !await db.prepare('SELECT id FROM staff_sections WHERE id = ? AND restaurant_id = ?').get(sectionId, restaurantId)) {
+  if (sectionId && !validation.section_valid) {
     res.status(400).json({ error: 'Staff section does not belong to this restaurant' });
     return;
   }
   const uid = `usr_${crypto.randomBytes(6).toString('hex')}`;
-  await db.prepare(
-    'INSERT INTO users (id, restaurant_id, name, email, phone, password_hash, role, section_id, department_name, permissions_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(
+  const staffMember = await db.prepare(
+    `INSERT INTO users (id, restaurant_id, name, email, phone, password_hash, role, section_id, department_name, permissions_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     RETURNING id, name, email, phone, role, section_id, department_name, permissions_json, is_active`
+  ).get(
     uid,
     restaurantId,
     name,
@@ -1244,9 +1313,7 @@ router.post('/staff', ownerOnly, async (req: AuthedRequest, res) => {
     details: { role },
   });
   res.status(201).json({
-    staffMember: await db
-      .prepare('SELECT id, name, email, phone, role, section_id, department_name, permissions_json, is_active FROM users WHERE id = ?')
-      .get(uid),
+    staffMember,
   });
 });
 
@@ -1271,10 +1338,11 @@ router.patch('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Staff section does not belong to this restaurant' });
     return;
   }
-  await db.prepare(
+  const staffMember = await db.prepare(
     `UPDATE users SET name = ?, phone = ?, role = ?, section_id = ?, department_name = ?, permissions_json = ?, is_active = ?
-     WHERE id = ? AND restaurant_id = ?`
-  ).run(
+     WHERE id = ? AND restaurant_id = ?
+     RETURNING id, name, email, phone, role, section_id, department_name, permissions_json, is_active`
+  ).get(
     b.name ?? existing.name,
     b.phone ?? existing.phone,
     nextRole,
@@ -1297,9 +1365,7 @@ router.patch('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     });
   }
   res.json({
-    staffMember: await db
-      .prepare('SELECT id, name, email, phone, role, section_id, department_name, permissions_json, is_active FROM users WHERE id = ?')
-      .get(req.params.staffId),
+    staffMember,
   });
 });
 
@@ -1307,15 +1373,21 @@ router.delete('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const existing = await db.prepare('SELECT role FROM users WHERE id = ? AND restaurant_id = ?').get(req.params.staffId, restaurantId) as
-    | { role: string }
-    | undefined;
-  if (!existing) {
+  const deleted = await db.prepare(`
+    DELETE FROM users WHERE id = ? AND restaurant_id = ? AND role <> 'OWNER' RETURNING id
+  `).get(req.params.staffId, restaurantId);
+  if (!deleted) {
+    const existing = await db.prepare('SELECT role FROM users WHERE id = ? AND restaurant_id = ?')
+      .get(req.params.staffId, restaurantId) as { role: string } | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Staff member not found' });
+      return;
+    }
+    if (existing.role === 'OWNER') {
+      res.status(400).json({ error: 'Cannot delete the restaurant owner account' });
+      return;
+    }
     res.status(404).json({ error: 'Staff member not found' });
-    return;
-  }
-  if (existing.role === 'OWNER') {
-    res.status(400).json({ error: 'Cannot delete the restaurant owner account' });
     return;
   }
   await recordSecurityEvent({
@@ -1327,7 +1399,6 @@ router.delete('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     ipAddress: req.ip,
     details: { targetUserId: req.params.staffId },
   });
-  await db.prepare('DELETE FROM users WHERE id = ? AND restaurant_id = ?').run(req.params.staffId, restaurantId);
   res.json({ deleted: true });
 });
 
@@ -1378,12 +1449,14 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
         AND status = 'PENDING' AND expires_at::timestamptz > CURRENT_TIMESTAMP
     `).get(restaurantId, email.trim());
     if (pending) return false;
-    await txDb.prepare(
+    const invitation = await txDb.prepare(
       `INSERT INTO staff_invitations
         (id, restaurant_id, section_id, department_name, full_name, email, phone, role,
          permissions_json, token_hash, status, invited_by_user_id, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '7 days')`
-    ).run(
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, CURRENT_TIMESTAMP + INTERVAL '7 days')
+       RETURNING id, restaurant_id, section_id, department_name, full_name, email, phone, role,
+                 permissions_json, status, invited_by_user_id, expires_at, created_at`
+    ).get(
       invId,
       restaurantId,
       sectionId ?? null,
@@ -1407,7 +1480,7 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
       subject: `Your EasyDine staff invitation for ${restaurant.name}`,
       text: `Hello ${fullName.trim()},\n\nYou have been invited to join ${restaurant.name} as ${role}. Accept your invitation within 7 days: ${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
     }, txDb);
-    return true;
+    return invitation;
   });
   if (!created) {
     res.status(409).json({ error: 'An active invitation already exists for this address' });
@@ -1442,13 +1515,8 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
     details: { email, role, departmentName },
   });
 
-  const invitation = await db.prepare(`
-    SELECT id, restaurant_id, section_id, department_name, full_name, email, phone, role,
-           permissions_json, status, invited_by_user_id, expires_at, created_at
-    FROM staff_invitations WHERE id = ?
-  `).get(invId) as any;
   res.status(201).json({
-    invitation: { ...invitation, permissions: JSON.parse(invitation.permissions_json || '[]') },
+    invitation: { ...created, permissions: JSON.parse(created.permissions_json || '[]') },
     inviteUrl,
   });
 });
@@ -1519,15 +1587,16 @@ router.get('/inventory', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const ingredients = await db
+  const [ingredients, suppliers, recipes, transactions] = await Promise.all([
+    db
     .prepare(
       `SELECT i.*, s.name as supplier_name
        FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id
        WHERE i.restaurant_id = ? ORDER BY (i.stock_qty <= i.min_threshold) DESC, i.name ASC`
     )
-    .all(restaurantId);
-  const suppliers = await db.prepare('SELECT * FROM suppliers WHERE restaurant_id = ?').all(restaurantId);
-  const recipes = await db
+    .all(restaurantId),
+    db.prepare('SELECT * FROM suppliers WHERE restaurant_id = ?').all(restaurantId),
+    db
     .prepare(
       `SELECT r.*, m.name as menu_item_name, i.name as ingredient_name, i.unit
        FROM recipes r
@@ -1535,14 +1604,15 @@ router.get('/inventory', async (req: AuthedRequest, res) => {
        JOIN ingredients i ON i.id = r.ingredient_id
        WHERE r.restaurant_id = ?`
     )
-    .all(restaurantId);
-  const transactions = await db
+    .all(restaurantId),
+    db
     .prepare(
       `SELECT it.*, i.name as ingredient_name, i.unit
        FROM inventory_transactions it JOIN ingredients i ON i.id = it.ingredient_id
        WHERE it.restaurant_id = ? ORDER BY it.created_at DESC LIMIT 30`
     )
-    .all(restaurantId);
+    .all(restaurantId),
+  ]);
   res.json({ ingredients, suppliers, recipes, transactions });
 });
 
@@ -1563,12 +1633,12 @@ router.post('/ingredients', async (req: AuthedRequest, res) => {
     return;
   }
   const db = getDb();
-  await db
+  const ingredient = await db
     .prepare(
-      'INSERT INTO ingredients (id, restaurant_id, supplier_id, name, unit, stock_qty, min_threshold, cost_per_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO ingredients (id, restaurant_id, supplier_id, name, unit, stock_qty, min_threshold, cost_per_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *'
     )
-    .run(iid, restaurantId, supplierId ?? null, name, unit, numStock, numThreshold, numCost);
-  res.status(201).json({ ingredient: await db.prepare('SELECT * FROM ingredients WHERE id = ?').get(iid) });
+    .get(iid, restaurantId, supplierId ?? null, name, unit, numStock, numThreshold, numCost);
+  res.status(201).json({ ingredient });
 });
 
 router.post('/ingredients/:ingredientId/adjust', async (req: AuthedRequest, res) => {
@@ -1582,29 +1652,29 @@ router.post('/ingredients/:ingredientId/adjust', async (req: AuthedRequest, res)
     return;
   }
   const adjusted = await withTransaction(async (txDb) => {
-    const current = await txDb.prepare('SELECT stock_qty FROM ingredients WHERE restaurant_id = ? AND id = ? FOR UPDATE')
+    const current = await txDb.prepare(`
+      SELECT i.stock_qty,
+        (SELECT COALESCE(SUM(r.quantity), 0) FROM order_inventory_reservations r
+          WHERE r.restaurant_id = i.restaurant_id AND r.ingredient_id = i.id AND r.status = 'RESERVED') AS reserved_qty
+      FROM ingredients i WHERE i.restaurant_id = ? AND i.id = ? FOR UPDATE
+    `)
       .get(restaurantId, req.params.ingredientId);
-    const reserved = await txDb.prepare(`
-      SELECT COALESCE(SUM(quantity),0) AS total FROM order_inventory_reservations
-      WHERE restaurant_id = ? AND ingredient_id = ? AND status = 'RESERVED'
-    `).get(restaurantId, req.params.ingredientId);
     if (!current || !Number.isFinite(Number(qtyDelta)) ||
-        Number(current.stock_qty) + Number(qtyDelta) < Number(reserved?.total ?? 0)) return false;
-    await txDb.prepare("UPDATE ingredients SET stock_qty = stock_qty + ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ?")
-      .run(Number(qtyDelta), req.params.ingredientId, restaurantId);
+        Number(current.stock_qty) + Number(qtyDelta) < Number(current.reserved_qty ?? 0)) return false;
+    const updatedIngredient = await txDb.prepare("UPDATE ingredients SET stock_qty = stock_qty + ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ? RETURNING *")
+      .get(Number(qtyDelta), req.params.ingredientId, restaurantId);
     await txDb
       .prepare(
         'INSERT INTO inventory_transactions (id, restaurant_id, ingredient_id, type, qty_delta, note, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
       )
       .run(`invt_${crypto.randomBytes(5).toString('hex')}`, restaurantId, req.params.ingredientId, type || 'ADJUSTMENT', Number(qtyDelta), note ?? '', req.user?.userId);
-    return true;
+    return { ingredient: updatedIngredient };
   });
   if (!adjusted) {
     res.status(409).json({ error: 'Stock cannot be reduced below the quantity reserved for open orders' });
     return;
   }
-  const ingredient = await db.prepare('SELECT * FROM ingredients WHERE id = ? AND restaurant_id = ?')
-    .get(req.params.ingredientId, restaurantId);
+  const ingredient = adjusted.ingredient as any;
   if (ingredient && ing.stock_qty > ing.min_threshold && ingredient.stock_qty <= ingredient.min_threshold) {
     const prefs = await db.prepare('SELECT notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?')
       .get(restaurantId);
@@ -1625,9 +1695,11 @@ router.get('/crm', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const customers = await db.prepare('SELECT * FROM customers WHERE restaurant_id = ? ORDER BY total_spent DESC').all(restaurantId);
-  const coupons = await db.prepare('SELECT * FROM coupons WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 40').all(restaurantId);
-  const reviews = await db.prepare('SELECT * FROM reviews WHERE restaurant_id = ? ORDER BY created_at DESC').all(restaurantId);
+  const [customers, coupons, reviews] = await Promise.all([
+    db.prepare('SELECT * FROM customers WHERE restaurant_id = ? ORDER BY total_spent DESC').all(restaurantId),
+    db.prepare('SELECT * FROM coupons WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 40').all(restaurantId),
+    db.prepare('SELECT * FROM reviews WHERE restaurant_id = ? ORDER BY created_at DESC').all(restaurantId),
+  ]);
   res.json({ customers, coupons, reviews });
 });
 
@@ -1641,13 +1713,14 @@ router.post('/coupons', ownerOnly, async (req: AuthedRequest, res) => {
   }
   const cid = `cpn_${crypto.randomBytes(6).toString('hex')}`;
   const db = getDb();
-  await db
+  const coupon = await db
     .prepare(
       `INSERT INTO coupons (id, restaurant_id, code, title, reward_type, value, min_order_amount, expires_at, source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, 'OFFER')`
+       VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, 'OFFER')
+       RETURNING *`
     )
-    .run(cid, restaurantId, code.toUpperCase(), title, rewardType, Number(value ?? 10), Number(minOrderAmount ?? 0), Number(expiryDays ?? 30));
-  res.status(201).json({ coupon: await db.prepare('SELECT * FROM coupons WHERE id = ?').get(cid) });
+    .get(cid, restaurantId, code.toUpperCase(), title, rewardType, Number(value ?? 10), Number(minOrderAmount ?? 0), Number(expiryDays ?? 30));
+  res.status(201).json({ coupon });
 });
 
 router.post('/reviews/:reviewId/reply', async (req: AuthedRequest, res) => {
@@ -1656,13 +1729,13 @@ router.post('/reviews/:reviewId/reply', async (req: AuthedRequest, res) => {
   const reply = (req.body?.reply as string) || '';
   const db = getDb();
   const updated = await db
-    .prepare("UPDATE reviews SET owner_reply = ?, replied_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ?")
-    .run(reply, req.params.reviewId, restaurantId);
-  if (updated.changes === 0) {
+    .prepare("UPDATE reviews SET owner_reply = ?, replied_at = CURRENT_TIMESTAMP::text WHERE id = ? AND restaurant_id = ? RETURNING *")
+    .get(reply, req.params.reviewId, restaurantId);
+  if (!updated) {
     res.status(404).json({ error: 'Review not found' });
     return;
   }
-  res.json({ review: await db.prepare('SELECT * FROM reviews WHERE id = ?').get(req.params.reviewId) });
+  res.json({ review: updated });
 });
 
 // Owner Game Management Dashboard APIs
@@ -1670,23 +1743,25 @@ router.get('/games', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const games = await db.prepare('SELECT * FROM games WHERE restaurant_id = ? ORDER BY title ASC').all(restaurantId);
-  const questions = await db.prepare('SELECT * FROM game_questions WHERE restaurant_id = ? ORDER BY game_code ASC').all(restaurantId);
-  const rewards = await db.prepare('SELECT * FROM rewards WHERE restaurant_id = ?').all(restaurantId);
-  const spinSlices = await db.prepare('SELECT * FROM spin_wheel_slices WHERE restaurant_id = ?').all(restaurantId);
-  const campaigns = await db.prepare('SELECT * FROM game_campaigns WHERE restaurant_id = ?').all(restaurantId);
-  const leaderboard = await db
+  const [games, questions, rewards, spinSlices, campaigns, leaderboard, analytics] = await Promise.all([
+    db.prepare('SELECT * FROM games WHERE restaurant_id = ? ORDER BY title ASC').all(restaurantId),
+    db.prepare('SELECT * FROM game_questions WHERE restaurant_id = ? ORDER BY game_code ASC').all(restaurantId),
+    db.prepare('SELECT * FROM rewards WHERE restaurant_id = ?').all(restaurantId),
+    db.prepare('SELECT * FROM spin_wheel_slices WHERE restaurant_id = ?').all(restaurantId),
+    db.prepare('SELECT * FROM game_campaigns WHERE restaurant_id = ?').all(restaurantId),
+    db
     .prepare(
       `SELECT player_name, game_code, MAX(score) as best_score, SUM(points_awarded) as points, COUNT(*) as plays
        FROM game_scores WHERE restaurant_id = ? GROUP BY player_name, game_code ORDER BY best_score DESC LIMIT 25`
     )
-    .all(restaurantId);
-  const analytics = await db
+    .all(restaurantId),
+    db
     .prepare(
       `SELECT game_code, COUNT(*) as plays, AVG(duration_secs) as avg_duration, SUM(points_awarded) as points_awarded
        FROM game_scores WHERE restaurant_id = ? GROUP BY game_code`
     )
-    .all(restaurantId);
+    .all(restaurantId),
+  ]);
 
   res.json({ games, questions, rewards, spinSlices, campaigns, leaderboard, analytics });
 });
@@ -1701,9 +1776,9 @@ router.patch('/games/:gameId', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const b = req.body as Record<string, any>;
-  await db.prepare(
-    'UPDATE games SET is_enabled = ?, duration_secs = ?, daily_limit = ?, base_points = ?, difficulty = ? WHERE id = ? AND restaurant_id = ?'
-  ).run(
+  const updated = await db.prepare(
+    'UPDATE games SET is_enabled = ?, duration_secs = ?, daily_limit = ?, base_points = ?, difficulty = ? WHERE id = ? AND restaurant_id = ? RETURNING *'
+  ).get(
     b.isEnabled !== undefined ? (b.isEnabled ? 1 : 0) : g.is_enabled,
     b.durationSecs !== undefined ? Number(b.durationSecs) : g.duration_secs,
     b.dailyLimit !== undefined ? Number(b.dailyLimit) : g.daily_limit,
@@ -1712,7 +1787,7 @@ router.patch('/games/:gameId', ownerOnly, async (req: AuthedRequest, res) => {
     req.params.gameId,
     restaurantId
   );
-  res.json({ game: await db.prepare('SELECT * FROM games WHERE id = ?').get(req.params.gameId) });
+  res.json({ game: updated });
 });
 
 router.post('/games/questions', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1725,13 +1800,13 @@ router.post('/games/questions', ownerOnly, async (req: AuthedRequest, res) => {
   }
   const qid = `gq_${crypto.randomBytes(6).toString('hex')}`;
   const db = getDb();
-  await db
+  const question = await db
     .prepare(
       `INSERT INTO game_questions (id, restaurant_id, game_code, category, difficulty, prompt, options_json, correct_index, explanation, hint)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`
     )
-    .run(qid, restaurantId, gameCode, category ?? 'General', difficulty ?? 'MEDIUM', prompt, JSON.stringify(options ?? []), Number(correctIndex ?? 0), explanation ?? '', hint ?? '');
-  res.status(201).json({ question: await db.prepare('SELECT * FROM game_questions WHERE id = ?').get(qid) });
+    .get(qid, restaurantId, gameCode, category ?? 'General', difficulty ?? 'MEDIUM', prompt, JSON.stringify(options ?? []), Number(correctIndex ?? 0), explanation ?? '', hint ?? '');
+  res.status(201).json({ question });
 });
 
 router.post('/games/rewards', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1744,13 +1819,13 @@ router.post('/games/rewards', ownerOnly, async (req: AuthedRequest, res) => {
   }
   const rid = `rew_${crypto.randomBytes(6).toString('hex')}`;
   const db = getDb();
-  await db
+  const reward = await db
     .prepare(
       `INSERT INTO rewards (id, restaurant_id, title, description, reward_type, value, points_cost, min_order_amount, expiry_days)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`
     )
-    .run(rid, restaurantId, title, description ?? '', rewardType, Number(value ?? 10), Number(pointsCost ?? 100), Number(minOrderAmount ?? 200), Number(expiryDays ?? 14));
-  res.status(201).json({ reward: await db.prepare('SELECT * FROM rewards WHERE id = ?').get(rid) });
+    .get(rid, restaurantId, title, description ?? '', rewardType, Number(value ?? 10), Number(pointsCost ?? 100), Number(minOrderAmount ?? 200), Number(expiryDays ?? 14));
+  res.status(201).json({ reward });
 });
 
 router.patch('/games/spin-slices/:sliceId', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1763,14 +1838,14 @@ router.patch('/games/spin-slices/:sliceId', ownerOnly, async (req: AuthedRequest
     res.status(404).json({ error: 'Slice not found' });
     return;
   }
-  await db.prepare('UPDATE spin_wheel_slices SET weight = ?, label = ?, is_active = ? WHERE id = ? AND restaurant_id = ?').run(
+  const updated = await db.prepare('UPDATE spin_wheel_slices SET weight = ?, label = ?, is_active = ? WHERE id = ? AND restaurant_id = ? RETURNING *').get(
     weight !== undefined ? Number(weight) : s.weight,
     label ?? s.label,
     isActive !== undefined ? (isActive ? 1 : 0) : s.is_active,
     req.params.sliceId,
     restaurantId
   );
-  res.json({ slice: await db.prepare('SELECT * FROM spin_wheel_slices WHERE id = ?').get(req.params.sliceId) });
+  res.json({ slice: updated });
 });
 
 router.post('/games/campaigns', ownerOnly, async (req: AuthedRequest, res) => {
@@ -1783,13 +1858,13 @@ router.post('/games/campaigns', ownerOnly, async (req: AuthedRequest, res) => {
   }
   const cid = `cmp_${crypto.randomBytes(6).toString('hex')}`;
   const db = getDb();
-  await db
+  const campaign = await db
     .prepare(
       `INSERT INTO game_campaigns (id, restaurant_id, title, description, target_game_code, reward_text, promo_code, ends_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + INTERVAL '30 days')::text)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, (CURRENT_TIMESTAMP + INTERVAL '30 days')::text) RETURNING *`
     )
-    .run(cid, restaurantId, title, description ?? '', targetGameCode ?? 'ALL', rewardText ?? '', promoCode ?? '');
-  res.status(201).json({ campaign: await db.prepare('SELECT * FROM game_campaigns WHERE id = ?').get(cid) });
+    .get(cid, restaurantId, title, description ?? '', targetGameCode ?? 'ALL', rewardText ?? '', promoCode ?? '');
+  res.status(201).json({ campaign });
 });
 
 // Restaurant Settings & Subscription Management
@@ -1798,8 +1873,14 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
   if (!restaurantId) return;
   const b = req.body as Record<string, any>;
   const db = getDb();
-  const existing = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId) as any;
-  const existingSet = await db.prepare('SELECT * FROM restaurant_settings WHERE restaurant_id = ?').get(restaurantId) as any;
+  const loaded = await db.prepare(`
+    SELECT r.*, row_to_json(s) AS settings_row
+    FROM restaurants r
+    LEFT JOIN restaurant_settings s ON s.restaurant_id = r.id
+    WHERE r.id = ?
+  `).get(restaurantId) as any;
+  const existing = loaded;
+  const existingSet = loaded?.settings_row;
 
   if (b.restaurantType !== undefined && !isEligibleVegetarianRestaurantType(b.restaurantType)) {
     res.status(400).json({ error: 'RestaurantOS accepts exclusively vegetarian restaurant types only.' });
@@ -1824,8 +1905,8 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
 
-  await withTransaction(async (txDb) => {
-    await txDb
+  const updatedSettings = await withTransaction(async (txDb) => {
+    const updatedRestaurant = await txDb
       .prepare(
         `UPDATE restaurants SET
            name = ?, tagline = ?, logo_url = ?, cover_image_url = ?,
@@ -1839,9 +1920,10 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
            upi_id = ?, razorpay_key_id = ?,
            wifi_ssid = ?, wifi_password = ?, wifi_visible = ?,
            onboarding_completed = ?, onboarding_step = ?
-         WHERE id = ?`
+         WHERE id = ?
+         RETURNING *`
       )
-      .run(
+      .get(
         b.name ?? existing.name,
         b.tagline ?? existing.tagline,
         b.logoUrl !== undefined ? b.logoUrl : existing.logo_url,
@@ -1877,14 +1959,15 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
       );
 
     if (existingSet) {
-      await txDb
+      const settings = await txDb
         .prepare(
           `UPDATE restaurant_settings SET
              enabled_languages_json = ?, payment_methods_json = ?, notification_prefs_json = ?,
              auto_accept_orders = ?, whatsapp_enabled = ?, push_enabled = ?
-           WHERE restaurant_id = ?`
+           WHERE restaurant_id = ?
+           RETURNING *`
         )
-        .run(
+        .get(
           b.enabledLanguages !== undefined ? JSON.stringify(b.enabledLanguages) : existingSet.enabled_languages_json,
           b.paymentMethods !== undefined ? JSON.stringify(b.paymentMethods) : existingSet.payment_methods_json,
           typeof b.receiptEmailEnabled === 'boolean'
@@ -1895,6 +1978,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
           b.pushEnabled !== undefined ? (b.pushEnabled ? 1 : 0) : existingSet.push_enabled,
           restaurantId
         );
+      return { restaurant: updatedRestaurant, settings };
     }
     if (b.onboardingCompleted === true && !existing.onboarding_completed && req.user?.role === 'OWNER') {
       await enqueueSecurityEmail({
@@ -1907,6 +1991,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
       }, txDb);
     }
+    return { restaurant: updatedRestaurant, settings: null };
   });
 
   await recordAuditLog({
@@ -1919,8 +2004,8 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
   });
 
   res.json({
-    restaurant: await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(restaurantId),
-    settings: await db.prepare('SELECT * FROM restaurant_settings WHERE restaurant_id = ?').get(restaurantId),
+    restaurant: updatedSettings.restaurant,
+    settings: updatedSettings.settings,
   });
 });
 
@@ -1928,9 +2013,11 @@ router.get('/subscription', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const plans = await db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC').all();
-  const restaurant = await db.prepare('SELECT subscription_plan_id, subscription_status, billing_cycle, subscription_ends_at FROM restaurants WHERE id = ?').get(restaurantId);
-  const history = await db.prepare('SELECT s.*, p.name as plan_name FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.restaurant_id = ? ORDER BY s.created_at DESC').all(restaurantId);
+  const [plans, restaurant, history] = await Promise.all([
+    db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC').all(),
+    db.prepare('SELECT subscription_plan_id, subscription_status, billing_cycle, subscription_ends_at FROM restaurants WHERE id = ?').get(restaurantId),
+    db.prepare('SELECT s.*, p.name as plan_name FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.restaurant_id = ? ORDER BY s.created_at DESC').all(restaurantId),
+  ]);
   res.json({ plans, restaurant, history });
 });
 

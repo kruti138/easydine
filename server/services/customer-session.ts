@@ -66,17 +66,18 @@ export async function getOrCreateCustomerSession(
     setDatabaseTableSessionId(tableSessionId);
     setDatabaseCustomerTokenHash(sha256(existingToken));
     const existing = await db.prepare(`
-      SELECT cs.id, cs.table_session_id
-      FROM customer_sessions cs
-      JOIN table_sessions ts ON ts.id = cs.table_session_id
-      WHERE cs.restaurant_id = ? AND cs.table_session_id = ? AND cs.token_hash = ?
+      UPDATE customer_sessions cs
+      SET last_activity_at = CURRENT_TIMESTAMP
+      FROM table_sessions ts
+      WHERE ts.id = cs.table_session_id
+        AND cs.restaurant_id = ? AND cs.table_session_id = ? AND cs.token_hash = ?
         AND cs.revoked_at IS NULL AND cs.expires_at > CURRENT_TIMESTAMP
         AND ts.status = 'ACTIVE' AND ts.expires_at > CURRENT_TIMESTAMP
+      RETURNING cs.id, cs.table_session_id
     `).get(restaurantId, tableSessionId, sha256(existingToken)) as
       | { id: string; table_session_id: string }
       | undefined;
     if (existing) {
-      await db.prepare('UPDATE customer_sessions SET last_activity_at = CURRENT_TIMESTAMP WHERE id = ?').run(existing.id);
       setCookie(res, tableSessionId, existingToken);
       bindDatabaseSession(restaurantId, tableSessionId, existing.id);
       return { id: existing.id, tableSessionId };
@@ -118,19 +119,20 @@ export async function resolveCustomerSessionToken(
   setDatabaseTableSessionId(tableSessionId);
   setDatabaseCustomerTokenHash(sha256(token));
   const session = await db.prepare(`
-    SELECT cs.id, ts.table_id
-    FROM customer_sessions cs
-    JOIN table_sessions ts ON ts.id = cs.table_session_id
+    UPDATE customer_sessions cs
+    SET last_activity_at = CURRENT_TIMESTAMP
+    FROM table_sessions ts
     WHERE cs.restaurant_id = ? AND cs.table_session_id = ? AND cs.token_hash = ?
+      AND ts.id = cs.table_session_id
       AND cs.revoked_at IS NULL AND cs.expires_at > CURRENT_TIMESTAMP
       AND ts.status = 'ACTIVE' AND ts.expires_at > CURRENT_TIMESTAMP
+    RETURNING cs.id, ts.table_id
   `).get(restaurantId, tableSessionId, sha256(token)) as
     | { id: string; table_id: string }
     | undefined;
   if (session) {
     setDatabaseTableId(session.table_id);
     bindDatabaseSession(restaurantId, tableSessionId, session.id);
-    await db.prepare('UPDATE customer_sessions SET last_activity_at = CURRENT_TIMESTAMP WHERE id = ?').run(session.id);
   }
   return session;
 }

@@ -53,22 +53,34 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
     loadQueue();
     const timer = setInterval(() => setNowTick(Date.now()), 15000);
     const socket = getSocket();
+    let queueRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshIncludesCompleted = false;
+    const scheduleQueueRefresh = (includeCompleted = true) => {
+      refreshIncludesCompleted ||= includeCompleted;
+      clearTimeout(queueRefreshTimer);
+      queueRefreshTimer = setTimeout(() => {
+        const include = refreshIncludesCompleted;
+        refreshIncludesCompleted = false;
+        void loadQueue(selectedStation, include);
+      }, 80);
+    };
 
     const onCreated = () => {
       soundFx.orderAlert();
-      void loadQueue(selectedStation, false);
+      scheduleQueueRefresh(false);
     };
     const onUpdated = (order?: { status?: string }) => {
       const changesCompleted = !order?.status || ['SERVED', 'COMPLETED', 'REJECTED'].includes(order.status);
-      void loadQueue(selectedStation, changesCompleted);
+      scheduleQueueRefresh(changesCompleted);
     };
-    const onConnect = () => void loadQueue(selectedStation);
+    const onConnect = () => scheduleQueueRefresh();
 
     socket.on('connect', onConnect);
     socket.on('order:created', onCreated);
     socket.on('order:updated', onUpdated);
     return () => {
       clearInterval(timer);
+      clearTimeout(queueRefreshTimer);
       socket.off('connect', onConnect);
       socket.off('order:created', onCreated);
       socket.off('order:updated', onUpdated);

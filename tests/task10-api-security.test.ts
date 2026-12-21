@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server.ts';
 import { closeDatabase, createDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
-import { withDatabaseTenant } from '../server/db/tenant-context.ts';
+import { runWithDatabaseTenantContext, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import { createTotpSecret, encryptTotpSecret, generateTotpCode } from '../server/lib/secure-tokens.ts';
 import { initSocketIO } from '../server/services/socket.ts';
 
@@ -19,6 +19,12 @@ let schemaCreated = false;
 const configuredDatabaseUrl = process.env.DATABASE_URL;
 const configuredTestDatabaseUrl = process.env.TEST_DATABASE_URL;
 const ownerTotpSecrets = new Map<string, string>();
+
+async function timedSetup<T>(stage: string, work: () => Promise<T>): Promise<T> {
+  const started = performance.now();
+  try { return await work(); }
+  finally { console.info(`[task10-setup] ${stage} ${(performance.now() - started).toFixed(1)}ms`); }
+}
 
 function directTestConnectionString(connectionString: string): string {
   const url = new URL(connectionString);
@@ -109,7 +115,7 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     const connectionString = directTestConnectionString(configuredTestDatabaseUrl);
     const adminPool = new pg.Pool({ connectionString });
     try {
-      await adminPool.query(`CREATE SCHEMA "${testSchema}"`);
+      await timedSetup('neon-connect-and-create-schema', () => adminPool.query(`CREATE SCHEMA "${testSchema}"`));
       schemaCreated = true;
     } finally {
       await adminPool.end();
@@ -119,19 +125,22 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     process.env.DB_SCHEMA = testSchema;
     db = initDatabase();
     setDbForTest(db);
-    await runMigrations(db);
-    await seedDatabase(db);
+    await timedSetup('migrations', () => runMigrations(db));
+    await timedSetup('seed-fixtures', () => seedDatabase(db));
 
     for (const email of ['owner@saffronember.com', 'owner@coastalspice.com', 'admin@nirvaantech.com']) {
-      const row = await db.prepare('SELECT id FROM users WHERE email = ?').get(email) as { id: string } | undefined;
-      if (!row) throw new Error(`Seeded user ${email} not found`);
+      const userId = email === 'admin@nirvaantech.com' ? 'usr_superadmin'
+        : email === 'owner@saffronember.com' ? 'usr_owner_saffron' : 'usr_owner_coastal';
       const secret = createTotpSecret();
       ownerTotpSecrets.set(email, secret);
-      await db.prepare(`
+      await runWithDatabaseTenantContext(() => {
+        setDatabaseUserId(userId);
+        return db.prepare(`
         INSERT INTO user_mfa (user_id, secret_encrypted, enabled_at)
         VALUES (?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT (user_id) DO UPDATE SET secret_encrypted = EXCLUDED.secret_encrypted, enabled_at = CURRENT_TIMESTAMP
-      `).run(row.id, encryptTotpSecret(secret));
+        `).run(userId, encryptTotpSecret(secret));
+      });
     }
 
     app = createApp();

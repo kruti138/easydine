@@ -172,10 +172,10 @@ router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
     return;
   }
 
-  await db.prepare(
+  const plan = await db.prepare(
     `UPDATE plans SET monthly_price = ?, annual_price = ?, max_tables = ?, max_menu_items = ?,
-     games_enabled = ?, analytics_enabled = ?, inventory_enabled = ? WHERE id = ?`
-  ).run(
+     games_enabled = ?, analytics_enabled = ?, inventory_enabled = ? WHERE id = ? RETURNING *`
+  ).get(
     monthlyPrice !== undefined ? Number(monthlyPrice) : existing.monthly_price,
     annualPrice !== undefined ? Number(annualPrice) : existing.annual_price,
     maxTables !== undefined ? Number(maxTables) : existing.max_tables,
@@ -195,26 +195,26 @@ router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
     resourceId: req.params.planId,
   });
 
-  res.json({ plan: await db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.planId) });
+  res.json({ plan });
 });
 
 router.post('/tickets/:ticketId/reply', async (req: AuthedRequest, res) => {
   const { reply, status } = req.body as { reply?: string; status?: string };
   const db = getDb();
-  const updated = await db
-    .prepare("UPDATE support_tickets SET admin_reply = ?, status = ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ?")
-    .run(reply ?? '', status ?? 'RESOLVED', req.params.ticketId);
-  if (updated.changes === 0) {
+  const ticket = await db
+    .prepare("UPDATE support_tickets SET admin_reply = ?, status = ?, updated_at = CURRENT_TIMESTAMP::text WHERE id = ? RETURNING *")
+    .get(reply ?? '', status ?? 'RESOLVED', req.params.ticketId);
+  if (!ticket) {
     res.status(404).json({ error: 'Support ticket not found' });
     return;
   }
-  res.json({ ticket: await db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(req.params.ticketId) });
+  res.json({ ticket });
 });
 
 router.patch('/users/:userId/status', async (req: AuthedRequest, res) => {
   const { isActive } = req.body as { isActive: boolean };
-  const updated = await getDb().prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, req.params.userId);
-  if (updated.changes === 0) {
+  const updated = await getDb().prepare('UPDATE users SET is_active = ? WHERE id = ? RETURNING id').get(isActive ? 1 : 0, req.params.userId);
+  if (!updated) {
     res.status(404).json({ error: 'User not found' });
     return;
   }

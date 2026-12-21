@@ -1,4 +1,4 @@
-import { withDatabaseTenant } from '../server/db/tenant-context.ts';
+import { runWithDatabaseTenantContext, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import request from 'supertest';
@@ -25,6 +25,12 @@ const configuredTestAppDatabaseUrl = configuredTestDatabaseUrl?.includes('127.0.
   ? undefined
   : process.env.TEST_APP_DATABASE_URL;
 const ownerTotpSecrets = new Map<string, string>();
+
+async function timedSetup<T>(stage: string, work: () => Promise<T>): Promise<T> {
+  const started = performance.now();
+  try { return await work(); }
+  finally { console.info(`[workflow-setup] ${stage} ${(performance.now() - started).toFixed(1)}ms`); }
+}
 
 function customerCookie(response: any): string {
   const cookies = (response.headers['set-cookie'] || []) as string[];
@@ -186,7 +192,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const connectionString = directTestConnectionString(configuredTestDatabaseUrl);
     const adminPool = new pg.Pool({ connectionString });
     try {
-      await adminPool.query(`CREATE SCHEMA "${testSchema}"`);
+      await timedSetup('neon-connect-and-create-schema', () => adminPool.query(`CREATE SCHEMA "${testSchema}"`));
       schemaCreated = true;
     } finally {
       await adminPool.end();
@@ -196,28 +202,31 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     process.env.DB_SCHEMA = testSchema;
     db = initDatabase();
     setDbForTest(db);
-    await runMigrations(db);
-    await seedDatabase(db);
+    await timedSetup('migrations', () => runMigrations(db));
+    await timedSetup('seed-fixtures', () => seedDatabase(db));
     if (configuredTestAppDatabaseUrl) {
       if (!sameDatabaseTarget(configuredTestAppDatabaseUrl, configuredTestDatabaseUrl)) {
         throw new Error('TEST_APP_DATABASE_URL must target the same disposable PostgreSQL database as TEST_DATABASE_URL');
       }
-      await closeDatabase();
+      await timedSetup('close-migration-pool', () => closeDatabase());
       db = createDatabase(directTestConnectionString(configuredTestAppDatabaseUrl));
       setDbForTest(db);
       await assertRestrictedApplicationRole(db);
     }
-    for (const [email, userId] of [
+    await timedSetup('mfa-fixtures', async () => { for (const [email, userId] of [
       ['owner@saffronember.com', 'usr_owner_saffron'],
       ['owner@coastalspice.com', 'usr_owner_coastal'],
     ]) {
       const secret = createTotpSecret();
       ownerTotpSecrets.set(email, secret);
-      await db.prepare(`
+      await runWithDatabaseTenantContext(() => {
+        setDatabaseUserId(userId);
+        return db.prepare(`
         INSERT INTO user_mfa (user_id, secret_encrypted, enabled_at)
         VALUES (?, ?, CURRENT_TIMESTAMP)
-      `).run(userId, encryptTotpSecret(secret));
-    }
+        `).run(userId, encryptTotpSecret(secret));
+      });
+    } });
     app = createApp();
     socketHttpServer = createServer(app);
     socketServer = initSocketIO(socketHttpServer);
@@ -236,6 +245,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
   }, 120_000);
 
   afterAll(async () => {
+    const cleanupStarted = performance.now();
     if (socketServer) {
       await new Promise<void>((resolve) => socketServer.close(() => resolve()));
     }
@@ -253,6 +263,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
         await adminPool.end();
       }
     }
+    console.info(`[workflow-setup] cleanup ${(performance.now() - cleanupStarted).toFixed(1)}ms`);
     delete process.env.DB_SCHEMA;
     if (configuredDatabaseUrl) process.env.DATABASE_URL = configuredDatabaseUrl;
     else delete process.env.DATABASE_URL;

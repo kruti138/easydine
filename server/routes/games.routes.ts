@@ -7,10 +7,18 @@ import { resolveCustomerSession } from '../services/customer-session.ts';
 import { setDatabasePublicLookup, setDatabaseTenantId } from '../db/tenant-context.ts';
 
 const router = Router();
-router.use('/:slug', async (req, _res, next) => {
+type GameRestaurant = { id: string; name?: string; slug?: string; is_active: number };
+
+function getGameRestaurant(res: { locals: Record<string, any> }, activeOnly = false): GameRestaurant | undefined {
+  const restaurant = res.locals.gameRestaurant as GameRestaurant | undefined;
+  return restaurant && (!activeOnly || restaurant.is_active === 1) ? restaurant : undefined;
+}
+
+router.use('/:slug', async (req, res, next) => {
   setDatabasePublicLookup(true);
-  const restaurant = await getDb().prepare('SELECT id FROM restaurants WHERE slug = ?')
-    .get(req.params.slug) as { id: string } | undefined;
+  const restaurant = await getDb().prepare('SELECT id, name, slug, is_active FROM restaurants WHERE slug = ?')
+    .get(req.params.slug) as GameRestaurant | undefined;
+  res.locals.gameRestaurant = restaurant;
   if (restaurant) {
     setDatabaseTenantId(restaurant.id);
     setDatabasePublicLookup(false);
@@ -118,9 +126,7 @@ router.get('/:slug/hub', async (req, res) => {
   const gameFilter = (req.query.gameCode as string) || '';
 
   const db = getDb();
-  const rest = await db.prepare('SELECT id, name, slug FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | { id: string; name: string; slug: string }
-    | undefined;
+  const rest = getGameRestaurant(res, true) as (GameRestaurant & { name: string; slug: string }) | undefined;
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -132,39 +138,6 @@ router.get('/:slug/hub', async (req, res) => {
     return;
   }
   const wallet = await getOrCreateLoyaltyAccount(rest.id, customerSession.id, playerName);
-  const games = await db.prepare('SELECT * FROM games WHERE restaurant_id = ? ORDER BY title ASC').all(rest.id);
-  const campaigns = await db.prepare('SELECT * FROM game_campaigns WHERE restaurant_id = ? AND is_active = 1').all(rest.id);
-  const rewards = await db.prepare('SELECT * FROM rewards WHERE restaurant_id = ? AND is_active = 1 ORDER BY points_cost ASC').all(rest.id);
-  const spinSlices = await db
-    .prepare('SELECT id, label, reward_type, value, color FROM spin_wheel_slices WHERE restaurant_id = ? AND is_active = 1')
-    .all(rest.id);
-
-  const coupons = await db
-    .prepare(
-      `SELECT * FROM coupons
-       WHERE restaurant_id = ? AND (loyalty_account_id = ? OR source = 'CAMPAIGN')
-       ORDER BY is_used ASC, created_at DESC LIMIT 20`
-    )
-    .all(rest.id, wallet.id);
-
-  const pointsHistory = await db
-    .prepare('SELECT * FROM loyalty_transactions WHERE loyalty_account_id = ? ORDER BY created_at DESC LIMIT 20')
-    .all(wallet.id);
-
-  const gameHistory = await db
-    .prepare('SELECT * FROM game_scores WHERE loyalty_account_id = ? ORDER BY created_at DESC LIMIT 20')
-    .all(wallet.id);
-
-  const unlockedAchievements = await db
-    .prepare(
-      `SELECT a.*, ca.unlocked_at FROM customer_achievements ca
-       JOIN achievements a ON a.id = ca.achievement_id
-       WHERE ca.loyalty_account_id = ?`
-    )
-    .all(wallet.id);
-
-  const allAchievements = await db.prepare('SELECT * FROM achievements').all();
-
   let dateClause = '';
   if (period === 'DAILY') dateClause = " AND gs.created_at::timestamp::date = CURRENT_DATE";
   else if (period === 'WEEKLY') dateClause = " AND gs.created_at::timestamp >= CURRENT_TIMESTAMP - INTERVAL '7 days'";
@@ -173,7 +146,36 @@ router.get('/:slug/hub', async (req, res) => {
   const gameClause = gameFilter ? ' AND gs.game_code = ?' : '';
   const lbParams: unknown[] = gameFilter ? [rest.id, gameFilter] : [rest.id];
 
-  const leaderboard = await db
+  const [catalogue, customerData, leaderboard] = await Promise.all([
+    db.prepare(`
+      SELECT
+        COALESCE((SELECT json_agg(g ORDER BY g.title) FROM games g WHERE g.restaurant_id = ?), '[]'::json) AS games,
+        COALESCE((SELECT json_agg(c) FROM game_campaigns c WHERE c.restaurant_id = ? AND c.is_active = 1), '[]'::json) AS campaigns,
+        COALESCE((SELECT json_agg(r ORDER BY r.points_cost) FROM rewards r WHERE r.restaurant_id = ? AND r.is_active = 1), '[]'::json) AS rewards,
+        COALESCE((SELECT json_agg(s) FROM spin_wheel_slices s WHERE s.restaurant_id = ? AND s.is_active = 1), '[]'::json) AS spin_slices,
+        COALESCE((SELECT json_agg(a) FROM achievements a), '[]'::json) AS all_achievements,
+        (SELECT daily_limit FROM games WHERE restaurant_id = ? AND code = 'SPIN_WIN') AS spin_daily_limit
+    `).get(rest.id, rest.id, rest.id, rest.id, rest.id),
+    db.prepare(`
+      SELECT
+        COALESCE((SELECT json_agg(c ORDER BY c.is_used ASC, c.created_at DESC) FROM (
+          SELECT * FROM coupons WHERE restaurant_id = ? AND (loyalty_account_id = ? OR source = 'CAMPAIGN')
+          ORDER BY is_used ASC, created_at DESC LIMIT 20
+        ) c), '[]'::json) AS coupons,
+        COALESCE((SELECT json_agg(h) FROM (
+          SELECT * FROM loyalty_transactions WHERE loyalty_account_id = ? ORDER BY created_at DESC LIMIT 20
+        ) h), '[]'::json) AS points_history,
+        COALESCE((SELECT json_agg(h) FROM (
+          SELECT * FROM game_scores WHERE loyalty_account_id = ? ORDER BY created_at DESC LIMIT 20
+        ) h), '[]'::json) AS game_history,
+        COALESCE((SELECT json_agg(a) FROM (
+          SELECT a.*, ca.unlocked_at FROM customer_achievements ca JOIN achievements a ON a.id = ca.achievement_id
+          WHERE ca.loyalty_account_id = ?
+        ) a), '[]'::json) AS unlocked_achievements,
+        (SELECT COUNT(*) FROM loyalty_transactions
+          WHERE loyalty_account_id = ? AND source = 'SPIN_WIN' AND created_at::timestamp::date = CURRENT_DATE) AS spins_today
+    `).get(rest.id, wallet.id, wallet.id, wallet.id, wallet.id, wallet.id),
+    db
     .prepare(
       `SELECT gs.player_name, gs.game_code, MAX(gs.score) as best_score, SUM(gs.points_awarded) as total_points, COUNT(*) as games_played
        FROM game_scores gs
@@ -181,31 +183,21 @@ router.get('/:slug/hub', async (req, res) => {
        GROUP BY gs.player_name, gs.game_code
        ORDER BY best_score DESC LIMIT 20`
     )
-    .all(...lbParams);
-
-  const spinsToday = await db
-    .prepare(
-      `SELECT COUNT(*) as cnt FROM loyalty_transactions
-       WHERE loyalty_account_id = ? AND source = 'SPIN_WIN' AND created_at::timestamp::date = CURRENT_DATE`
-    )
-    .get(wallet.id) as { cnt: number };
-
-  const spinGameCfg = await db
-    .prepare("SELECT daily_limit FROM games WHERE restaurant_id = ? AND code = 'SPIN_WIN'")
-    .get(rest.id) as { daily_limit: number } | undefined;
+    .all(...lbParams),
+  ]) as [any, any, any];
 
   res.json({
     wallet,
-    games,
-    campaigns,
-    rewards,
-    spinSlices,
-    remainingSpins: Math.max(0, (spinGameCfg?.daily_limit ?? 3) - spinsToday.cnt),
-    coupons,
-    pointsHistory,
-    gameHistory,
-    unlockedAchievements,
-    allAchievements,
+    games: catalogue?.games ?? [],
+    campaigns: catalogue?.campaigns ?? [],
+    rewards: catalogue?.rewards ?? [],
+    spinSlices: catalogue?.spin_slices ?? [],
+    remainingSpins: Math.max(0, Number(catalogue?.spin_daily_limit ?? 3) - Number(customerData?.spins_today ?? 0)),
+    coupons: customerData?.coupons ?? [],
+    pointsHistory: customerData?.points_history ?? [],
+    gameHistory: customerData?.game_history ?? [],
+    unlockedAchievements: customerData?.unlocked_achievements ?? [],
+    allAchievements: catalogue?.all_achievements ?? [],
     leaderboard,
   });
 });
@@ -224,9 +216,7 @@ router.post('/:slug/start', async (req, res) => {
   }
   const { gameCode, playerName, difficulty, tableSessionId } = parsed.data;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | { id: string }
-    | undefined;
+  const rest = getGameRestaurant(res, true);
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -340,7 +330,7 @@ router.post('/:slug/check-answer', async (req, res) => {
     wordGuess?: string;
   };
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getGameRestaurant(res);
   if (!rest || !gameSessionId || !nonce || !questionId) {
     res.status(400).json({ error: 'Missing required fields' });
     return;
@@ -398,7 +388,7 @@ router.post('/:slug/complete', async (req, res) => {
   }
 
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getGameRestaurant(res);
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -522,9 +512,7 @@ router.post('/:slug/spin', async (req, res) => {
   }
   const { playerName, tableSessionId } = parsed.data;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | { id: string }
-    | undefined;
+  const rest = getGameRestaurant(res, true);
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -663,7 +651,7 @@ router.post('/:slug/redeem', async (req, res) => {
   const { rewardId, tableSessionId } = parsed.data;
 
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getGameRestaurant(res);
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -748,7 +736,7 @@ router.post('/:slug/redeem', async (req, res) => {
 router.get('/:slug/rooms', async (req, res) => {
   const tableSessionId = typeof req.query.tableSessionId === 'string' ? req.query.tableSessionId : undefined;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getGameRestaurant(res);
   if (!rest || !tableSessionId) {
     res.status(400).json({ error: 'Table session required' });
     return;
@@ -783,7 +771,7 @@ router.post('/:slug/rooms', async (req, res) => {
   }
   const { tableSessionId, hostName } = parsed.data;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getGameRestaurant(res);
   if (!rest) {
     res.status(400).json({ error: 'Table session required' });
     return;

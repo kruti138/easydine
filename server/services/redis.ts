@@ -1,4 +1,4 @@
-import { timed } from '../lib/timing.ts';
+import { recordRedisOperation, timed } from '../lib/timing.ts';
 import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import { RedisStore, type RedisReply } from 'rate-limit-redis';
@@ -32,6 +32,7 @@ export function createJsonCache(getStore: () => CacheStore | null) {
           const cached = await timed('redis', async () => {
             let timer: ReturnType<typeof setTimeout> | undefined;
             try {
+              recordRedisOperation();
               return await Promise.race([store.get(key), new Promise<never>((_, reject) => {
                 timer = setTimeout(() => reject(new Error('Menu cache timeout')), 250);
               })]);
@@ -57,6 +58,7 @@ export function createJsonCache(getStore: () => CacheStore | null) {
       // A same-process invalidation may have detached this load while it awaited SQL.
       if (store && writable && inFlight.get(key) === pending) {
         try {
+          recordRedisOperation();
           await timed('redis', () => store.set(key, JSON.stringify(value), 'EX', ttlSeconds));
         } catch {
           metrics.redisFailures += 1;
@@ -78,6 +80,7 @@ export function createJsonCache(getStore: () => CacheStore | null) {
     inFlight.delete(key);
     if (!store) return;
     try {
+      recordRedisOperation();
       await timed('redis', () => store.del(key));
     } catch {
       metrics.redisFailures += 1;
@@ -173,7 +176,8 @@ export function createDistributedRateLimitStore(prefix: string): RedisStore | un
     sendCommand: async (...args: string[]): Promise<RedisReply> => {
       const client = getRedisClient();
       if (!client || !args[0]) throw new Error('Redis unavailable for distributed rate limiting');
-      return await client.call(args[0], args.slice(1)) as RedisReply;
+      recordRedisOperation();
+      return await timed('redis', () => client.call(args[0], args.slice(1)) as Promise<RedisReply>);
     },
   });
 }

@@ -1,4 +1,4 @@
-import { requestTiming, addTime } from '../lib/timing.ts';
+import { requestTiming, addTime, type RequestTimingMetrics } from '../lib/timing.ts';
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
@@ -40,7 +40,13 @@ export function developmentRequestTiming(req: Request, res: Response, next: Next
     return;
   }
   const start = performance.now();
-  const metrics = {};
+  const metrics: RequestTimingMetrics = {
+    databaseQueries: 0,
+    databaseRoundTrips: 0,
+    redisOperations: 0,
+    databaseQueryDurationsMs: [],
+    poolStatesAtAcquire: [],
+  };
   const json = res.json.bind(res);
   res.json = body => {
     const t = performance.now();
@@ -48,7 +54,12 @@ export function developmentRequestTiming(req: Request, res: Response, next: Next
   };
   res.once('finish', () => {
     console.info('api.timing', { method:req.method, route:req.route?.path ?? 'middleware',
-      status:res.statusCode, elapsedMs:performance.now()-start, stagesMs:metrics });
+      status:res.statusCode, elapsedMs:performance.now()-start, stagesMs:metrics,
+      databaseQueries: metrics.databaseQueries ?? 0,
+      databaseRoundTrips: metrics.databaseRoundTrips ?? 0,
+      redisOperations: metrics.redisOperations ?? 0,
+      databaseQueryDurationsMs: metrics.databaseQueryDurationsMs ?? [],
+      poolStatesAtAcquire: metrics.poolStatesAtAcquire ?? [] });
   });
   requestTiming.run(metrics,next);
 }

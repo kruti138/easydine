@@ -4,10 +4,10 @@ import { apiFetch } from '../../lib/api';
 import { soundFx } from '../../lib/sound';
 
 const PUZZLE_IMAGES = [
-  { label: 'Smoked Paneer Tikka', url: '/src/assets/images/dish_paneer_tikka_1796100277273.jpg' },
-  { label: 'Alphonso Mango Lassi', url: '/src/assets/images/dish_mango_lassi_1796100279516.jpg' },
-  { label: 'Hyderabadi Dum Biryani', url: '/src/assets/images/dish_biryani_pot_1796100277940.jpg' },
-  { label: 'Warm Gulab Jamun', url: '/src/assets/images/dish_gulab_jamun_1796100278277.jpg' },
+  { label: 'Smoked Paneer Tikka', url: '/src/assets/images/dish_paneer_tikka_1796100277273.webp' },
+  { label: 'Alphonso Mango Lassi', url: '/src/assets/images/dish_mango_lassi_1796100279516.webp' },
+  { label: 'Hyderabadi Dum Biryani', url: '/src/assets/images/dish_biryani_pot_1796100277940.webp' },
+  { label: 'Warm Gulab Jamun', url: '/src/assets/images/dish_gulab_jamun_1796100278277.webp' },
 ];
 
 interface FoodPuzzleGameProps {

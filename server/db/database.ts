@@ -1,4 +1,4 @@
-import { timed } from '../lib/timing.ts';
+import { recordDatabaseOperation, recordPoolState, timed } from '../lib/timing.ts';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -123,6 +123,7 @@ export class Database {
     values: unknown[] = []
   ): Promise<QueryResult<T>> {
     databaseQueryCount += 1;
+    recordDatabaseOperation(true);
     const context = getDatabaseTenantContext();
     const fields = [
       context.tenantId ?? '',
@@ -158,7 +159,8 @@ export class Database {
       // Serialize setup and its statement together even when callers use Promise.all.
       const result = this.pending.then(async () => {
         if (!this.installedContext || fields.some((value, i) => this.installedContext?.[i] !== value)) {
-          await setContext(transactionClient);
+          await timed('context', () => setContext(transactionClient));
+          recordDatabaseOperation();
           this.installedContext = fields;
         }
         // Explicit setting changes and savepoint rollback invalidate our snapshot.
@@ -171,16 +173,22 @@ export class Database {
       return result;
     }
 
+    recordPoolState(this.pool.totalCount, this.pool.idleCount, this.pool.waitingCount);
     const client = await timed('pool', () => this.pool.connect());
     try {
-      await client.query('BEGIN');
-      await setContext(client);
+      await timed('transaction', () => client.query('BEGIN'));
+      recordDatabaseOperation();
+      await timed('context', () => setContext(client));
+      recordDatabaseOperation();
       const result = await timed('sql', () => client.query<T>(text, values));
-      await client.query('COMMIT');
+      recordDatabaseOperation();
+      await timed('transaction', () => client.query('COMMIT'));
+      recordDatabaseOperation();
       return result;
     } catch (error) {
       try {
-        await client.query('ROLLBACK');
+        await timed('transaction', () => client.query('ROLLBACK'));
+        recordDatabaseOperation();
       } catch (rollbackError) {
         console.error('Database query rollback failed:', rollbackError);
       }
@@ -192,9 +200,11 @@ export class Database {
 
   transaction<T>(work: (transactionDb: Database) => Promise<T> | T): () => Promise<T> {
     return async () => {
+      recordPoolState(this.pool.totalCount, this.pool.idleCount, this.pool.waitingCount);
       const client = await timed('pool', () => this.pool.connect());
       try {
-        await client.query('BEGIN');
+        await timed('transaction', () => client.query('BEGIN'));
+        recordDatabaseOperation();
         const tx = new Database(this.pool, client);
         let result: T;
         try {
@@ -203,11 +213,13 @@ export class Database {
           tx.finished = true;
           await tx.pending;
         }
-        await client.query('COMMIT');
+        await timed('transaction', () => client.query('COMMIT'));
+        recordDatabaseOperation();
         return result;
       } catch (error) {
         try {
-          await client.query('ROLLBACK');
+          await timed('transaction', () => client.query('ROLLBACK'));
+          recordDatabaseOperation();
         } catch (rollbackError) {
           console.error('Database transaction rollback failed:', rollbackError);
         }

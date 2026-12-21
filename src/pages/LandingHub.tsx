@@ -74,12 +74,12 @@ interface LandingHubProps {
 }
 
 const CUISINE_VISUALS: Array<{ name: string; image: string; subtitle: string }> = [
-  { name: 'Gujarati', image: '/src/assets/images/dish_gulab_jamun_1796100278277.jpg', subtitle: 'Thalis & Farsan' },
-  { name: 'North Indian', image: '/src/assets/images/dish_paneer_tikka_1796100277273.jpg', subtitle: 'Tandoor & Curries' },
-  { name: 'South Indian', image: '/src/assets/images/dish_biryani_pot_1796100277940.jpg', subtitle: 'Dosa & Coastal' },
-  { name: 'Punjabi', image: '/src/assets/images/hero_saffron_bistro_1796100277404.jpg', subtitle: 'Rich Gravies & Naan' },
-  { name: 'Beverages', image: '/src/assets/images/dish_mango_lassi_1796100279516.jpg', subtitle: 'Lassi & Coolers' },
-  { name: 'Desserts', image: '/src/assets/images/dish_gulab_jamun_1796100278277.jpg', subtitle: 'Mithai & Sweets' },
+  { name: 'Gujarati', image: '/src/assets/images/dish_gulab_jamun_1796100278277.webp', subtitle: 'Thalis & Farsan' },
+  { name: 'North Indian', image: '/src/assets/images/dish_paneer_tikka_1796100277273.webp', subtitle: 'Tandoor & Curries' },
+  { name: 'South Indian', image: '/src/assets/images/dish_biryani_pot_1796100277940.webp', subtitle: 'Dosa & Coastal' },
+  { name: 'Punjabi', image: '/src/assets/images/hero_saffron_bistro_1796100277404.webp', subtitle: 'Rich Gravies & Naan' },
+  { name: 'Beverages', image: '/src/assets/images/dish_mango_lassi_1796100279516.webp', subtitle: 'Lassi & Coolers' },
+  { name: 'Desserts', image: '/src/assets/images/dish_gulab_jamun_1796100278277.webp', subtitle: 'Mithai & Sweets' },
 ];
 
 const inputCls =
@@ -668,7 +668,7 @@ export function LandingHub({
               <div className="grid grid-cols-2 sm:grid-cols-12 gap-3 sm:gap-4 items-stretch">
                 <div className="col-span-2 sm:col-span-7 relative rounded-3xl overflow-hidden border border-[#E5E7EB] shadow-[0_16px_36px_rgba(32,33,36,0.12)] bg-white">
                   <img
-                    src="/src/assets/images/hero_saffron_bistro_1796100277404.jpg"
+                    src="/src/assets/images/hero_saffron_bistro_1796100277404.webp"
                     alt="Warm pure vegetarian Indian dining table with curries, naan, and rice"
                     width={1280}
                     height={853}
@@ -688,7 +688,7 @@ export function LandingHub({
                 <div className="col-span-2 sm:col-span-5 grid grid-cols-2 sm:flex sm:flex-col gap-3 sm:gap-4">
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
                     <img
-                      src="/src/assets/images/dish_paneer_tikka_1796100277273.jpg"
+                      src="/src/assets/images/dish_paneer_tikka_1796100277273.webp"
                       alt="Char-grilled pure veg paneer tikka skewers with mint chutney"
                       width={800}
                       height={600}
@@ -701,7 +701,7 @@ export function LandingHub({
                   </div>
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
                     <img
-                      src="/src/assets/images/dish_biryani_pot_1796100277940.jpg"
+                      src="/src/assets/images/dish_biryani_pot_1796100277940.webp"
                       alt="Clay pot pure vegetarian saffron dum biryani with raita"
                       width={800}
                       height={600}
@@ -883,7 +883,7 @@ export function LandingHub({
                     <div>
                       <div className="relative aspect-[16/10] bg-[#F7F8FA] overflow-hidden">
                         <img
-                          src={rest.cover_image_url || '/src/assets/images/hero_saffron_bistro_1796100277404.jpg'}
+                          src={rest.cover_image_url || '/src/assets/images/hero_saffron_bistro_1796100277404.webp'}
                           alt={rest.name}
                           width={640}
                           height={400}

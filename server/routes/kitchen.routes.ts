@@ -2,7 +2,6 @@ import { lockTableSession } from '../services/table-operations.ts';
 import { canTransitionOrder } from '../lib/operations.ts';
 import crypto from 'crypto';
 import { Router } from 'express';
-import { groupRowsBy } from '../db/group-rows.ts';
 import { getDb, withTransaction } from '../db/database.ts';
 import { authenticate, requireRole, resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
 import { dispatchNotification } from '../services/notification.ts';
@@ -23,26 +22,20 @@ router.get('/queue', async (req: AuthedRequest, res) => {
     .all(restaurantId);
 
   const orders = await db.prepare(`
-    SELECT o.*, t.table_number, t.label as table_label
+    SELECT o.*, t.table_number, t.label as table_label,
+      COALESCE((SELECT json_agg(item_rows) FROM (
+        SELECT oi.*, ks.name AS station_name, ks.code AS station_code
+        FROM order_items oi
+        LEFT JOIN kitchen_stations ks ON ks.id = oi.kitchen_station_id AND ks.restaurant_id = oi.restaurant_id
+        WHERE oi.order_id = o.id AND oi.restaurant_id = o.restaurant_id
+          ${stationId ? 'AND oi.kitchen_station_id = ?' : ''}
+      ) item_rows), '[]'::json) AS items
     FROM orders o
     JOIN tables t ON t.id = o.table_id
     WHERE o.restaurant_id = ? AND o.status IN ('PENDING','ACCEPTED','PREPARING','PARTIALLY_READY','READY')
+      ${stationId ? 'AND EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.restaurant_id = o.restaurant_id AND oi.kitchen_station_id = ?)' : ''}
     ORDER BY o.created_at ASC
-  `).all(restaurantId);
-
-  const items = orders.length
-    ? await db.prepare(`
-        SELECT oi.*, ks.name as station_name, ks.code as station_code
-        FROM order_items oi
-        LEFT JOIN kitchen_stations ks ON ks.id = oi.kitchen_station_id
-        WHERE oi.order_id = ANY(?::text[])
-        ${stationId ? 'AND oi.kitchen_station_id = ?' : ''}
-      `).all(orders.map((order) => order.id), ...(stationId ? [stationId] : []))
-    : [];
-  const itemsByOrder = groupRowsBy(items, (item) => item.order_id);
-  const filteredOrders = orders
-    .map((order) => ({ ...order, items: itemsByOrder.get(order.id) ?? [] }))
-    .filter((order) => !stationId || order.items.length > 0);
+  `).all(...(stationId ? [stationId, restaurantId, stationId] : [restaurantId]));
 
   const completed = req.query.includeCompleted === 'false' ? [] : await db
     .prepare(
@@ -54,21 +47,28 @@ router.get('/queue', async (req: AuthedRequest, res) => {
     )
     .all(restaurantId);
 
-  res.json({ stations, orders: filteredOrders, completed });
+  res.json({ stations, orders, completed });
 });
 
 async function broadcastOrderUpdate(restaurantId: string, orderId: string): Promise<Record<string, unknown>> {
   const db = getDb();
   const order = await db
-    .prepare('SELECT o.*, t.table_number FROM orders o JOIN tables t ON t.id = o.table_id WHERE o.id = ? AND o.restaurant_id = ?')
+    .prepare(`
+      SELECT o.*, t.table_number,
+        COALESCE((
+          SELECT json_agg(item_rows) FROM (
+            SELECT oi.*, ks.name AS station_name, ks.code AS station_code
+            FROM order_items oi
+            LEFT JOIN kitchen_stations ks ON ks.id = oi.kitchen_station_id AND ks.restaurant_id = oi.restaurant_id
+            WHERE oi.order_id = o.id AND oi.restaurant_id = o.restaurant_id
+          ) item_rows
+        ), '[]'::json) AS items
+      FROM orders o
+      JOIN tables t ON t.id = o.table_id AND t.restaurant_id = o.restaurant_id
+      WHERE o.id = ? AND o.restaurant_id = ?
+    `)
     .get(orderId, restaurantId) as any;
-  const items = await db
-    .prepare(
-      `SELECT oi.*, ks.name as station_name, ks.code as station_code
-       FROM order_items oi LEFT JOIN kitchen_stations ks ON ks.id = oi.kitchen_station_id WHERE oi.order_id = ?`
-    )
-    .all(orderId);
-  const full = { ...order, items };
+  const full = order;
 
   const io = getIO();
   if (io && order) {

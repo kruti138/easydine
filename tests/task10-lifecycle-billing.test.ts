@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server.ts';
 import { closeDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
+import { runWithDatabaseTenantContext, setDatabaseUserId } from '../server/db/tenant-context.ts';
 import { generateTotpCode } from '../server/lib/secure-tokens.ts';
 import { getTestEmailOutbox } from '../server/services/email.ts';
 import { initSocketIO } from '../server/services/socket.ts';
@@ -72,8 +73,12 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     process.env.DB_SCHEMA = testSchema;
     db = initDatabase();
     setDbForTest(db);
+    const migrationStart = performance.now();
     await runMigrations(db);
+    console.info(`[lifecycle-setup] migrations ${(performance.now() - migrationStart).toFixed(1)}ms`);
+    const seedStart = performance.now();
     await seedDatabase(db);
+    console.info(`[lifecycle-setup] seed-fixtures ${(performance.now() - seedStart).toFixed(1)}ms`);
 
     app = createApp();
     socketHttpServer = createServer(app);

@@ -246,11 +246,15 @@ export function OwnerDashboard({
 
   useEffect(() => {
     const socket = getSocket();
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const refreshOperations = () => {
-      void loadOverview();
-      if (section === 'ORDERS' || section === 'TABLES' || section === 'PAYMENTS' || section === 'INVENTORY') {
-        void loadSection(section);
-      }
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        void loadOverview();
+        if (section === 'ORDERS' || section === 'TABLES' || section === 'PAYMENTS' || section === 'INVENTORY') {
+          void loadSection(section);
+        }
+      }, 80);
     };
     socket.on('table:changed', refreshOperations);
     socket.on('connect', refreshOperations);
@@ -259,6 +263,7 @@ export function OwnerDashboard({
     socket.on('bill:updated', refreshOperations);
     socket.on('bill:paid', refreshOperations);
     return () => {
+      clearTimeout(refreshTimer);
       socket.off('table:changed', refreshOperations);
       socket.off('connect', refreshOperations);
       socket.off('order:created', refreshOperations);

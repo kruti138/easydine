@@ -156,18 +156,16 @@ router.post('/bills/:billId/split', async (req: AuthedRequest, res) => {
     if (pending) return null;
     const parts = splitBillAmounts(locked.total_amount, splitCount)
       .map((amount, index) => ({ part: index + 1, amount, paid: false }));
-    await tx.prepare('UPDATE bills SET split_count = ?, splits_json = ? WHERE id = ? AND restaurant_id = ?')
-      .run(splitCount, JSON.stringify(parts), bill.id, restaurantId);
-    return parts;
+    const updated = await tx.prepare('UPDATE bills SET split_count = ?, splits_json = ? WHERE id = ? AND restaurant_id = ? RETURNING *')
+      .get(splitCount, JSON.stringify(parts), bill.id, restaurantId);
+    return { parts, bill: updated };
   });
   if (!result) {
     res.status(409).json({ error: 'Split changes are unavailable after payment begins' });
     return;
   }
-  const splits = result;
-  const updated = await db.prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ?').get(bill.id, restaurantId);
   await notifyBillChange(restaurantId,bill.id);
-  res.json({ bill: updated, splits });
+  res.json({ bill: result.bill, splits: result.parts });
 });
 
 router.post('/bills/:billId/discount', async (req: AuthedRequest, res) => {
@@ -211,9 +209,9 @@ router.post('/bills/:billId/discount', async (req: AuthedRequest, res) => {
     const total = Math.round((locked.subtotal - cappedDiscount + locked.gst_amount + locked.service_charge + tipAmount) * 100) / 100;
     if (total<=0) return null;
     const shares = splitBillAmounts(total,locked.split_count || 1).map((amount,i)=>({part:i+1,amount,paid:false}));
-    await tx.prepare('UPDATE bills SET discount_amount=?,tip_amount=?,total_amount=?,splits_json=? WHERE id=? AND restaurant_id=?')
-      .run(cappedDiscount,tipAmount,total,JSON.stringify(shares),bill.id,restaurantId);
-    return { cappedDiscount };
+    const updatedBill = await tx.prepare('UPDATE bills SET discount_amount=?,tip_amount=?,total_amount=?,splits_json=? WHERE id=? AND restaurant_id=? RETURNING *')
+      .get(cappedDiscount,tipAmount,total,JSON.stringify(shares),bill.id,restaurantId);
+    return { cappedDiscount, bill: updatedBill };
   });
   if (!change) {
     res.status(409).json({ error: 'Bill totals cannot change after payment begins' });
@@ -232,7 +230,7 @@ router.post('/bills/:billId/discount', async (req: AuthedRequest, res) => {
   });
 
   await notifyBillChange(restaurantId, bill.id);
-  res.json({ bill: await db.prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id=?').get(bill.id,restaurantId) });
+  res.json({ bill: change.bill });
 });
 
 router.post('/bills/:billId/checkout', async (req:AuthedRequest,res)=>{
@@ -394,19 +392,20 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
     const payId = `pay_${crypto.randomBytes(6).toString('hex')}`;
     const receiptNum = `RCPT-${Math.floor(10000 + Math.random() * 89999)}`;
 
-    await txDb
+    const payment = await txDb
       .prepare(
         `INSERT INTO payments
            (id, restaurant_id, bill_id, amount, method, status, receipt_number, collected_by_user_id, verification_source, verified_at)
-         VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, 'OFFLINE_STAFF', CURRENT_TIMESTAMP)`
+         VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, 'OFFLINE_STAFF', CURRENT_TIMESTAMP)
+         RETURNING *`
       )
-      .run(payId, restaurantId, bill.id, paidAmt, method, receiptNum, req.user?.userId);
+      .get(payId, restaurantId, bill.id, paidAmt, method, receiptNum, req.user?.userId);
 
     const isFullyPaid = units===paise(state.outstanding);
     const shares=billState({...lockedBill,status:isFullyPaid?'PAID':'PARTIAL'},[...history.filter(p=>p.status!=='PENDING_COLLECTION'),{amount:paidAmt,status:'PAID'}]).splits;
-    await txDb
-      .prepare("UPDATE bills SET splits_json=?, tip_amount = ?, total_amount = ?, status = ?, paid_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP::text ELSE paid_at END WHERE id = ?")
-      .run(JSON.stringify(shares), tip, computedTotal, isFullyPaid ? 'PAID' : 'PARTIAL', isFullyPaid ? 1 : 0, bill.id);
+    const updatedBill = await txDb
+      .prepare("UPDATE bills SET splits_json=?, tip_amount = ?, total_amount = ?, status = ?, paid_at = CASE WHEN ? = 1 THEN CURRENT_TIMESTAMP::text ELSE paid_at END WHERE id = ? RETURNING *")
+      .get(JSON.stringify(shares), tip, computedTotal, isFullyPaid ? 'PAID' : 'PARTIAL', isFullyPaid ? 1 : 0, bill.id);
 
     if (isFullyPaid) {
       await txDb.prepare(`
@@ -426,8 +425,8 @@ router.post('/bills/:billId/pay', async (req: AuthedRequest, res) => {
     }
 
     return {
-      bill: await txDb.prepare('SELECT * FROM bills WHERE id = ?').get(bill.id),
-      payment: await txDb.prepare('SELECT * FROM payments WHERE id = ?').get(payId),
+      bill: updatedBill,
+      payment,
     };
   });
 

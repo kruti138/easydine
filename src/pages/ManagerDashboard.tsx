@@ -89,13 +89,19 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
 
   useEffect(() => {
     const socket = getSocket();
-    const refreshSection = () => void loadSection(section);
+    let sectionRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let requestRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshSection = () => {
+      clearTimeout(sectionRefreshTimer);
+      sectionRefreshTimer = setTimeout(() => void loadSection(section), 80);
+    };
     const refreshOrders = () => {
       if (section !== 'STAFF') refreshSection();
     };
     const refreshRequests = () => {
       if (section === 'REQUESTS' || section === 'OVERVIEW') {
-        void loadWaiter().catch(() => undefined);
+        clearTimeout(requestRefreshTimer);
+        requestRefreshTimer = setTimeout(() => void loadWaiter().catch(() => undefined), 80);
       }
     };
     const onNotification = (event: { title: string }) => {
@@ -111,6 +117,8 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
     socket.on('bill:updated', refreshOrders);
     socket.on('bill:paid', refreshOrders);
     return () => {
+      clearTimeout(sectionRefreshTimer);
+      clearTimeout(requestRefreshTimer);
       socket.off('notification:new', onNotification);
       socket.off('table:changed', refreshSection);
       socket.off('connect', refreshSection);

@@ -9,7 +9,6 @@ import { emailRecipient } from '../services/email-template.ts';
 import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { groupRowsBy } from '../db/group-rows.ts';
 import { getDb, withTransaction } from '../db/database.ts';
 import {
   ELIGIBLE_RESTAURANT_TYPE_CODES,
@@ -52,16 +51,29 @@ async function customerOwnsSoleTableSessionOrders(
   return result.owns_all_orders;
 }
 
-router.use('/r/:slug', async (req, _res, next) => {
+router.use('/r/:slug', async (req, res, next) => {
   setDatabasePublicLookup(true);
-  const restaurant = await getDb().prepare('SELECT id FROM restaurants WHERE slug = ?')
+  const restaurant = await getDb().prepare(`
+    SELECT id, slug, name, tagline, logo_url, cover_image_url, address, phone,
+      opening_hours, currency, currency_symbol, gst_number, tax_rate, service_charge_rate,
+      primary_color, secondary_color, theme_mode, menu_appearance, show_food_images,
+      wifi_ssid, wifi_password, wifi_visible, rating, is_active, restaurant_type,
+      vegetarian_confirmed, food_category, gst_registered, onboarding_completed,
+      operational_status, operational_timezone, operational_hours
+    FROM restaurants WHERE slug = ? AND is_active = 1
+  `)
     .get(req.params.slug) as { id: string } | undefined;
   if (restaurant) {
+    res.locals.publicRestaurant = restaurant;
     setDatabaseTenantId(restaurant.id);
     setDatabasePublicLookup(true);
   }
   next();
 });
+
+function getPublicRestaurant(res: Response): Record<string, any> | undefined {
+  return res.locals.publicRestaurant as Record<string, any> | undefined;
+}
 
 function isRestaurantPubliclyEligible(rest?: Record<string, any> | null): boolean {
   if (!rest || rest.is_active !== 1) return false;
@@ -258,9 +270,7 @@ router.post('/r/:slug/verify-table', async (req, res) => {
     return;
   }
   const db = getDb();
-  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | Record<string, any>
-    | undefined;
+  const restaurant = getPublicRestaurant(res);
   if (!restaurant || !isRestaurantPubliclyEligible(restaurant)) {
     res.status(404).json({ error: 'Restaurant not found or unavailable' });
     return;
@@ -484,9 +494,7 @@ router.post('/r/:slug/validate-coupon', async (req, res) => {
   }
   const { code, subtotal } = parsed.data;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | { id: string }
-    | undefined;
+  const rest = getPublicRestaurant(res) as { id: string } | undefined;
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -562,9 +570,7 @@ router.post('/r/:slug/orders', async (req, res) => {
   }
 
   const db = getDb();
-  const rest = await db
-    .prepare('SELECT id, name, tax_rate, service_charge_rate, is_active, restaurant_type, vegetarian_confirmed FROM restaurants WHERE slug = ?')
-    .get(req.params.slug) as
+  const rest = getPublicRestaurant(res) as
     | { id: string; name: string; tax_rate: number; service_charge_rate: number; is_active: number; restaurant_type?: string; vegetarian_confirmed?: number }
     | undefined;
 
@@ -729,6 +735,7 @@ router.post('/r/:slug/orders', async (req, res) => {
       // Coupon validation & redemption
       let discountAmount = 0;
       let appliedCouponCode = '';
+      let appliedCouponId: string | null = null;
       if (parsed.data.couponCode && parsed.data.couponCode.trim().length > 0) {
         const coupon = await txDb
           .prepare(
@@ -749,6 +756,7 @@ router.post('/r/:slug/orders', async (req, res) => {
             ? Math.round((subtotal * coupon.value) / 100)
             : Math.min(subtotal, coupon.value);
         appliedCouponCode = coupon.code;
+        appliedCouponId = coupon.id;
         await txDb.prepare("UPDATE coupons SET is_used = 1, used_at = CURRENT_TIMESTAMP::text WHERE id = ?").run(coupon.id);
       }
 
@@ -830,13 +838,10 @@ router.post('/r/:slug/orders', async (req, res) => {
       await txDb.prepare("UPDATE tables SET status = 'ORDERING' WHERE id = ?").run(table.id);
 
       if (appliedCouponCode) {
-        const cpnRow = await txDb
-          .prepare('SELECT id FROM coupons WHERE restaurant_id = ? AND code = ?')
-          .get(rest.id, appliedCouponCode) as { id: string } | undefined;
-        if (cpnRow) {
+        if (appliedCouponId) {
           await txDb
             .prepare('INSERT INTO coupon_redemptions (id, restaurant_id, coupon_id, order_id, discount_applied) VALUES (?, ?, ?, ?, ?)')
-            .run(`cr_${crypto.randomBytes(5).toString('hex')}`, rest.id, cpnRow.id, orderId, discountAmount);
+            .run(`cr_${crypto.randomBytes(5).toString('hex')}`, rest.id, appliedCouponId, orderId, discountAmount);
         }
       }
 
@@ -890,11 +895,11 @@ router.post('/r/:slug/orders', async (req, res) => {
 });
 
 router.post('/r/:slug/orders/:orderId/cancel', async (req, res) => {
-  const { slug, orderId } = req.params;
+  const { orderId } = req.params;
   const sessionId = z.string().min(3).max(100).safeParse(req.body?.tableSessionId);
   if (!sessionId.success) { res.status(400).json({ error: 'Invalid table session' }); return; }
   const db = getDb();
-  const restaurant = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(slug);
+  const restaurant = getPublicRestaurant(res) as { id: string } | undefined;
   const customer = restaurant && await resolveCustomerSession(db, restaurant.id, sessionId.data, req);
   if (!restaurant || !customer) { res.status(403).json({ error: 'Unauthorized session' }); return; }
   const updated = await withTransaction(async (tx) => {
@@ -931,7 +936,7 @@ router.post('/r/:slug/orders/:orderId/cancel', async (req, res) => {
 // Get active orders & service requests & bill for a table session
 router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
   const db = getDb();
-  const rest = await db.prepare('SELECT id, tax_rate, service_charge_rate, currency_symbol FROM restaurants WHERE slug = ?').get(req.params.slug) as
+  const rest = getPublicRestaurant(res) as
     | { id: string; tax_rate: number; service_charge_rate: number; currency_symbol: string }
     | undefined;
   if (!rest) {
@@ -950,52 +955,44 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
     return;
   }
 
-  const orders = await db.prepare(`
-    SELECT * FROM orders
-    WHERE restaurant_id = ? AND table_session_id = ? AND customer_session_id = ?
-    ORDER BY created_at DESC
-  `).all(rest.id, req.params.tableSessionId, customerSession.id);
-
-  const orderItems = orders.length
-    ? await db.prepare('SELECT * FROM order_items WHERE order_id = ANY(?::text[])')
-      .all(orders.map((order) => order.id))
-    : [];
-  const itemsByOrder = groupRowsBy(orderItems, (item) => item.order_id);
-
-  const serviceRequests = await db
-    .prepare(`
-      SELECT sr.*, u.name as accepted_by_name
-      FROM service_requests sr
-      LEFT JOIN users u ON u.id = sr.accepted_by_user_id
-      WHERE sr.restaurant_id = ? AND sr.table_session_id = ? AND sr.customer_session_id = ?
-      ORDER BY sr.created_at DESC
-    `)
-    .all(rest.id, req.params.tableSessionId, customerSession.id);
-
-  const bill = await db
-    .prepare(`
+  const snapshot = await db.prepare(`
+    WITH customer_bill AS (
       SELECT b.id, b.bill_number, b.total_amount, b.status, b.created_at, b.paid_at,
-             b.subtotal, b.gst_amount, b.service_charge, b.discount_amount, b.tip_amount,b.split_count
+             b.subtotal, b.gst_amount, b.service_charge, b.discount_amount, b.tip_amount, b.split_count
       FROM bills b
       WHERE b.restaurant_id = ? AND b.table_session_id = ?
-        AND easydine_customer_sole_order_owner(
-          b.restaurant_id, b.table_session_id, ?
-        )
+        AND easydine_customer_sole_order_owner(b.restaurant_id, b.table_session_id, ?)
       ORDER BY b.created_at DESC LIMIT 1
-    `)
-    .get(rest.id, req.params.tableSessionId, customerSession.id);
-
-  const payments = bill
-    ? await db.prepare(`
-        SELECT id, amount, method, status, receipt_number, created_at,refund_amount,reconciliation_status
-        FROM payments
-        WHERE bill_id = ? AND (customer_session_id = ? OR customer_session_id IS NULL)
-        ORDER BY created_at DESC
-      `).all((bill as any).id, customerSession.id)
-    : [];
+    )
+    SELECT
+      COALESCE((SELECT json_agg(order_row ORDER BY order_row.created_at DESC) FROM (
+        SELECT o.*,
+          COALESCE((SELECT json_agg(i) FROM order_items i
+            WHERE i.order_id = o.id AND i.restaurant_id = o.restaurant_id), '[]'::json) AS items
+        FROM orders o
+        WHERE o.restaurant_id = ? AND o.table_session_id = ? AND o.customer_session_id = ?
+        ORDER BY o.created_at DESC
+      ) order_row), '[]'::json) AS orders,
+      COALESCE((SELECT json_agg(request_row ORDER BY request_row.created_at DESC) FROM (
+        SELECT sr.*, u.name AS accepted_by_name
+        FROM service_requests sr LEFT JOIN users u ON u.id = sr.accepted_by_user_id
+        WHERE sr.restaurant_id = ? AND sr.table_session_id = ? AND sr.customer_session_id = ?
+        ORDER BY sr.created_at DESC
+      ) request_row), '[]'::json) AS service_requests,
+      (SELECT to_jsonb(customer_bill) FROM customer_bill) AS bill,
+      COALESCE((SELECT json_agg(p ORDER BY p.created_at DESC) FROM payments p
+        WHERE p.bill_id = (SELECT id FROM customer_bill)
+          AND (p.customer_session_id = ? OR p.customer_session_id IS NULL)), '[]'::json) AS payments
+  `).get(rest.id, req.params.tableSessionId, customerSession.id,
+    rest.id, req.params.tableSessionId, customerSession.id,
+    rest.id, req.params.tableSessionId, customerSession.id, customerSession.id) as any;
+  const orders = snapshot?.orders ?? [];
+  const serviceRequests = snapshot?.service_requests ?? [];
+  const bill = snapshot?.bill ?? null;
+  const payments = snapshot?.payments ?? [];
 
   res.json({
-    orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) ?? [] })),
+    orders,
     serviceRequests,
     bill: bill ? {...bill,settlement:billState(bill,payments),razorpayEnabled:process.env.PAYMENT_MODE==='test'} : null,
     payments,
@@ -1018,9 +1015,7 @@ router.post('/r/:slug/service-requests', async (req, res) => {
   }
 
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ? AND is_active = 1').get(req.params.slug) as
-    | { id: string }
-    | undefined;
+  const rest = getPublicRestaurant(res) as { id: string } | undefined;
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
@@ -1115,8 +1110,9 @@ router.post('/r/:slug/bill/receipt-email', async (req, res) => {
   }
   const { tableSessionId, billId, email, language } = parsed.data;
   const db = getDb();
-  const restaurant = await db.prepare('SELECT id, name, address, phone, gst_number, currency FROM restaurants WHERE slug = ?')
-    .get<{ id: string; name: string; address: string; phone: string; gst_number: string; currency: string }>(req.params.slug);
+  const restaurant = getPublicRestaurant(res) as
+    | { id: string; name: string; address: string; phone: string; gst_number: string; currency: string }
+    | undefined;
   const customer = restaurant && await resolveCustomerSession(db, restaurant.id, tableSessionId, req);
   if (!restaurant || !customer || !await customerOwnsSoleTableSessionOrders(db, restaurant.id, tableSessionId, customer.id)) {
     res.status(403).json({ error: 'This receipt is unavailable for your session' });
@@ -1194,7 +1190,7 @@ router.post('/r/:slug/bill/request', async (req, res) => {
   }
   const { tableSessionId } = parsed.data;
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getPublicRestaurant(res) as { id: string } | undefined;
   if (!rest || !tableSessionId) {
     res.status(400).json({ error: 'Invalid request' });
     return;
@@ -1256,7 +1252,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
   const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = parsed.data;
 
   const db = getDb();
-  const rest = await db.prepare('SELECT id, name FROM restaurants WHERE slug = ?').get(req.params.slug) as
+  const rest = getPublicRestaurant(res) as
     | { id: string; name: string }
     | undefined;
   if (!rest) {
@@ -1271,24 +1267,27 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
   }
   const session = { id: tableSessionId, table_id: customerSession.table_id };
 
-  const bill = await db
-    .prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ? AND table_session_id = ?')
-    .get(billId, rest.id, session.id) as
-    | { id: string; status: string; subtotal: number; gst_amount: number; service_charge: number; discount_amount: number; total_amount: number }
+  const bill = await db.prepare(`
+    SELECT b.*,
+      EXISTS (SELECT 1 FROM orders o
+        WHERE o.restaurant_id = b.restaurant_id AND o.table_session_id = b.table_session_id
+          AND o.customer_session_id = ?) AS customer_has_items,
+      easydine_customer_sole_order_owner(b.restaurant_id, b.table_session_id, ?) AS sole_customer_owner
+    FROM bills b
+    WHERE b.id = ? AND b.restaurant_id = ? AND b.table_session_id = ?
+  `).get(customerSession.id, customerSession.id, billId, rest.id, session.id) as
+    | { id: string; status: string; subtotal: number; gst_amount: number; service_charge: number; discount_amount: number; total_amount: number; customer_has_items: boolean; sole_customer_owner: boolean }
     | undefined;
 
   if (!bill) {
     res.status(404).json({ error: 'Bill not found' });
     return;
   }
-  const customerHasBillItems = await db.prepare(`
-    SELECT id FROM orders WHERE table_session_id = ? AND customer_session_id = ? LIMIT 1
-  `).get(session.id, customerSession.id);
-  if (!customerHasBillItems) {
+  if (!bill.customer_has_items) {
     res.status(404).json({ error: 'Bill not found' });
     return;
   }
-  if (!await customerOwnsSoleTableSessionOrders(db, rest.id, session.id, customerSession.id)) {
+  if (!bill.sole_customer_owner) {
     res.status(409).json({ error: 'A shared-table bill includes other guests. Please request settlement from restaurant staff.' });
     return;
   }
@@ -1630,7 +1629,7 @@ router.post('/r/:slug/reviews', async (req, res) => {
     return;
   }
   const db = getDb();
-  const rest = await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(req.params.slug) as { id: string } | undefined;
+  const rest = getPublicRestaurant(res) as { id: string } | undefined;
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });
     return;
