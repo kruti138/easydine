@@ -190,6 +190,8 @@ liveSuite('live Redis integration', () => {
         .toEqual({ restaurantId: tenantA, version: 2 });
     } finally {
       await Promise.all([publicMenuCache.invalidate(keyA), publicMenuCache.invalidate(keyB)]);
+      const redis = getRedisClient();
+      if (redis) await redis.del(keyA + ':generation', keyB + ':generation');
     }
   }, 10_000);
 });

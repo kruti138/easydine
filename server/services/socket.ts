@@ -31,6 +31,10 @@ export function publishTableChange(restaurantId: string, tableId: string,
   }
 }
 
+export function publishMenuChange(restaurantId: string) {
+  getIO()?.to('restaurant:' + restaurantId + ':customer-menu').emit('menu:changed');
+}
+
 let ioInstance: SocketIOServer | null = null;
 let socketRedisClients: Redis[] = [];
 
@@ -461,6 +465,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
           return;
         }
         socket.join(`customer:${socket.data.customerSessionId}`);
+        socket.join('restaurant:' + socket.data.restaurantId + ':customer-menu');
         socket.emit('joined:table', { tableSessionId: payload.tableSessionId });
       });
     });

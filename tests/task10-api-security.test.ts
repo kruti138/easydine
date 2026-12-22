@@ -1,3 +1,4 @@
+import { openVerifiedFixture } from './support/authorized-table.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import pg from 'pg';
@@ -104,11 +105,17 @@ async function getTableQr(slug: string, tableNumber: string): Promise<string> {
 }
 
 async function openAuthorizedTable(slug: string, tableNumber: string) {
-  const qr = await getTableQr(slug, tableNumber);
-  return request(app).get(`/api/public/r/${slug}/table/${tableNumber}?qr=${encodeURIComponent(qr)}`);
+  return openVerifiedFixture(app, db, slug, tableNumber);
 }
 
 describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite', () => {
+  it('does not authorize a new dining session using a printed QR alone', async () => {
+    const qr = await getTableQr('saffron-ember', 'T04');
+    const response = await request(app).get('/api/public/r/saffron-ember/table/T04')
+      .query({ qr }).expect(403);
+    expect(response.body.requiresPin).toBe(true);
+    expect(response.body.tableSession).toBeUndefined();
+  });
   beforeAll(async () => {
     if (!configuredTestDatabaseUrl) {
       throw new Error('TEST_DATABASE_URL must point to a dedicated disposable PostgreSQL database');
@@ -512,5 +519,22 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     const ctxAfter = runWithDatabaseTenantContext(() => getDatabaseTenantContext());
     expect(ctxAfter.systemAccess).toBe(false);
     expect(ctxAfter.tenantId).toBeNull();
+  });
+
+  it('rejects an old table QR after rotation and requires a PIN for the new QR', async () => {
+    const owner = await loginAs('owner@saffronember.com', 'Owner@123');
+    const table = await db.prepare(`SELECT t.id, t.qr_token FROM tables t
+      JOIN restaurants r ON r.id = t.restaurant_id WHERE r.slug = ? AND t.table_number = ?`)
+      .get('saffron-ember', 'T04') as { id: string; qr_token: string };
+    const rotated = await request(app).post(`/api/owner/tables/${table.id}/regenerate-qr`)
+      .set('Authorization', `Bearer ${owner.token}`).expect(200);
+    expect(rotated.body.qrToken).not.toBe(table.qr_token);
+    const old = await request(app).get('/api/public/r/saffron-ember/table/T04')
+      .query({ qr: table.qr_token }).expect(403);
+    expect(old.body.requiresPin).toBe(false);
+    const current = await request(app).get('/api/public/r/saffron-ember/table/T04')
+      .query({ qr: rotated.body.qrToken }).expect(403);
+    expect(current.body.requiresPin).toBe(true);
+    expect(current.body.tableSession).toBeUndefined();
   });
 });

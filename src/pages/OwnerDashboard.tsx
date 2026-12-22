@@ -3,6 +3,12 @@ import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { notifyMessage } from '../lib/action-feedback';
 import { confirmAction } from '../components/ui/ConfirmAction';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
+import { CategoryManager } from '../components/owner/CategoryManager';
+import { MenuImageUpload } from '../components/owner/MenuImageUpload';
+import { MenuModifiers } from '../components/owner/MenuModifiers';
+import { QrPreview, TableQrTools } from '../components/owner/TableQrTools';
+import { TableEditor } from '../components/owner/TableEditor';
+import { OwnerMenuPreview } from '../components/owner/OwnerMenuPreview';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import {
@@ -50,6 +56,12 @@ import {
 
 const BestsellersChart = lazy(() => import('../components/owner/BestsellersChart'));
 
+function parseMenuArray(value: unknown): any[] {
+  if (Array.isArray(value)) return value;
+  try { const parsed = JSON.parse(String(value || '[]')); return Array.isArray(parsed) ? parsed : []; }
+  catch { return []; }
+}
+
 interface OwnerDashboardProps {
   user: { id?: string; name: string; role: string; email: string; phone?: string; preferences?: UserPreferences };
   onUserUpdated?: (updated: { name?: string; phone?: string; preferences?: UserPreferences }) => void;
@@ -82,20 +94,17 @@ export function OwnerDashboard({
   const [crmData, setCrmData] = useState<any>(null);
   const [gamesData, setGamesData] = useState<any>(null);
   const [subData, setSubData] = useState<any>(null);
-  const [newCategoryName, setNewCategoryName] = useState('');
-  const [newCategoryDietary, setNewCategoryDietary] = useState('VEGETARIAN');
-  const [editingCat, setEditingCat] = useState<{ id: string; name: string; dietaryType: string } | null>(null);
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [personalSettingsOpen, setPersonalSettingsOpen] = useState(false);
   const [pendingNewMenuFile, setPendingNewMenuFile] = useState<File | null>(null);
+  const [editingMenuFile, setEditingMenuFile] = useState<File | null>(null);
+  const [removeEditingImage, setRemoveEditingImage] = useState(false);
+  const [dishCategoryFilter, setDishCategoryFilter] = useState('ALL');
 
   // Forms & Modals
-  const [qrModal, setQrModal] = useState<{
-    tableNumber: string;
-    targetUrl: string;
-    pngDataUrl: string;
-    restaurantName: string;
-  } | null>(null);
+  const [qrTools, setQrTools] = useState<string | 'ALL' | null>(null);
+  const [editingTable, setEditingTable] = useState<any>(null);
+  const [menuPreview, setMenuPreview] = useState<{ tableNumber?: string } | null>(null);
   const [newTableNum, setNewTableNum] = useState('');
   const [newTableCap, setNewTableCap] = useState(4);
   const [newItemForm, setNewItemForm] = useState({
@@ -109,6 +118,8 @@ export function OwnerDashboard({
     isAvailable: true,
     spiceLevel: 'MEDIUM',
     prepTimeMins: 15,
+    variants: [] as Array<{ name: string; priceDelta: number }>,
+    addons: [] as Array<{ name: string; price: number }>,
   });
   const [newIngForm, setNewIngForm] = useState({ name: '', unit: 'kg', stockQty: 10, minThreshold: 3, costPerUnit: 120 });
   const [newCouponForm, setNewCouponForm] = useState({ code: '', title: '', rewardType: 'PERCENT_DISCOUNT', value: 15, minOrderAmount: 300 });
@@ -280,10 +291,7 @@ export function OwnerDashboard({
 
   const sym = overview.restaurant?.currency_symbol || '₹';
 
-  const openQrForTable = async (tableId: string) => {
-    const data = await apiFetch<any>(`/api/owner/tables/${tableId}/qr`);
-    setQrModal(data);
-  };
+  const openQrForTable = async (tableId: string) => { setQrTools(tableId); };
 
   const downloadCsv = async () => {
     const csv = await apiFetch<string>('/api/owner/reports/csv');
@@ -347,7 +355,7 @@ export function OwnerDashboard({
               <Sparkles className="w-3.5 h-3.5 text-[#FC8019]" /> Restaurant Setup Wizard
             </GlobalButton>
             <GlobalButton unstyled
-              onClick={() => onOpenCustomerTable(overview.restaurant.slug, 'T01')}
+              onClick={() => setMenuPreview({})}
               className="w-full px-3 py-2 rounded-lg text-xs text-[#4B5563] hover:bg-[#F3F4F6] text-left flex items-center gap-2"
             >
               <QrCode className="w-3.5 h-3.5 text-[#16803C]" /> Preview Customer Menu
@@ -588,6 +596,7 @@ export function OwnerDashboard({
 
           {section === 'TABLES' && tablesData && (
             <div className="space-y-6">
+              <GlobalButton type="button" variant="secondary" onClick={() => setQrTools('ALL')}>Download All QR Codes</GlobalButton>
               <form
                 onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
@@ -642,11 +651,13 @@ export function OwnerDashboard({
                       <div>
                         <div className="font-mono text-base font-bold text-[#202124] ed-ink">{tbl.table_number}</div>
                         <div className="text-[11px] text-[#686B78] ed-muted">
-                          {tbl.floor_name} · {tbl.capacity} seats
+                          {tbl.label && <>{tbl.label} · </>}{tbl.floor_name || 'Unassigned area'} · {tbl.capacity} seats
                         </div>
                       </div>
                       <span className="text-[11px] font-semibold text-[#FC8019]">{tbl.status}</span>
                     </div>
+                    <QrPreview url={tbl.qr_url} />
+                    <GlobalButton size="sm" variant="outline" onClick={() => setEditingTable(tbl)}>Edit Table</GlobalButton>
 
                     <div>
                       <label className="block text-[10px] text-[#8A8D98] ed-muted mb-1">Assigned Waiter</label>
@@ -714,7 +725,9 @@ export function OwnerDashboard({
                       </GlobalButton>
                       <GlobalButton unstyled
                         onClick={guard(async () => {
+                          if (!await confirmAction({ title: 'Regenerate QR?', description: 'Previously printed QR codes will stop working.', confirmLabel: 'Regenerate' })) return;
                           await apiFetch(`/api/owner/tables/${tbl.id}/regenerate-qr`, { method: 'POST' });
+                          await reloadSection();
                           await openQrForTable(tbl.id);
                         })}
                         className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold"
@@ -722,10 +735,10 @@ export function OwnerDashboard({
                         Rotate QR
                       </GlobalButton>
                       <GlobalButton unstyled
-                        onClick={() => onOpenCustomerTable(tablesData.restaurant.slug, tbl.table_number, tbl.qr_token)}
+                        onClick={() => setMenuPreview({ tableNumber: tbl.table_number })}
                         className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#C45100] text-xs font-semibold"
                       >
-                        Open
+                        Preview Customer Menu
                       </GlobalButton>
                       <GlobalButton unstyled
                         onClick={guard(async () => {
@@ -747,133 +760,13 @@ export function OwnerDashboard({
 
           {section === 'MENU' && menuData && (
             <div className="space-y-6">
-              {/* Categories Management */}
-              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-[#202124] ed-ink">Menu Categories ({menuData.categories.length})</h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      value={newCategoryName}
-                      onChange={(e) => setNewCategoryName(e.target.value)}
-                      placeholder="New category name"
-                      className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
-                    />
-                    <select
-                      value={newCategoryDietary}
-                      onChange={(e) => setNewCategoryDietary(e.target.value)}
-                      className="px-2.5 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
-                    >
-                      {VEGETARIAN_DIETARY_TAGS.map((tag) => (
-                        <option key={tag.code} value={tag.code}>
-                          {tag.label}
-                        </option>
-                      ))}
-                    </select>
-                    <GlobalButton unstyled
-                      type="button"
-                      onClick={guard(async () => {
-                        if (!newCategoryName.trim()) return;
-                        await apiFetch('/api/owner/categories', {
-                          method: 'POST',
-                          body: JSON.stringify({ name: newCategoryName.trim(), dietaryType: newCategoryDietary }),
-                        });
-                        setNewCategoryName('');
-                        notify('Category added');
-                        reloadSection();
-                      })}
-                      className="px-3 py-1.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
-                    >
-                      + Category
-                    </GlobalButton>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {menuData.categories.map((c: any) => (
-                    <div
-                      key={c.id}
-                      className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs flex items-center gap-2"
-                    >
-                      {editingCat && editingCat.id === c.id ? (
-                        <>
-                          <input
-                            value={editingCat.name}
-                            onChange={(e) => setEditingCat((prev) => (prev ? { ...prev, name: e.target.value } : prev))}
-                            className="px-2 py-0.5 rounded ed-surface bg-white border border-[#D1D5DB] text-xs text-[#202124] ed-ink w-28"
-                          />
-                          <select
-                            value={editingCat.dietaryType}
-                            onChange={(e) => setEditingCat((prev) => (prev ? { ...prev, dietaryType: e.target.value } : prev))}
-                            className="px-1.5 py-0.5 rounded ed-surface bg-white border border-[#D1D5DB] text-[11px] text-[#202124] ed-ink"
-                          >
-                            {VEGETARIAN_DIETARY_TAGS.map((tag) => (
-                              <option key={tag.code} value={tag.code}>
-                                {tag.label}
-                              </option>
-                            ))}
-                          </select>
-                          <GlobalButton unstyled
-                            type="button"
-                            onClick={guard(async () => {
-                              if (!editingCat) return;
-                              await apiFetch(`/api/owner/categories/${c.id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ name: editingCat.name, dietaryType: editingCat.dietaryType }),
-                              });
-                              setEditingCat(null);
-                              notify('Category updated');
-                              reloadSection();
-                            })}
-                            className="text-[#16803C] font-semibold"
-                          >
-                            Save
-                          </GlobalButton>
-                          <GlobalButton unstyled type="button" onClick={() => setEditingCat(null)} className="text-[#686B78] ed-muted">
-                            Cancel
-                          </GlobalButton>
-                        </>
-                      ) : (
-                        <>
-                          <span className="font-semibold text-[#202124] ed-ink">{c.name}</span>
-                          <span className="text-[10px] text-[#16803C]">
-                            {c.dietary_type === 'BOTH' || c.dietary_type === 'VEG' ? 'VEGETARIAN' : c.dietary_type || 'VEGETARIAN'}
-                          </span>
-                          <GlobalButton unstyled
-                            type="button"
-                            onClick={() =>
-                              setEditingCat({
-                                id: c.id,
-                                name: c.name,
-                                dietaryType:
-                                  c.dietary_type === 'BOTH' || c.dietary_type === 'VEG'
-                                    ? 'VEGETARIAN'
-                                    : c.dietary_type || 'VEGETARIAN',
-                              })
-                            }
-                            className="text-[#686B78] ed-muted hover:text-[#202124]"
-                            title="Edit Category"
-                          >
-                            <Edit2 className="w-3 h-3" />
-                          </GlobalButton>
-                          <GlobalButton unstyled
-                            type="button"
-                            onClick={guard(async () => {
-                              if (!await confirmAction({ title: 'Delete category?', description: 'Review the category and its menu items before deleting.', confirmLabel: 'Delete' })) return;
-                              await apiFetch(`/api/owner/categories/${c.id}`, { method: 'DELETE' });
-                              notify('Category deleted');
-                              reloadSection();
-                            })}
-                            className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
-                            title="Delete Category"
-                          >
-                            <X className="w-3 h-3" />
-                          </GlobalButton>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
+              <CategoryManager categories={menuData.categories} items={menuData.items}
+                onReload={() => loadSection('MENU')} onManage={id => {
+                  setNewItemForm(f => ({ ...f, categoryId: id }));
+                  setDishCategoryFilter(id);
+                  document.getElementById('owner-dish-management')?.scrollIntoView({ behavior: 'smooth' });
+                }} />
+              <div id="owner-dish-management" className="space-y-4">
               <form
                 onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
@@ -905,6 +798,8 @@ export function OwnerDashboard({
                     name: '',
                     description: '',
                     imageUrl: '',
+                    variants: [],
+                    addons: [],
                     isVeg: true,
                     dietaryTags: ['VEGETARIAN'],
                   });
@@ -999,30 +894,6 @@ export function OwnerDashboard({
                     placeholder="Description..."
                     className="sm:col-span-2 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={newItemForm.imageUrl}
-                      onChange={(e) => setNewItemForm({ ...newItemForm, imageUrl: e.target.value })}
-                      placeholder="Image URL or upload..."
-                      className="flex-1 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
-                    />
-                    <label className="p-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#FC8019] cursor-pointer" title="Upload Image">
-                      <Upload className="w-3.5 h-3.5" />
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={guard(async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          setPendingNewMenuFile(file);
-                          const previewUrl = URL.createObjectURL(file);
-                          setNewItemForm((f) => ({ ...f, imageUrl: previewUrl }));
-                        })}
-                      />
-                    </label>
-                  </div>
                   <label className="flex items-center gap-2 text-xs text-[#4B5563]">
                     <input
                       type="checkbox"
@@ -1033,8 +904,22 @@ export function OwnerDashboard({
                     Available on Menu
                   </label>
                 </div>
+                <MenuImageUpload kind="Dish" file={pendingNewMenuFile} url={newItemForm.imageUrl}
+                  onFile={setPendingNewMenuFile} onRemove={() => {
+                    setPendingNewMenuFile(null); setNewItemForm(f => ({ ...f, imageUrl: '' }));
+                  }} />
+                <MenuModifiers variants={newItemForm.variants} addons={newItemForm.addons}
+                  onChange={(variants, addons) => setNewItemForm(f => ({ ...f, variants, addons }))} />
               </form>
 
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-bold">Dishes</h3>
+                <select aria-label="Filter dishes by category" value={dishCategoryFilter}
+                  onChange={e => setDishCategoryFilter(e.target.value)} className="border rounded-xl px-3 py-2 text-sm">
+                  <option value="ALL">All categories</option>
+                  {menuData.categories.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
                 <table className="w-full text-xs text-left">
                   <thead className="ed-surface-subtle bg-[#F9FAFB] text-[#686B78] ed-muted border-b border-[#E5E7EB]">
@@ -1048,10 +933,13 @@ export function OwnerDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E7EB]">
-                    {menuData.items.map((item: any) => (
+                    {menuData.items.filter((item: any) => dishCategoryFilter === 'ALL' || item.category_id === dishCategoryFilter).map((item: any) => (
                       <tr key={item.id}>
                         <td className="py-3 px-4">
-                          <div className="font-semibold text-[#202124] ed-ink">{item.name}</div>
+                          <div className="flex items-center gap-3">
+                            {item.image_url && <img src={item.image_url} alt="" loading="lazy" className="w-12 h-12 rounded-lg object-cover" />}
+                            <div className="font-semibold text-[#202124] ed-ink">{item.name}</div>
+                          </div>
                           {item.description && <div className="text-[11px] text-[#686B78] ed-muted line-clamp-1">{item.description}</div>}
                         </td>
                         <td className="py-3 px-4">
@@ -1110,7 +998,8 @@ export function OwnerDashboard({
                         <td className="py-3 px-4 text-right space-x-2">
                           <GlobalButton unstyled
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              setEditingMenuFile(null); setRemoveEditingImage(false);
                               setEditingItem({
                                 id: item.id,
                                 name: item.name,
@@ -1123,8 +1012,10 @@ export function OwnerDashboard({
                                 isVeg: item.is_veg === 1,
                                 spiceLevel: item.spice_level || 'MEDIUM',
                                 prepTimeMins: item.prep_time_mins || 15,
-                              })
-                            }
+                                variants: parseMenuArray(item.variants_json),
+                                addons: parseMenuArray(item.addons_json),
+                              });
+                            }}
                             className="text-[#686B78] ed-muted hover:text-[#202124]"
                             title="Edit Item"
                           >
@@ -1132,12 +1023,13 @@ export function OwnerDashboard({
                           </GlobalButton>
                           <GlobalButton unstyled
                             onClick={guard(async () => {
-                              if (!await confirmAction({ title: 'Delete menu item?', description: 'This item will be removed from the menu.', confirmLabel: 'Delete' })) return;
-                              await apiFetch(`/api/owner/menu-items/${item.id}`, { method: 'DELETE' });
+                              if (!await confirmAction({ title: 'Archive menu item?', description: 'This item will be unavailable. Historical orders remain intact.', confirmLabel: 'Archive' })) return;
+                              await apiFetch(`/api/owner/menu-items/${item.id}`, { method: 'PATCH', body: JSON.stringify({ isAvailable: false }) });
+                              notify('Dish archived');
                               reloadSection();
                             })}
                             className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
-                            title="Delete Item"
+                            title="Archive Item"
                           >
                             <Trash2 className="w-4 h-4 inline" />
                           </GlobalButton>
@@ -1146,6 +1038,7 @@ export function OwnerDashboard({
                     ))}
                   </tbody>
                 </table>
+              </div>
               </div>
             </div>
           )}
@@ -1791,53 +1684,39 @@ export function OwnerDashboard({
         </main>
       </div>
 
-      {/* QR Code Modal */}
-      {qrModal && (
-        <div role="dialog" aria-modal="true" aria-label={`QR Code Table ${qrModal.tableNumber}`} className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-sm w-full text-center space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-base font-bold text-[#202124] ed-ink">
-                {qrModal.restaurantName} · Table {qrModal.tableNumber}
-              </h3>
-            <GlobalButton unstyled aria-label="Close QR dialog" onClick={() => setQrModal(null)} className="text-[#686B78] ed-muted">
-                <X className="w-4 h-4" />
-              </GlobalButton>
-            </div>
-            <img src={qrModal.pngDataUrl} alt={`QR Table ${qrModal.tableNumber}`} className="w-56 h-56 mx-auto rounded-xl bg-white p-2" />
-            <p className="text-[11px] font-mono text-[#686B78] ed-muted break-all">{qrModal.targetUrl}</p>
-            <div className="flex gap-2">
-              <a
-                href={qrModal.pngDataUrl}
-                download={`QR-${qrModal.tableNumber}.png`}
-                className="flex-1 py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
-              >
-                Download PNG
-              </a>
-              <GlobalButton unstyled
-                onClick={() => window.print()}
-                className="flex-1 py-2.5 rounded-xl bg-[#F3F4F6] text-[#202124] ed-ink text-xs font-bold"
-              >
-                Print QR
-              </GlobalButton>
-            </div>
-          </div>
-        </div>
-      )}
+      {qrTools && tablesData && <TableQrTools tables={tablesData.tables}
+        restaurantName={tablesData.restaurant.name} logoUrl={overview.restaurant?.logo_url}
+        development={tablesData.developmentQr} initialId={qrTools === 'ALL' ? undefined : qrTools}
+        onClose={() => setQrTools(null)} />}
+      {editingTable && tablesData && <TableEditor table={editingTable} floors={tablesData.floors}
+        onClose={() => setEditingTable(null)} onSaved={() => { void loadSection('TABLES'); }} />}
+      {menuPreview && <OwnerMenuPreview restaurant={overview.restaurant} tableNumber={menuPreview.tableNumber}
+        onClose={() => setMenuPreview(null)} />}
       {/* Edit Menu Item Modal */}
       {editingItem && menuData && (
         <div role="dialog" aria-modal="true" aria-label="Edit Menu Item" className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={globalFormAction(guard(async (e) => {
               e.preventDefault();
+              let imageUrl = editingItem.imageUrl;
+              if (editingMenuFile) {
+                const uploaded = await uploadManagedImage('menu', editingMenuFile, editingItem.id);
+                imageUrl = uploaded.imageUrl;
+              } else if (removeEditingImage) {
+                try { await apiFetch('/api/owner/images/menu/' + editingItem.id, { method: 'DELETE' }); }
+                catch (error: any) { if (error.status !== 404) throw error; }
+                imageUrl = '';
+              }
               await apiFetch(`/api/owner/menu-items/${editingItem.id}`, {
                 method: 'PATCH',
-                body: JSON.stringify(editingItem),
+                body: JSON.stringify({ ...editingItem, imageUrl }),
               });
+              setEditingMenuFile(null);
               setEditingItem(null);
               notify('Menu item updated');
               reloadSection();
             }))}
-            className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-md w-full space-y-3"
+            className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[#202124] ed-ink">Edit Menu Item</h3>
@@ -1934,30 +1813,12 @@ export function OwnerDashboard({
                 className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
               />
             </div>
-            <div>
-              <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Image URL or Upload</label>
-              <div className="flex gap-2">
-                <input
-                  value={editingItem.imageUrl}
-                  onChange={(e) => setEditingItem({ ...editingItem, imageUrl: e.target.value })}
-                  className="flex-1 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
-                />
-                <label className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#FC8019] cursor-pointer">
-                  Upload
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={guard(async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const uploaded = await uploadManagedImage('menu', file, editingItem.id);
-                      setEditingItem((prev: any) => ({ ...prev, imageUrl: uploaded.imageUrl }));
-                    })}
-                  />
-                </label>
-              </div>
-            </div>
+            <MenuImageUpload kind="Dish" file={editingMenuFile}
+              url={removeEditingImage ? '' : editingItem.imageUrl}
+              onFile={f => { setEditingMenuFile(f); setRemoveEditingImage(false); }}
+              onRemove={() => { setEditingMenuFile(null); setRemoveEditingImage(true); }} />
+            <MenuModifiers variants={editingItem.variants || []} addons={editingItem.addons || []}
+              onChange={(variants, addons) => setEditingItem({ ...editingItem, variants, addons })} />
             <label className="flex items-center gap-2 text-xs text-[#4B5563]">
               <input
                 type="checkbox"

@@ -1,3 +1,4 @@
+import { openVerifiedFixture } from './support/authorized-table.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import pg from 'pg';
@@ -218,9 +219,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     }
 
     // 7. Customer opens QR, places customized order (200 + 100 variant + 40 addon = 340)
-    qrEntry = await request(app)
-      .get(`/api/public/r/${slug}/table/G01?qr=${encodeURIComponent(tableRow.qr_token)}`)
-      .expect(200);
+    qrEntry = await openVerifiedFixture(app, db, slug, 'G01');
     sessionId = qrEntry.body.tableSession.id as string;
 
     const orderRes = await asCustomer(request(app).post(`/api/public/r/${slug}/orders`), qrEntry).send({
@@ -292,7 +291,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     await asCustomer(request(app).get(`/api/public/r/${slug}/session/${sessionId}`), qrEntry).expect(403);
 
     // New customer session at same table works
-    const newEntry = await request(app).get(`/api/public/r/${slug}/table/G01?qr=${encodeURIComponent(tableRow.qr_token)}`).expect(200);
+    const newEntry = await openVerifiedFixture(app, db, slug, 'G01');
     expect(newEntry.body.tableSession.id).not.toBe(sessionId);
 
     // 14. Close restaurant -> new orders are blocked

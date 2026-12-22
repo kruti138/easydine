@@ -424,9 +424,9 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   if (!qrMatched) {
     res.status(403).json({
       error: qrToken
-        ? 'This QR code is being replaced. Enter the table PIN or scan the updated QR code.'
+        ? 'This QR code is no longer valid. Please scan the updated QR code.'
         : 'Authorized table QR scan or 4-digit Table PIN verification is required to place dine-in orders.',
-      requiresPin: true,
+      requiresPin: !qrToken,
       restaurantName: restaurant.name,
       tableNumber: table.table_number,
     });
@@ -434,12 +434,19 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   }
 
   setDatabaseTableId(table.id as string);
-  const session = await ensureActiveTableSession(restaurantId, table.id as string, req, res);
-  if (!session) {
-    res.status(409).json({ error: 'Please ask staff to reset this table before starting a new session' });
+  // A printed QR identifies a table. Only PIN verification may create a customer session.
+  const activeSession = await db.prepare(`
+    SELECT id FROM table_sessions WHERE restaurant_id = ? AND table_id = ?
+      AND status = 'ACTIVE' AND expires_at > CURRENT_TIMESTAMP ORDER BY started_at DESC LIMIT 1
+  `).get(restaurantId, table.id) as { id: string } | undefined;
+  const customerSession = activeSession
+    ? await resolveCustomerSession(db, restaurantId, activeSession.id, req) : undefined;
+  if (!activeSession || !customerSession || customerSession.table_id !== table.id) {
+    res.status(403).json({ error: 'Enter the dining PIN provided by staff to join this table.',
+      requiresPin: true, restaurantName: restaurant.name, tableNumber: table.table_number });
     return;
   }
-  const customerSession = session.customer;
+  const session = activeSession;
 
   const [settings, { categories, menuItems }, campaigns, reviews, tablesList] = await Promise.all([
     db

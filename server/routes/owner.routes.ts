@@ -1,8 +1,8 @@
-import { publishTableChange } from '../services/socket.ts';
+import { publishMenuChange, publishTableChange } from '../services/socket.ts';
 import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
 import crypto from 'crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import QRCode from 'qrcode';
+import { exportTableQrs, makeTableQr, tableQrUrl } from '../services/table-qr.ts';
 import { getDb, withTransaction } from '../db/database.ts';
 import { getSecurityConfig } from '../config/security.ts';
 import {
@@ -32,6 +32,15 @@ import {
 } from '../services/redis.ts';
 
 const router = Router();
+function isPersistentImageUrl(value: unknown): boolean {
+  if (value === '' || value === null || value === undefined) return true;
+  if (typeof value !== 'string') return false;
+  if (value.startsWith('/') && !value.startsWith('//')) return true;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+  } catch { return false; }
+}
 router.use(authenticate, requireRole('OWNER', 'MANAGER', 'SUPER_ADMIN'));
 router.use('/inventory', requirePlanFeature('inventory_enabled'));
 router.use('/ingredients', requirePlanFeature('inventory_enabled'));
@@ -67,7 +76,9 @@ router.use((req: AuthedRequest, res, next) => {
   if (publicMenuMutation && restaurantId) {
     res.once('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        void publicMenuCache.invalidate(publicMenuCacheKey(restaurantId));
+        void publicMenuCache.invalidate(publicMenuCacheKey(restaurantId))
+          .then(() => publishMenuChange(restaurantId))
+          .catch(() => publishMenuChange(restaurantId));
       }
     });
   }
@@ -86,6 +97,7 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
     res.status(400).json({ error: 'An image file is required' });
     return;
   }
+  const imageBytes = req.file.buffer.length;
 
   try {
     const metadata = await sharp(req.file.buffer, { limitInputPixels: 40_000_000 }).metadata();
@@ -134,17 +146,18 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
     const secureUrl = getDeliveryUrl(String(uploaded.secure_url || uploaded.url || ''), kind);
 
     try {
+      await withTransaction(async tx => {
       if (kind === 'logo') {
-        await db.prepare('UPDATE restaurants SET logo_url = ? WHERE id = ?').run(secureUrl, restaurantId);
+        await tx.prepare('UPDATE restaurants SET logo_url = ? WHERE id = ?').run(secureUrl, restaurantId);
       } else if (kind === 'cover') {
-        await db.prepare('UPDATE restaurants SET cover_image_url = ? WHERE id = ?').run(secureUrl, restaurantId);
+        await tx.prepare('UPDATE restaurants SET cover_image_url = ? WHERE id = ?').run(secureUrl, restaurantId);
       } else if (kind === 'menu') {
-        await db.prepare('UPDATE menu_items SET image_url = ? WHERE id = ? AND restaurant_id = ?').run(secureUrl, ownerId, restaurantId);
+        await tx.prepare('UPDATE menu_items SET image_url = ? WHERE id = ? AND restaurant_id = ?').run(secureUrl, ownerId, restaurantId);
       } else if (kind === 'category') {
-        await db.prepare('UPDATE categories SET image_url = ? WHERE id = ? AND restaurant_id = ?').run(secureUrl, ownerId, restaurantId);
+        await tx.prepare('UPDATE categories SET image_url = ? WHERE id = ? AND restaurant_id = ?').run(secureUrl, ownerId, restaurantId);
       }
 
-      await db.prepare(`
+      await tx.prepare(`
         INSERT INTO image_assets
           (id, restaurant_id, owner_type, owner_id, public_id, secure_url, width, height, format, bytes, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP::text)
@@ -162,8 +175,9 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
         uploaded.width ?? metadata.width,
         uploaded.height ?? metadata.height,
         uploaded.format ?? metadata.format,
-        uploaded.bytes ?? req.file.buffer.length
+        uploaded.bytes ?? imageBytes
       );
+      });
     } catch (databaseError) {
       await deleteImage(publicId).catch(() => undefined);
       throw databaseError;
@@ -614,7 +628,7 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     sortOrder?: number;
     dietaryType?: string;
   };
-  if (!name) {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 160) {
     res.status(400).json({ error: 'Category name required' });
     return;
   }
@@ -634,12 +648,19 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     restaurantId, userId: req.user!.userId, operation: 'category.create',
     key: req.get('Idempotency-Key'), payload: req.body,
   }, async () => {
+    await tx.prepare('SELECT pg_advisory_xact_lock(hashtext(?))').get('category-name:' + restaurantId + ':' + name.trim().toLowerCase());
+    const duplicate = await tx.prepare('SELECT id FROM categories WHERE restaurant_id = ? AND lower(trim(name)) = lower(trim(?)) LIMIT 1').get(restaurantId, name);
+    if (duplicate) return null;
     const maxRow = await tx.prepare('SELECT COALESCE(MAX(sort_order), 0) as max_ord FROM categories WHERE restaurant_id = ?').get(restaurantId) as { max_ord: number };
-    return tx.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type) VALUES (?, ?, ?, ?, ?, ?) RETURNING *').get(
+    return tx.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type, is_active) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *').get(
       `cat_${crypto.randomBytes(6).toString('hex')}`, restaurantId, name.trim(), description ?? '',
-      sortOrder ?? maxRow.max_ord + 1, normalizedTags[0]
+      sortOrder ?? maxRow.max_ord + 1, normalizedTags[0], req.body.isActive === false ? 0 : 1
     );
   }));
+  if (!category) {
+    res.status(409).json({ error: 'A category with this name already exists.' });
+    return;
+  }
   res.status(201).json({ category });
 });
 
@@ -653,7 +674,13 @@ router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
     return;
   }
   const b = req.body as Record<string, any>;
-  let nextCategoryDietary = existing.dietary_type === 'VEGAN' || existing.dietary_type === 'JAIN' ? existing.dietary_type : 'VEGETARIAN';
+  if (b.clearLegacyImage === true && await db.prepare(`
+    SELECT id FROM image_assets WHERE restaurant_id = ? AND owner_type = 'CATEGORY' AND owner_id = ?
+  `).get(restaurantId, req.params.categoryId)) {
+    res.status(409).json({ error: 'Remove the managed image using the image removal action.' });
+    return;
+  }
+  let nextCategoryDietary = existing.dietary_type || 'VEGETARIAN';
   if (b.dietaryType !== undefined) {
     const requestedType = String(b.dietaryType).toUpperCase();
     const normalized = requestedType === 'NON_VEG' || requestedType === 'BOTH'
@@ -667,12 +694,13 @@ router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
     }
     nextCategoryDietary = requestedType === 'NON_VEG' || requestedType === 'BOTH' ? requestedType : normalized[0];
   }
-  const category = await db.prepare('UPDATE categories SET name = ?, description = ?, sort_order = ?, is_active = ?, dietary_type = ? WHERE id = ? AND restaurant_id = ? RETURNING *').get(
+  const category = await db.prepare('UPDATE categories SET name = ?, description = ?, sort_order = ?, is_active = ?, dietary_type = ?, image_url = ? WHERE id = ? AND restaurant_id = ? RETURNING *').get(
     b.name ?? existing.name,
     b.description ?? existing.description,
     b.sortOrder !== undefined ? Number(b.sortOrder) : existing.sort_order,
     b.isActive !== undefined ? (b.isActive ? 1 : 0) : existing.is_active,
     nextCategoryDietary,
+    b.clearLegacyImage === true ? '' : existing.image_url,
     req.params.categoryId,
     restaurantId
   );
@@ -773,6 +801,10 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
   }
 
   const numPrice = Number(price);
+  if (!isPersistentImageUrl(imageUrl)) {
+    res.status(400).json({ error: 'Use a permanent image URL or upload an image.' });
+    return;
+  }
   const numDiscount = Number(discountPercent ?? 0);
   const numPrep = Number(prepTimeMins ?? 15);
   if (!Number.isFinite(numPrice) || numPrice < 0 || numPrice > 1000000) {
@@ -898,6 +930,10 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   }
 
   const b = req.body as Record<string, any>;
+  if (!isPersistentImageUrl(b.imageUrl)) {
+    res.status(400).json({ error: 'Use a permanent image URL or upload an image.' });
+    return;
+  }
   if (b.price !== undefined) {
     const numPrice = Number(b.price);
     if (!Number.isFinite(numPrice) || numPrice < 0 || numPrice > 1000000) {
@@ -1031,8 +1067,10 @@ router.get('/tables', async (req: AuthedRequest, res) => {
     waiters,
     tables: tables.map((table: any) => {
       const { dining_pin_hash: _pinHash, ...safeTable } = table;
-      return { ...safeTable, dining_pin: '' };
+      return { ...safeTable, dining_pin: '',
+        qr_url: tableQrUrl((restaurant as any).slug, table.table_number, table.qr_token) };
     }),
+    developmentQr: process.env.NODE_ENV !== 'production',
   });
 });
 
@@ -1172,6 +1210,7 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     label: z.string().trim().max(120).optional(),
     capacity: z.coerce.number().int().min(1).max(100).optional(),
     assignedWaiterId: z.string().nullable().optional(),
+    floorId: z.string().nullable().optional(),
     status: z.enum(['AVAILABLE','INACTIVE']).optional(),
   }).safeParse(req.body);
   if (!input.success) {
@@ -1182,6 +1221,8 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
   let revoked: Awaited<ReturnType<typeof closeTableSessions>> = [];
   const changed = await withTransaction(async (tx) => {
     await lockTableSession(tx, restaurantId, req.params.tableId);
+    if (b.floorId && !await tx.prepare('SELECT id FROM floors WHERE id = ? AND restaurant_id = ?')
+      .get(b.floorId, restaurantId)) return false;
     if (b.assignedWaiterId && !await tx.prepare(`
       SELECT id FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1
     `).get(b.assignedWaiterId, restaurantId)) return false;
@@ -1192,10 +1233,12 @@ router.patch('/tables/:tableId', async (req: AuthedRequest, res) => {
     const updated = await tx.prepare(`
       UPDATE tables SET label = COALESCE(?, label), capacity = COALESCE(?, capacity),
         assigned_waiter_id = CASE WHEN ? THEN ? ELSE assigned_waiter_id END,
+        floor_id = CASE WHEN ? THEN ? ELSE floor_id END,
         status = COALESCE(?, status)
       WHERE id = ? AND restaurant_id = ?
       RETURNING *
     `).get(b.label ?? null, b.capacity ?? null, b.assignedWaiterId !== undefined, b.assignedWaiterId ?? null,
+      b.floorId !== undefined, b.floorId ?? null,
       b.status ?? null, req.params.tableId, restaurantId);
     return updated ? { table: updated, revoked } : null;
   });
@@ -1226,27 +1269,55 @@ router.delete('/tables/:tableId', async (req: AuthedRequest, res) => {
   res.json({ deleted: true, deactivated: true });
 });
 
+router.post('/tables/qr-export', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const { format, tableIds } = req.body as { format?: string; tableIds?: string[] };
+  if (!['png', 'svg', 'pdf', 'zip'].includes(format || '') ||
+      (tableIds !== undefined && (!Array.isArray(tableIds) || !tableIds.length ||
+        tableIds.length > 250 || tableIds.some(id => typeof id !== 'string') ||
+        new Set(tableIds).size !== tableIds.length))) {
+    res.status(400).json({ error: 'Choose a valid format and up to 250 distinct tables.' });
+    return;
+  }
+  const tables = await getDb().prepare(`
+    SELECT t.table_number, t.qr_token, r.slug, r.name, r.logo_url
+    FROM tables t JOIN restaurants r ON r.id = t.restaurant_id
+    WHERE t.restaurant_id = ? AND t.status <> 'INACTIVE'
+      AND (?::text[] IS NULL OR t.id = ANY(?::text[]))
+    ORDER BY t.table_number
+    LIMIT 251
+  `).all(restaurantId, tableIds ?? null, tableIds ?? null) as Array<{ table_number: string; qr_token: string; slug: string; name: string }>;
+  if (!tables.length || tables.length > 250 || (tableIds && tables.length !== tableIds.length) ||
+      ((format === 'png' || format === 'svg') && tables.length !== 1)) {
+    res.status(404).json({ error: 'Selected active tables were not found.' });
+    return;
+  }
+  const result = await exportTableQrs(tables, format as 'png' | 'svg' | 'pdf' | 'zip');
+  res.set('Cache-Control', 'no-store').json({ filename: result.filename, base64: result.data.toString('base64') });
+});
+
 router.get('/tables/:tableId/qr', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
   const table = await db.prepare(`
-    SELECT t.table_number, t.label, t.qr_token, r.slug, r.name
+    SELECT t.table_number, t.label, t.qr_token, r.slug, r.name, r.logo_url
     FROM tables t JOIN restaurants r ON r.id = t.restaurant_id
     WHERE t.id = ? AND t.restaurant_id = ?
   `).get(req.params.tableId, restaurantId) as
-    | { table_number: string; label: string; qr_token: string; slug: string; name: string }
+    | { table_number: string; label: string; qr_token: string; slug: string; name: string; logo_url?: string }
     | undefined;
   if (!table) {
     res.status(404).json({ error: 'Table not found' });
     return;
   }
 
-  const baseUrl = process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL' ? process.env.APP_URL : `${req.protocol}://${req.get('host')}`;
-  const targetUrl = `${baseUrl}/r/${table.slug}/table/${table.table_number}?qr=${encodeURIComponent(table.qr_token)}`;
-  const pngDataUrl = await QRCode.toDataURL(targetUrl, { width: 320, margin: 2 });
-  const svgString = await QRCode.toString(targetUrl, { type: 'svg', margin: 2 });
-  res.json({ targetUrl, pngDataUrl, svgString, tableNumber: table.table_number, restaurantName: table.name });
+  const targetUrl = tableQrUrl(table.slug, table.table_number, table.qr_token);
+  const { pngDataUrl, svgString } = await makeTableQr(targetUrl);
+  res.set('Cache-Control', 'no-store').json({ targetUrl, pngDataUrl, svgString, tableNumber: table.table_number,
+    restaurantName: table.name, logoUrl: table.logo_url,
+    developmentOnly: process.env.NODE_ENV !== 'production' });
 });
 
 async function ensureDefaultStaffSections(restaurantId: string): Promise<void> {

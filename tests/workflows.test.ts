@@ -1,3 +1,4 @@
+import { openVerifiedFixture } from './support/authorized-table.ts';
 import { runWithDatabaseTenantContext, setDatabaseAuthLookup, setDatabasePublicLookup, setDatabaseSystemAccess, setDatabaseTenantId, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
@@ -137,8 +138,7 @@ async function getTableQr(slug: string, tableNumber: string): Promise<string> {
 }
 
 async function openAuthorizedTable(slug: string, tableNumber: string) {
-  const qr = await getTableQr(slug, tableNumber);
-  return request(app).get(`/api/public/r/${slug}/table/${tableNumber}?qr=${encodeURIComponent(qr)}`);
+  return openVerifiedFixture(app, db, slug, tableNumber);
 }
 
 describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
@@ -351,8 +351,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const release = (visitId:string, token=waiter, target=id) => request(app)
       .post('/api/waiter/tables/'+target+'/status').set('Authorization','Bearer '+token)
       .send({status:'AVAILABLE',visitId});
-    const qr = await getTableQr('saffron-ember','T89');
-    const open = () => request(app).get(base+'/table/T89?qr='+encodeURIComponent(qr)).expect(200);
+    const open = () => openAuthorizedTable('saffron-ember', 'T89');
     const entry = await open();
     const first = entry.body.tableSession.id;
     await release(first,kitchen).expect(403);
@@ -1120,7 +1119,9 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       billId: sharedBill.body.bill.id,
       method: 'CASH',
     });
-    expect(sharedBillPayment.status).toBe(409);
+    // RLS hides shared bills from individual guests, including their existence.
+    expect(sharedBillPayment.status).toBe(404);
+    expect(sharedBillPayment.body.error).toBe('Bill not found');
 
     // 2. Customer Help request -> single waiter claim -> In Progress -> Completed
     const helpRes = await asCustomer(request(app).post('/api/public/r/saffron-ember/service-requests'), entry)

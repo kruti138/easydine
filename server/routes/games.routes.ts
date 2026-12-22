@@ -328,6 +328,22 @@ router.post('/:slug/start', async (req, res) => {
 });
 
 // Server-side answer check for quiz / trivia / guess / scramble
+// Establish the signed customer context before reading a game session under RLS.
+async function ownedGameSession(req: Parameters<typeof authenticateTableSession>[0], restaurantId: string, id: string, nonce: string) {
+  const names = (req.headers.cookie || '').split(';').map(part => part.trim().split('=', 1)[0])
+    .filter(name => /^easydine_customer_sess_[a-zA-Z0-9_-]+$/.test(name)).slice(0, 16);
+  for (const name of names) {
+    const tableSessionId = name.slice('easydine_customer_'.length);
+    const customer = await authenticateTableSession(req, restaurantId, tableSessionId);
+    if (!customer) continue;
+    const game = await getDb().prepare(`SELECT * FROM game_sessions
+      WHERE id = ? AND restaurant_id = ? AND nonce = ? AND customer_session_id = ?`)
+      .get(id, restaurantId, nonce, customer.id);
+    if (game) return game;
+  }
+  return undefined;
+}
+
 router.post('/:slug/check-answer', async (req, res) => {
   const { gameSessionId, nonce, questionId, selectedIndex, wordGuess } = req.body as {
     gameSessionId?: string;
@@ -343,23 +359,15 @@ router.post('/:slug/check-answer', async (req, res) => {
     return;
   }
 
-  const gs = await db
-    .prepare("SELECT * FROM game_sessions WHERE id = ? AND restaurant_id = ? AND nonce = ? AND status = 'STARTED'")
-    .get(gameSessionId, rest.id, nonce);
-  if (!gs) {
-    res.status(403).json({ error: 'Invalid or completed game session' });
-    return;
-  }
-  const gameSession = gs as { table_session_id: string | null; customer_session_id: string | null };
-  const customerSession = await authenticateTableSession(req, rest.id, gameSession.table_session_id ?? undefined);
-  if (!customerSession || customerSession.id !== gameSession.customer_session_id) {
+  const gs = await ownedGameSession(req, rest.id, gameSessionId, nonce);
+  if (!gs || gs.status !== 'STARTED') {
     res.status(403).json({ error: 'Invalid or completed game session' });
     return;
   }
 
   const q = await db
-    .prepare('SELECT * FROM game_questions WHERE id = ? AND restaurant_id = ?')
-    .get(questionId, rest.id) as
+    .prepare('SELECT * FROM game_questions WHERE id = ? AND restaurant_id = ? AND game_code = ?')
+    .get(questionId, rest.id, gs.game_code) as
     | { game_code: string; prompt: string; correct_index: number; explanation: string }
     | undefined;
   if (!q) {
@@ -401,9 +409,7 @@ router.post('/:slug/complete', async (req, res) => {
     return;
   }
 
-  const gs = await db
-    .prepare('SELECT * FROM game_sessions WHERE id = ? AND restaurant_id = ? AND nonce = ?')
-    .get(parsed.data.gameSessionId, rest.id, parsed.data.nonce) as
+  const gs = await ownedGameSession(req, rest.id, parsed.data.gameSessionId, parsed.data.nonce) as
     | {
         id: string;
         loyalty_account_id: string;
@@ -417,11 +423,6 @@ router.post('/:slug/complete', async (req, res) => {
     | undefined;
 
   if (!gs) {
-    res.status(403).json({ error: 'Invalid game session' });
-    return;
-  }
-  const customerSession = await authenticateTableSession(req, rest.id, gs.table_session_id ?? undefined);
-  if (!customerSession || customerSession.id !== gs.customer_session_id) {
     res.status(403).json({ error: 'Invalid game session' });
     return;
   }

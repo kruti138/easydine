@@ -99,6 +99,35 @@ describe('tenant-scoped Redis cache', () => {
     expect(store.set).toHaveBeenCalledExactlyOnceWith('menu', '"new"', 'EX', 180);
   });
 
+  it('prevents an older server snapshot from overwriting a later invalidation', async () => {
+    const values = new Map<string, string>();
+    const store = {
+      get: async (key: string) => values.get(key) ?? null,
+      set: async (key: string, value: string) => { values.set(key, value); return 'OK'; },
+      del: async (key: string) => Number(values.delete(key)),
+      eval: async (script: string, _count: number, key: string, generationKey: string, ...args: string[]) => {
+        if (script.includes("redis.call('DEL'")) {
+          values.set(generationKey, args[0]); return Number(values.delete(key));
+        }
+        if ((values.get(generationKey) || '') === args[0]) values.set(key, args[1]);
+        return 'OK';
+      },
+    };
+    const first = createJsonCache(() => store);
+    const second = createJsonCache(() => store);
+    let finish!: (value: string) => void;
+    let started!: () => void;
+    const ready = new Promise<void>(resolve => { started = resolve; });
+    const old = new Promise<string>(resolve => { finish = resolve; });
+    const pending = first.getOrLoad('menu', 180, () => { started(); return old; });
+    await ready;
+    await second.invalidate('menu');
+    await second.getOrLoad('menu', 180, async () => 'new');
+    finish('old');
+    await pending;
+    expect(values.get('menu')).toBe('"new"');
+  });
+
   it('falls back to the loader without a second failing call when Redis is offline', async () => {
     const store = {
       get: vi.fn(async () => { throw new Error('offline'); }),

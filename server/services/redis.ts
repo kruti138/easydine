@@ -7,6 +7,7 @@ interface CacheStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, expiry: 'EX', ttlSeconds: number): Promise<unknown>;
   del(key: string): Promise<number>;
+  eval?(script: string, numberOfKeys: number, ...args: string[]): Promise<unknown>;
 }
 
 export interface CacheMetrics {
@@ -54,12 +55,37 @@ export function createJsonCache(getStore: () => CacheStore | null) {
       }
 
       metrics.misses += 1;
+      // A generation protects against another server invalidating while this
+      // server is loading an older database snapshot.
+      let generation = '';
+      if (store?.eval && writable) {
+        try {
+          recordRedisOperation();
+          generation = (await timed('redis', async () => {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              return await Promise.race([store.get(key + ':generation'), new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Menu cache timeout')), 250);
+              })]);
+            } finally { clearTimeout(timer); }
+          })) || '';
+        } catch { writable = false; metrics.redisFailures += 1; }
+      }
       const value = await load();
       // A same-process invalidation may have detached this load while it awaited SQL.
       if (store && writable && inFlight.get(key) === pending) {
         try {
           recordRedisOperation();
-          await timed('redis', () => store.set(key, JSON.stringify(value), 'EX', ttlSeconds));
+          if (store.eval) {
+            await timed('redis', () => store.eval!(`
+              if (redis.call('GET', KEYS[2]) or '') == ARGV[1] then
+                return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+              end
+              return false
+            `, 2, key, key + ':generation', generation, JSON.stringify(value), String(ttlSeconds)));
+          } else {
+            await timed('redis', () => store.set(key, JSON.stringify(value), 'EX', ttlSeconds));
+          }
         } catch {
           metrics.redisFailures += 1;
         }
@@ -81,7 +107,13 @@ export function createJsonCache(getStore: () => CacheStore | null) {
     if (!store) return;
     try {
       recordRedisOperation();
-      await timed('redis', () => store.del(key));
+      if (store.eval) {
+        const evaluate = store.eval.bind(store);
+        await timed('redis', () => evaluate(`
+          redis.call('SET', KEYS[2], ARGV[1], 'EX', 86400)
+          return redis.call('DEL', KEYS[1])
+        `, 2, key, key + ':generation', randomUUID()));
+      } else await timed('redis', () => store.del(key));
     } catch {
       metrics.redisFailures += 1;
     }

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DishVisual } from '../components/DishVisual';
+import { CategoryImage } from '../components/CategoryImage';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
 import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
@@ -37,7 +38,6 @@ import { soundFx } from '../lib/sound';
 import {
   VEGETARIAN_DIETARY_TAGS,
   extractItemDietaryTags,
-  formatRestaurantTypeLabel,
   type VegetarianDietaryTag,
 } from '../lib/vegetarian';
 
@@ -226,6 +226,19 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     const controller = new AbortController();
     let refreshing = false;
     let refreshQueued = false;
+    let menuRequest = 0;
+    const refreshMenu = async () => {
+      const request = ++menuRequest;
+      try {
+        const menu = await apiFetch<{ categories: any[]; menuItems: MenuItem[] }>(
+          '/api/public/r/' + encodeURIComponent(slug) + '/menu', { signal: controller.signal }
+        );
+        if (request === menuRequest && !controller.signal.aborted) {
+          setCategories(menu.categories);
+          setMenuItems(menu.menuItems);
+        }
+      } catch { /* A reconnect or subsequent menu event retries the snapshot. */ }
+    };
     const refresh = async () => {
       if (refreshing) {
         refreshQueued = true;
@@ -252,6 +265,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       if (payload.tableSessionId !== tableSession.id) return;
       clearTimeout(fallback);
       void refresh();
+      void refreshMenu();
     };
     const onConnect = () => {
       socket.emit('join:table', { tableSessionId: tableSession.id });
@@ -260,6 +274,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       if (event.tableSessionId === tableSession.id) clearVisit();
     };
     socket.on('session:closed', closed);
+    socket.on('menu:changed', refreshMenu);
     socket.on('joined:table', onJoined);
     socket.on('connect', onConnect);
     socket.on('disconnect', scheduleFallback);
@@ -301,6 +316,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       controller.abort();
       clearTimeout(fallback);
       socket.off('session:closed', closed);
+      socket.off('menu:changed', refreshMenu);
       socket.off('joined:table', onJoined);
       socket.off('disconnect', scheduleFallback);
       socket.off('connect', onConnect);
@@ -310,7 +326,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       socket.off('bill:updated', onBillUpdate);
       socket.off('bill:paid', onBillUpdate);
     };
-  }, [tableSession, loadSessionState, showToast, clearVisit]);
+  }, [tableSession, loadSessionState, showToast, clearVisit, slug]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -330,24 +346,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       return true;
     });
   }, [menuItems, activeCategory, dietaryFilter, search]);
-
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of menuItems) {
-      counts.set(item.category_id, (counts.get(item.category_id) || 0) + 1);
-    }
-    return counts;
-  }, [menuItems]);
-
-  const categoryThumbnails = useMemo(() => {
-    const thumbs = new Map<string, string>();
-    for (const item of menuItems) {
-      if (item.image_url && !thumbs.has(item.category_id)) {
-        thumbs.set(item.category_id, item.image_url);
-      }
-    }
-    return thumbs;
-  }, [menuItems]);
 
   const openCustomize = (item: MenuItem) => {
     setCustomizingItem(item);
@@ -635,6 +633,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           const decoded = decodeURIComponent(qrMatch[1]);
           window.history.replaceState({}, '', res.redirectUrl);
           setVerifiedQr({ original: qrToken, verified: decoded });
+          setRetrySeed(s => s + 1);
         }
       } catch (err) {
         setPinError(err instanceof Error ? err.message : 'Invalid Table PIN');
@@ -745,7 +744,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const sym = restaurant.currencySymbol || '₹';
   const enabledLanguages: LanguageCode[] =
     Array.isArray(restaurant.languages) && restaurant.languages.length > 0 ? restaurant.languages : ['en', 'gu', 'hi'];
-  const restaurantTypeLabel = formatRestaurantTypeLabel(restaurant.restaurantType);
   const latestOrder = orders[0];
   const isAcceptingOrders = restaurant.acceptingOrders !== false;
   const accentStyle = restaurant.primaryColor
@@ -769,8 +767,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     return -1;
   };
 
-  const showFoodImages = restaurant.showFoodImages !== false;
-  const menuAppearance = restaurant.menuAppearance || 'cards';
 
   return (
     <div style={accentStyle} className="customer-shell min-h-screen bg-[#F7F8FA] text-[#202124]">
@@ -788,7 +784,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               />
             ) : (
               <div className="w-8.5 h-8.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center shrink-0">
-                <VegIndicator size="md" />
+                <UtensilsCrossed className="w-5 h-5 text-[#FC8019]" />
               </div>
             )}
             <div className="min-w-0">
@@ -953,7 +949,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               <div className="absolute inset-0 bg-gradient-to-t from-[#121316]/90 via-[#121316]/45 to-transparent" />
               <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold shadow-xs">
-                  <VegIndicator size="sm" /> {restaurantTypeLabel}
+                  <span className={`w-2 h-2 rounded-full ${isAcceptingOrders ? 'bg-green-600' : 'bg-red-600'}`} />
+                  {isAcceptingOrders ? t(lang, 'openNow') : t(lang, 'closedNow')}
                 </span>
                 <span className="px-2.5 py-1 rounded-full bg-[#202124]/80 text-white text-[11px] font-semibold backdrop-blur-xs">
                   Table {table.tableNumber} · Dine-In
@@ -975,9 +972,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight truncate">
                       {restaurant.name}
                     </h1>
-                    {restaurant.tagline && (
-                      <p className="text-xs text-white/85 mt-0.5 line-clamp-1">{restaurant.tagline}</p>
-                    )}
+                    <p className="text-xs text-white/85 mt-0.5 line-clamp-1">{restaurant.tagline || 'Good Food. Great Moments.'}</p>
                     <div className="text-[11px] text-white/80 mt-1 flex items-center gap-2">
                       <Clock className="w-3 h-3" aria-hidden="true" />
                       <span>{restaurant.openingHours || 'Open for Dine-In'}</span>
@@ -1057,43 +1052,33 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
             {/* Horizontally Scrollable Category Cards */}
             <div className="sticky top-14 md:top-[100px] z-20 bg-[#F7F8FA]/95 backdrop-blur-sm py-2 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 border-b border-[#E5E7EB]/60">
-              <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
+              <div className="flex items-start gap-3 sm:gap-5 overflow-x-auto no-scrollbar py-2">
                 <GlobalButton unstyled
                   type="button"
+                  aria-pressed={activeCategory === 'ALL'}
                   onClick={() => setActiveCategory('ALL')}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold border whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[42px] ${
-                    activeCategory === 'ALL'
-                      ? 'bg-[#FC8019] text-white border-[#FC8019] shadow-xs'
-                      : 'bg-white text-[#202124] border-[#E5E7EB] hover:border-[#FC8019]/40'
-                  }`}
+                  className="flex flex-col items-center gap-1.5 w-20 sm:w-24 shrink-0 text-xs font-bold text-[#202124] active:scale-95 transition-transform"
                 >
-                  <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t(lang, 'allCategories')} ({menuItems.length})</span>
+                  <span className={`w-full rounded-full p-1 border-2 ${activeCategory === 'ALL' ? 'border-[#FC8019]' : 'border-transparent'}`}>
+                    <CategoryImage priority />
+                  </span>
+                  <span className="text-center leading-tight">{t(lang, 'allCategories')}</span>
                 </GlobalButton>
                 {categories.map((cat) => {
                   const active = activeCategory === cat.id;
-                  const thumb = categoryThumbnails.get(cat.id);
-                  const count = categoryCounts.get(cat.id) || 0;
+                  const thumb = cat.image_url;
                   return (
                     <GlobalButton unstyled
                       key={cat.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setActiveCategory(cat.id)}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-2xl text-xs font-bold border whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[42px] ${
-                        active
-                          ? 'bg-[#FFF3E8] text-[#C45100] border-[#FC8019] shadow-xs'
-                          : 'bg-white text-[#202124] border-[#E5E7EB] hover:border-[#FC8019]/40'
-                      }`}
+                      className={`flex flex-col items-center gap-1.5 w-20 sm:w-24 shrink-0 text-xs font-bold active:scale-95 transition-transform ${active ? 'text-[#C45100]' : 'text-[#202124]'}`}
                     >
-                      {thumb ? (
-                        <img src={thumb} alt="" width={24} height={24} className="w-6 h-6 rounded-full object-cover shrink-0" />
-                      ) : (
-                        <span className="w-6 h-6 rounded-full bg-[#FFF3E8] text-[#FC8019] flex items-center justify-center text-[10px] font-bold shrink-0">
-                          {String(cat.name || 'M')[0]}
-                        </span>
-                      )}
-                      <span>{cat.name}</span>
-                      <span className={`text-[10px] font-mono ${active ? 'text-[#C45100]' : 'text-[#686B78]'}`}>({count})</span>
+                      <span className={`w-full rounded-full p-1 border-2 ${active ? 'border-[#FC8019]' : 'border-transparent'}`}>
+                        <CategoryImage url={thumb} priority={categories.indexOf(cat) < 4} />
+                      </span>
+                      <span className="text-center leading-tight">{cat.name}</span>
                     </GlobalButton>
                   );
                 })}
@@ -1130,7 +1115,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 }
               />
             ) : (
-              <div className={menuAppearance === 'list' ? 'space-y-3' : 'grid sm:grid-cols-2 gap-3.5 sm:gap-4'}>
+              <div className="divide-y divide-[#E5E7EB] rounded-2xl bg-white border border-[#E5E7EB]">
                 {filteredItems.map((item, index) => {
                   const discounted = Math.round(item.price * (1 - (item.discount_percent || 0) / 100));
                   const itemCartQty = cart
@@ -1142,11 +1127,14 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   return (
                     <div
                       key={item.id}
-                      className={`bg-white border border-[#E5E7EB] rounded-2xl p-4 flex items-start justify-between gap-3.5 shadow-[0_2px_8px_rgba(32,33,36,0.04)] transition-shadow hover:shadow-md ${
+                      className={`p-3 sm:p-4 flex items-start gap-3 sm:gap-5 ${
                         item.is_available !== 1 ? 'opacity-65' : ''
                       }`}
                     >
-                      {/* Left: Food Info */}
+                      <DishVisual imageUrl={item.image_url} svgIcon={item.svg_icon} name={item.name}
+                          isVeg={item.is_veg} eager={index < 2} sizes="110px"
+                          className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl" />
+                      {/* Dish information and ordering controls */}
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <VegIndicator size="sm" isVeg={item.is_veg === 1} />
@@ -1191,23 +1179,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                             </GlobalButton>
                           )}
                         </div>
-                      </div>
-
-                      {/* Right: Image + Anchored Add / Stepper Control */}
-                      <div className="flex flex-col items-center shrink-0 w-28 sm:w-32">
-                        {showFoodImages && (
-                          <DishVisual
-                            imageUrl={item.image_url}
-                            svgIcon={item.svg_icon}
-                            name={item.name}
-                            isVeg={item.is_veg}
-                            eager={index < 2}
-                            sizes="128px"
-                            className="w-28 h-24 sm:w-32 sm:h-28 rounded-2xl border border-[#E5E7EB]"
-                          />
-                        )}
-
-                        <div className={`${showFoodImages ? '-mt-4 relative z-10' : ''} w-24 sm:w-28`}>
+                      <div className="flex flex-col items-center ml-auto w-24">
+                        <div className="w-full">
                           {item.is_available !== 1 ? (
                             <div className="w-full py-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20] text-[11px] font-bold text-center">
                               {t(lang, 'soldOut')}
@@ -1244,6 +1217,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                             </GlobalButton>
                           )}
                         </div>
+                      </div>
                       </div>
                     </div>
                   );
