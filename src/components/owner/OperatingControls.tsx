@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../../lib/async-action';
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Clock, Globe, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { EdBadge, EdButton, EdCard } from '../ui/Primitives';
@@ -87,7 +89,7 @@ export function OperatingControls({ restaurant }: { restaurant: OperatingRestaur
       </div>
 
       {editing && (
-        <form onSubmit={save} className="space-y-3 pt-3 border-t border-[#E5E7EB]">
+        <form onSubmit={globalFormAction(save)} className="space-y-3 pt-3 border-t border-[#E5E7EB]">
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-[#686B78] mb-1">Operating Status</label>
@@ -123,24 +125,24 @@ export function OperatingControls({ restaurant }: { restaurant: OperatingRestaur
                   <input className={field} type="time" required aria-label="Opening time" value={slot.start} onChange={(event) => update(index, { start: event.target.value })} />
                   <span className="text-[#686B78]">to</span>
                   <input className={field} type="time" required aria-label="Closing time" value={slot.end} onChange={(event) => update(index, { end: event.target.value })} />
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     aria-label="Remove slot"
                     className="p-2 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#D92D20]"
                     onClick={() => setHours((slots) => slots.filter((_, i) => i !== index))}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </GlobalButton>
                 </div>
               ))}
-              <button
+              <GlobalButton unstyled
                 type="button"
                 className="inline-flex items-center gap-1 text-xs font-bold text-[#C45100] hover:underline pt-1"
                 disabled={hours.length >= 28}
                 onClick={() => setHours((slots) => [...slots, { day: 1, start: '11:00', end: '23:00' }])}
               >
                 <Plus className="w-3.5 h-3.5" /> Add opening hours
-              </button>
+              </GlobalButton>
             </div>
           )}
 

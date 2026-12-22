@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from './ui/Primitives';
 import jsQR from 'jsqr';
 import { Camera, QrCode, Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -172,14 +174,14 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
               <p className="text-[11px] text-[#686B78]">Instant contactless dine-in ordering</p>
             </div>
           </div>
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl text-[#686B78] hover:text-[#202124] hover:bg-[#F7F8FA]"
             aria-label="Close scanner"
           >
             <X className="w-4 h-4" />
-          </button>
+          </GlobalButton>
         </div>
 
         <div className="p-5 space-y-4">
@@ -204,13 +206,13 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
                   <Camera className="w-6 h-6" />
                 </div>
                 <p className="text-xs text-[#686B78] leading-relaxed">{statusMessage}</p>
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={onFallbackManual}
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white font-semibold text-xs shadow-xs"
                 >
                   <Search className="w-3.5 h-3.5" /> Find Restaurant Manually
-                </button>
+                </GlobalButton>
               </div>
             )}
           </div>
@@ -222,7 +224,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
           )}
 
           <form
-            onSubmit={(e) => {
+            onSubmit={globalFormAction((e) => {
               e.preventDefault();
               const target = extractRestaurantTablePath(manualQrUrl);
               if (target) {
@@ -230,7 +232,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
               } else {
                 setScanError('Please enter a valid EasyDine table QR link (e.g. /r/saffron-ember/table/T01?qr=...).');
               }
-            }}
+            })}
             className="space-y-2 pt-3 border-t border-[#E5E7EB]"
           >
             <label className="block text-[11px] font-semibold text-[#686B78]">
@@ -244,12 +246,12 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
                 placeholder="/r/saffron-ember/table/T01?qr=..."
                 className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-xs text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019]"
               />
-              <button
+              <GlobalButton unstyled
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-[#202124] hover:bg-[#32343a] text-xs font-semibold text-white shrink-0"
               >
                 Open
-              </button>
+              </GlobalButton>
             </div>
           </form>
         </div>

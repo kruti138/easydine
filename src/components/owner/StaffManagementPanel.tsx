@@ -1,3 +1,6 @@
+import { formAction as globalFormAction } from '../../lib/async-action';
+import { EdButton as GlobalButton } from '../ui/Primitives';
+import { confirmAction } from '../ui/ConfirmAction';
 import {
   Check,
   ChefHat,
@@ -280,7 +283,7 @@ export function StaffManagementPanel({
         ]
           .filter((p) => !sections.some((s) => s.name.toLowerCase() === p.name.toLowerCase()))
           .map((preset) => (
-            <button
+            <GlobalButton unstyled
               key={preset.name}
               type="button"
               onClick={async () => {
@@ -294,7 +297,7 @@ export function StaffManagementPanel({
               className="px-2.5 py-1 rounded-xl bg-white border border-[#E5E7EB] hover:border-[#FC8019] text-[#202124] font-semibold cursor-pointer"
             >
               + {preset.name}
-            </button>
+            </GlobalButton>
           ))}
       </div>
 
@@ -330,9 +333,10 @@ export function StaffManagementPanel({
                     <Plus className="w-3.5 h-3.5" /> Add
                   </EdButton>
                   {sec.is_default !== 1 && (
-                    <button
+                    <GlobalButton unstyled
                       type="button"
                       onClick={async () => {
+                        if (!await confirmAction({ title: 'Delete staff section?', description: 'This custom section will be removed.', confirmLabel: 'Delete' })) return;
                         await apiFetch(`/api/owner/staff-sections/${sec.id}`, { method: 'DELETE' });
                         notify(`Removed ${sec.name} section`);
                         onRefresh();
@@ -341,7 +345,7 @@ export function StaffManagementPanel({
                       title="Delete Custom Section"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </GlobalButton>
                   )}
                 </div>
               </div>
@@ -368,7 +372,7 @@ export function StaffManagementPanel({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <button
+                          <GlobalButton unstyled
                             type="button"
                             onClick={() => {
                               setEditingMember(m);
@@ -386,10 +390,11 @@ export function StaffManagementPanel({
                             title="Edit Staff"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
+                          </GlobalButton>
+                          <GlobalButton unstyled
                             type="button"
                             onClick={async () => {
+                              if (!await confirmAction({ title: 'Remove staff member?', description: 'This person will lose access to the restaurant.', confirmLabel: 'Remove' })) return;
                               await apiFetch(`/api/owner/staff/${m.id}`, { method: 'DELETE' });
                               notify(`Removed ${m.name}`);
                               onRefresh();
@@ -398,7 +403,7 @@ export function StaffManagementPanel({
                             title="Delete Staff"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          </GlobalButton>
                         </div>
                       </div>
                     ))}
@@ -414,15 +419,15 @@ export function StaffManagementPanel({
                           <div className="text-[11px] text-[#686B78] truncate">{inv.email}</div>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <button
+                          <GlobalButton unstyled
                             type="button"
                             onClick={() => copyLink(inv.token, inv.id)}
                             className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#C45100] flex items-center gap-1"
                           >
                             {copiedToken === inv.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                             {copiedToken === inv.id ? 'Copied' : 'Copy'}
-                          </button>
-                          <button
+                          </GlobalButton>
+                          <GlobalButton unstyled
                             type="button"
                             className="px-2.5 py-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-semibold text-[#202124]"
                             onClick={async () => {
@@ -436,10 +441,11 @@ export function StaffManagementPanel({
                             }}
                           >
                             Resend
-                          </button>
-                          <button
+                          </GlobalButton>
+                          <GlobalButton unstyled
                             type="button"
                             onClick={async () => {
+                              if (!await confirmAction({ title: 'Revoke invitation?', description: 'The invitation link will stop working.', confirmLabel: 'Revoke' })) return;
                               await apiFetch(`/api/owner/staff/invitations/${inv.id}`, { method: 'DELETE' });
                               notify('Invitation revoked');
                               onRefresh();
@@ -448,7 +454,7 @@ export function StaffManagementPanel({
                             title="Revoke Invitation"
                           >
                             <X className="w-3.5 h-3.5" />
-                          </button>
+                          </GlobalButton>
                         </div>
                       </div>
                     ))}
@@ -491,9 +497,9 @@ export function StaffManagementPanel({
             </div>
           )}
 
-          <form onSubmit={handleSubmitStaff} className="space-y-3.5">
+          <form onSubmit={globalFormAction(handleSubmitStaff)} className="space-y-3.5">
             <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB]">
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setStaffForm((p) => ({ ...p, mode: 'INVITE' }))}
                 className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
@@ -501,8 +507,8 @@ export function StaffManagementPanel({
                 }`}
               >
                 Send Staff Invitation
-              </button>
-              <button
+              </GlobalButton>
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setStaffForm((p) => ({ ...p, mode: 'DIRECT' }))}
                 className={`py-2 rounded-lg text-xs font-bold cursor-pointer ${
@@ -510,7 +516,7 @@ export function StaffManagementPanel({
                 }`}
               >
                 Create with Password
-              </button>
+              </GlobalButton>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
@@ -574,7 +580,7 @@ export function StaffManagementPanel({
                 {AVAILABLE_PERMISSIONS.map((perm) => {
                   const checked = staffForm.permissions.includes(perm.id);
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={perm.id}
                       type="button"
                       onClick={() =>
@@ -588,7 +594,7 @@ export function StaffManagementPanel({
                       }`}
                     >
                       {perm.label}
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -608,7 +614,7 @@ export function StaffManagementPanel({
         title="Create Custom Staff Section"
         maxWidth="max-w-md"
       >
-        <form onSubmit={handleCreateCustomSection} className="space-y-3">
+        <form onSubmit={globalFormAction(handleCreateCustomSection)} className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-[#202124] mb-1">Section / Department Name</label>
             <input required value={sectionForm.name} onChange={(e) => setSectionForm((p) => ({ ...p, name: e.target.value }))} placeholder="e.g. Head Chef, Bakery, Cleaning Staff" className={inputCls} />
@@ -637,7 +643,7 @@ export function StaffManagementPanel({
         title="Edit Staff Assignment"
         maxWidth="max-w-md"
       >
-        <form onSubmit={handleSaveEdit} className="space-y-3">
+        <form onSubmit={globalFormAction(handleSaveEdit)} className="space-y-3">
           <div>
             <label className="block text-xs font-semibold text-[#202124] mb-1">Full Name</label>
             <input required value={editForm.name} onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))} className={inputCls} />

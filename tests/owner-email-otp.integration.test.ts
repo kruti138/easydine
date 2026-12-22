@@ -230,5 +230,22 @@ describe('owner email OTP on isolated PostgreSQL', () => {
     await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + session.body.token).expect(401);
     await request(app).get('/api/auth/me').set('Authorization', 'Bearer ' + migrated.body.token).expect(200);
     expect(await authDb(() => db.prepare('SELECT user_id FROM user_mfa WHERE user_id = ?').get(owner!.id))).toBeUndefined();
+    const key = crypto.randomUUID();
+    const createCategory = () => request(app).post('/api/owner/categories')
+      .set('Authorization', 'Bearer ' + migrated.body.token)
+      .set('Idempotency-Key', key).send({ name: 'Test category', dietaryType: 'BOTH' });
+    const [first, replay] = await Promise.all([createCategory(), createCategory()]);
+    expect(first.status).toBe(201);
+    expect(replay.status).toBe(201);
+    expect(first.body.category.id).toBe(replay.body.category.id);
+    await request(app).post('/api/owner/categories')
+      .set('Authorization', 'Bearer ' + migrated.body.token)
+      .set('Idempotency-Key', key).send({ name: 'Different category', dietaryType: 'BOTH' }).expect(409);
+    expect(await authDb(() => db.prepare('SELECT request_key FROM action_idempotency WHERE request_key = ?').get(key))).toBeUndefined();
+    const createTable = () => request(app).post('/api/owner/tables')
+      .set('Authorization', 'Bearer ' + migrated.body.token).send({ tableNumber: 'T99', capacity: 4 });
+    const tables = await Promise.all([createTable(), createTable()]);
+    expect(tables.map(result => result.status).sort()).toEqual([201, 409]);
+    expect(tables.find(result => result.status === 409)?.body.error).toMatch(/already exists/i);
   }, 120000);
 });

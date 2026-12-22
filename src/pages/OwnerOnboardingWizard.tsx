@@ -1,3 +1,6 @@
+import { notifyMessage as setToast } from '../lib/action-feedback';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
+import { confirmAction } from '../components/ui/ConfirmAction';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import {
   ArrowDown,
@@ -73,7 +76,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { guard, actionFailure } = useDashboardActions();
-  const [toast, setToast] = useState('');
+
 
   const [form, setForm] = useState({
     name: '',
@@ -123,7 +126,6 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
   };
 
   const loadData = async () => {
@@ -315,7 +317,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
             <EdButton variant="outline" size="sm" onClick={guard(() => saveProgress(step, true))}>
               Skip to Dashboard
             </EdButton>
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={onLogout}
               className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#D92D20] hover:bg-[#FEF2F2]"
@@ -323,7 +325,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               aria-label="Sign Out"
             >
               <LogOut className="w-4 h-4" />
-            </button>
+            </GlobalButton>
           </div>
         </div>
 
@@ -335,7 +337,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               const active = step === s.id;
               const done = step > s.id;
               return (
-                <button
+                <GlobalButton unstyled
                   key={s.id}
                   type="button"
                   onClick={() => setStep(s.id)}
@@ -351,7 +353,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   <span>
                     {s.id}. {s.title}
                   </span>
-                </button>
+                </GlobalButton>
               );
             })}
           </div>
@@ -360,11 +362,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        {!actionFailure && toast && (
-          <div role="status" className="p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-xs font-semibold">
-            {toast}
-          </div>
-        )}
+        
 
         {/* STEP 1: RESTAURANT INFORMATION */}
         {step === 1 && (
@@ -481,7 +479,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 {RESTAURANT_TYPE_OPTIONS.map((rt) => {
                   const selected = form.restaurantType === rt.code;
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={rt.code}
                       type="button"
                       onClick={() => setForm({ ...form, restaurantType: rt.code })}
@@ -493,7 +491,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     >
                       <div className="font-bold text-sm">{rt.label}</div>
                       <div className="text-[11px] text-[#686B78] mt-1">{rt.desc}</div>
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -503,7 +501,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               <label className="block text-xs font-bold text-[#202124]">Primary Cuisine / Category</label>
               <div className="flex flex-wrap gap-2">
                 {VEGETARIAN_CUISINES.map((cat) => (
-                  <button
+                  <GlobalButton unstyled
                     key={cat}
                     type="button"
                     onClick={() => setForm({ ...form, foodCategory: cat })}
@@ -514,7 +512,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     }`}
                   >
                     {cat}
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
               <input value={form.foodCategory} onChange={(e) => setForm({ ...form, foodCategory: e.target.value })} placeholder="Or type a custom cuisine..." className={inputCls} />
@@ -636,7 +634,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 </div>
                 <div className="flex gap-2">
                   {['#FC8019', '#16803C', '#0EA5E9', '#8B5CF6', '#D92D20'].map((col) => (
-                    <button
+                    <GlobalButton unstyled
                       key={col}
                       type="button"
                       onClick={() => setForm({ ...form, primaryColor: col })}
@@ -663,7 +661,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 { id: 'grid', label: 'Compact Grid', desc: 'Higher density multi-column menu grid' },
                 { id: 'list', label: 'Classic List', desc: 'Fast-scan horizontal dish rows' },
               ].map((layout) => (
-                <button
+                <GlobalButton unstyled
                   key={layout.id}
                   type="button"
                   onClick={() => setForm({ ...form, menuAppearance: layout.id })}
@@ -673,7 +671,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 >
                   <div className="text-sm font-bold">{layout.label}</div>
                   <div className="text-[11px] text-[#686B78] mt-1">{layout.desc}</div>
-                </button>
+                </GlobalButton>
               ))}
             </div>
 
@@ -707,7 +705,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 ].map((pm) => {
                   const enabled = form.paymentMethods.includes(pm.code);
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={pm.code}
                       type="button"
                       onClick={() =>
@@ -721,7 +719,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       }`}
                     >
                       {pm.label}
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -783,7 +781,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               ].map((l) => {
                 const enabled = form.enabledLanguages.includes(l.code);
                 return (
-                  <button
+                  <GlobalButton unstyled
                     key={l.code}
                     type="button"
                     onClick={() => {
@@ -803,7 +801,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                     </div>
                     <div className="text-xs text-[#686B78]">{l.name}</div>
                     <div className="text-[11px] text-[#202124] pt-1">{l.sample}</div>
-                  </button>
+                  </GlobalButton>
                 );
               })}
             </div>
@@ -827,14 +825,14 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 {SUGGESTED_FOOD_CATEGORIES.filter(
                   (sc) => !categories.some((c) => c.name.toLowerCase() === sc.name.toLowerCase())
                 ).map((sc) => (
-                  <button
+                  <GlobalButton unstyled
                     key={sc.name}
                     type="button"
                     onClick={guard(() => addCategory(sc.name, sc.dietaryType))}
                     className="px-3 py-1.5 rounded-xl bg-[#F9FAFB] hover:bg-[#FFF3E8] border border-[#E5E7EB] text-xs font-semibold text-[#202124] flex items-center gap-1 cursor-pointer"
                   >
                     <Plus className="w-3 h-3 text-[#FC8019]" /> {sc.name}
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
             </div>
@@ -897,13 +895,13 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   )}
 
                   <div className="flex items-center gap-1.5">
-                    <button type="button" disabled={idx === 0} onClick={guard(() => moveCategory(idx, -1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Up">
+                    <GlobalButton unstyled type="button" disabled={idx === 0} onClick={guard(() => moveCategory(idx, -1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Up">
                       <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button type="button" disabled={idx === categories.length - 1} onClick={guard(() => moveCategory(idx, 1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Down">
+                    </GlobalButton>
+                    <GlobalButton unstyled type="button" disabled={idx === categories.length - 1} onClick={guard(() => moveCategory(idx, 1))} className="p-1.5 rounded-lg bg-white border border-[#E5E7EB] text-[#686B78] disabled:opacity-30" title="Move Down">
                       <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
+                    </GlobalButton>
+                    <GlobalButton unstyled
                       type="button"
                       onClick={() => {
                         setEditingCatId(cat.id);
@@ -914,10 +912,11 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       title="Edit Category"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
+                    </GlobalButton>
+                    <GlobalButton unstyled
                       type="button"
                       onClick={guard(async () => {
+                        if (!await confirmAction({ title: 'Delete category?', description: 'Review the category and its menu items before deleting.', confirmLabel: 'Delete' })) return;
                         await apiFetch(`/api/owner/categories/${cat.id}`, { method: 'DELETE' });
                         await refreshCategories();
                         notify('Category removed');
@@ -926,7 +925,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                       title="Delete Category"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </GlobalButton>
                   </div>
                 </div>
               ))}

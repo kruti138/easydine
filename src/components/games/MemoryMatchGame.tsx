@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Clock, RotateCcw, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -150,14 +151,14 @@ export function MemoryMatchGame({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">Memory Match</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-5">Flip and pair matching signature dishes in as few moves as possible.</p>
         <div className="grid grid-cols-3 gap-2 mb-6">
           {(['EASY', 'MEDIUM', 'HARD'] as const).map((lvl) => (
-            <button
+            <GlobalButton unstyled
               key={lvl}
               onClick={() => setDifficulty(lvl)}
               className={`py-2.5 rounded-xl text-sm font-semibold border ${
@@ -165,13 +166,13 @@ export function MemoryMatchGame({
               }`}
             >
               {lvl} ({lvl === 'EASY' ? '12' : lvl === 'MEDIUM' ? '16' : '20'})
-            </button>
+            </GlobalButton>
           ))}
         </div>
         {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
-        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+        <GlobalButton unstyled onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Memory Match
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -195,12 +196,12 @@ export function MemoryMatchGame({
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
+          <GlobalButton unstyled onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );
@@ -215,9 +216,9 @@ export function MemoryMatchGame({
           <span className="flex items-center gap-1 text-[#16803C]">
             <Clock className="w-3.5 h-3.5" /> {elapsed}s
           </span>
-          <button onClick={startGame} className="text-[#686B78] hover:text-[#202124]" title="Restart">
+          <GlobalButton unstyled onClick={startGame} className="text-[#686B78] hover:text-[#202124]" title="Restart">
             <RotateCcw className="w-4 h-4" />
-          </button>
+          </GlobalButton>
         </div>
       </div>
 
@@ -225,7 +226,7 @@ export function MemoryMatchGame({
         {cards.map((card) => {
           const isOpen = card.flipped || card.matched;
           return (
-            <button
+            <GlobalButton unstyled
               key={card.uid}
               onClick={() => handleFlip(card.uid)}
               className="aspect-square perspective-1000 focus:outline-none"
@@ -246,7 +247,7 @@ export function MemoryMatchGame({
                   {card.label}
                 </div>
               </div>
-            </button>
+            </GlobalButton>
           );
         })}
       </div>

@@ -1,5 +1,7 @@
 import { AlertTriangle, Search, X } from 'lucide-react';
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import { notifyAction, actionErrorMessage } from '../../lib/action-feedback';
+import { loadingLabel as defaultLoadingLabel } from '../../lib/async-action';
 
 type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'success';
 type ButtonSize = 'sm' | 'md' | 'lg';
@@ -9,11 +11,22 @@ export function EdButton({
   size = 'md',
   className = '',
   children,
+  unstyled = false,
+  loading = false,
+  loadingLabel,
+  onClick,
+  disabled,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  unstyled?: boolean;
+  loading?: boolean;
+  loadingLabel?: string;
 }) {
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [pendingLabel, setPendingLabel] = useState('');
   const variants: Record<ButtonVariant, string> = {
     primary: 'bg-[#FC8019] hover:bg-[#E86D0C] text-white shadow-sm border border-transparent',
     secondary: 'bg-[#FFF3E8] hover:bg-[#FFE6CE] text-[#C45100] border border-[#FC8019]/25',
@@ -31,9 +44,30 @@ export function EdButton({
   return (
     <button
       {...props}
-      className={`${hasHidden ? '' : 'inline-flex '}items-center justify-center gap-2 font-semibold transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${variants[variant]} ${sizes[size]} ${className}`}
+      disabled={disabled || loading || pending}
+      aria-busy={loading || pending || undefined}
+      onClick={(event) => {
+        if (inFlight.current || loading || disabled) { event.preventDefault(); return; }
+        const button = event.currentTarget;
+        if (button.type === 'submit' && button.form) { onClick?.(event); return; }
+        inFlight.current = true;
+        let result: unknown;
+        try { result = onClick?.(event); }
+        catch (error) {
+          inFlight.current = false;
+          notifyAction({ type: 'error', message: actionErrorMessage(error), persistent: true });
+          return;
+        }
+        if (result && typeof (result as Promise<unknown>).then === 'function') {
+          setPendingLabel(defaultLoadingLabel(button.textContent || ''));
+          setPending(true);
+          void Promise.resolve(result).catch(error => notifyAction({ type: 'error', message: actionErrorMessage(error) }))
+            .finally(() => { inFlight.current = false; setPending(false); });
+        } else inFlight.current = false;
+      }}
+      className={`ed-button ${unstyled ? '' : `${hasHidden ? '' : 'inline-flex '}items-center justify-center gap-2 font-semibold transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${variants[variant]} ${sizes[size]}`} ${className}`}
     >
-      {children}
+      {(loading || pending) ? <><span className="ed-spinner" aria-hidden="true" />{loadingLabel || pendingLabel || children}</> : children}
     </button>
   );
 }
@@ -128,14 +162,14 @@ export function EdSearchBar({
         className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-sm text-[#202124] placeholder:text-[#8A8D98] focus:outline-none focus:border-[#FC8019] focus:ring-2 focus:ring-[#FC8019]/15 shadow-xs"
       />
       {value && (
-        <button
+        <EdButton unstyled
           type="button"
           onClick={() => (onClear ? onClear() : onChange(''))}
           aria-label="Clear search"
           className="absolute right-2.5 p-1 rounded-full text-[#686B78] hover:text-[#202124] hover:bg-[#F7F8FA]"
         >
           <X className="w-3.5 h-3.5" />
-        </button>
+        </EdButton>
       )}
     </div>
   );
@@ -245,14 +279,14 @@ export function EdDialog({
             <h3 className="text-base sm:text-lg font-bold text-[#202124] truncate">{title}</h3>
             {subtitle && <p className="text-xs text-[#686B78] mt-0.5">{subtitle}</p>}
           </div>
-          <button
+          <EdButton unstyled
             type="button"
             onClick={onClose}
             aria-label={`Close ${title}`}
             className="p-2 rounded-xl bg-[#F7F8FA] hover:bg-[#E5E7EB]/60 text-[#686B78] hover:text-[#202124] shrink-0 min-h-[36px] min-w-[36px] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
-          </button>
+          </EdButton>
         </div>
         <div className="p-5 overflow-y-auto">{children}</div>
       </div>

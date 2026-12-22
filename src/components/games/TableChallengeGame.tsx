@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Check, Clock, Crown, Play, RefreshCw, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch, getSocket } from '../../lib/api';
@@ -163,9 +164,9 @@ export function TableChallengeGame({
             <h3 className="text-xl font-bold text-[#202124]">Table Challenge · Multiplayer</h3>
             <p className="text-xs text-[#686B78]">Private real-time arena locked to Table {tableNumber}</p>
           </div>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
 
         <div className="mb-5">
@@ -181,18 +182,18 @@ export function TableChallengeGame({
         </div>
 
         <div className="flex gap-3 mb-6">
-          <button
+          <GlobalButton unstyled
             onClick={handleCreateRoom}
             className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold text-sm flex items-center justify-center gap-2"
           >
             <Users className="w-4 h-4" /> Create Table Room
-          </button>
-          <button
+          </GlobalButton>
+          <GlobalButton unstyled
             onClick={loadRooms}
             className="px-4 py-3 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] text-sm flex items-center gap-1.5"
           >
             <RefreshCw className="w-4 h-4" /> Refresh
-          </button>
+          </GlobalButton>
         </div>
 
         {error && <p className="text-sm text-[#D92D20] mb-4">{error}</p>}
@@ -216,12 +217,12 @@ export function TableChallengeGame({
                       Host: {r.host_name} · {r.player_count} joined · {r.status}
                     </div>
                   </div>
-                  <button
+                  <GlobalButton unstyled
                     onClick={() => joinRoom(r.id)}
                     className="px-4 py-2 rounded-lg bg-[#FC8019] hover:bg-orange-600 text-white text-xs font-semibold"
                   >
                     Join Room
-                  </button>
+                  </GlobalButton>
                 </div>
               ))}
             </div>
@@ -240,12 +241,12 @@ export function TableChallengeGame({
           <span className="text-xs font-mono text-[#FC8019]">ROOM {roomState.roomCode}</span>
           <h3 className="text-lg font-bold text-[#202124]">Table {tableNumber} Live Battle</h3>
         </div>
-        <button
+        <GlobalButton unstyled
           onClick={() => setRoomState(null)}
           className="text-xs text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]"
         >
           Leave Room
-        </button>
+        </GlobalButton>
       </div>
 
       {roomState.status === 'LOBBY' && (
@@ -269,20 +270,20 @@ export function TableChallengeGame({
           </div>
 
           <div className="flex gap-3">
-            <button
+            <GlobalButton unstyled
               onClick={() => toggleReady(!me?.isReady)}
               className={`flex-1 py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 ${
                 me?.isReady ? 'bg-emerald-600 text-white' : 'bg-[#F3F4F6] text-[#202124]'
               }`}
             >
               <Check className="w-4 h-4" /> {me?.isReady ? 'Ready!' : 'Mark Ready'}
-            </button>
-            <button
+            </GlobalButton>
+            <GlobalButton unstyled
               onClick={startMatch}
               className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold text-sm flex items-center justify-center gap-2"
             >
               <Play className="w-4 h-4" /> Start Match
-            </button>
+            </GlobalButton>
           </div>
         </div>
       )}
@@ -302,7 +303,7 @@ export function TableChallengeGame({
 
           <div className="space-y-2 mb-5">
             {roomState.currentQuestion.options.map((opt, idx) => (
-              <button
+              <GlobalButton unstyled
                 key={idx}
                 disabled={selectedAns !== null}
                 onClick={() => submitAnswer(idx)}
@@ -313,7 +314,7 @@ export function TableChallengeGame({
                 }`}
               >
                 {opt}
-              </button>
+              </GlobalButton>
             ))}
           </div>
 
@@ -353,12 +354,12 @@ export function TableChallengeGame({
               </div>
             ))}
           </div>
-          <button
+          <GlobalButton unstyled
             onClick={requestRematch}
             className="w-full py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold text-sm"
           >
             Rematch with Table
-          </button>
+          </GlobalButton>
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import { publishTableChange } from '../services/socket.ts';
 import { closeTableSessions, hasUnresolvedTableWork, lockTableSession } from '../services/table-operations.ts';
 import crypto from 'crypto';
-import { Router, type NextFunction, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import QRCode from 'qrcode';
 import { getDb, withTransaction } from '../db/database.ts';
 import { getSecurityConfig } from '../config/security.ts';
@@ -24,6 +24,7 @@ import rateLimit from 'express-rate-limit';
 import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
 import { createRazorpayOrder, verifyRazorpayCheckoutSignature } from '../services/razorpay.ts';
 import { lockPlanCapacity, requirePlanFeature } from '../services/plan-entitlements.ts';
+import { idempotentAction, IdempotencyConflict } from '../services/action-idempotency.ts';
 import {
   createDistributedRateLimitStore,
   publicMenuCache,
@@ -629,18 +630,16 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'This restaurant dietary configuration does not allow that category.' });
     return;
   }
-  const maxRow = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) as max_ord FROM categories WHERE restaurant_id = ?').get(restaurantId) as {
-    max_ord: number;
-  };
-  const cid = `cat_${crypto.randomBytes(6).toString('hex')}`;
-  const category = await db.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type) VALUES (?, ?, ?, ?, ?, ?) RETURNING *').get(
-    cid,
-    restaurantId,
-    name.trim(),
-    description ?? '',
-    sortOrder ?? maxRow.max_ord + 1,
-    normalizedTags[0]
-  );
+  const category = await withTransaction(tx => idempotentAction(tx, {
+    restaurantId, userId: req.user!.userId, operation: 'category.create',
+    key: req.get('Idempotency-Key'), payload: req.body,
+  }, async () => {
+    const maxRow = await tx.prepare('SELECT COALESCE(MAX(sort_order), 0) as max_ord FROM categories WHERE restaurant_id = ?').get(restaurantId) as { max_ord: number };
+    return tx.prepare('INSERT INTO categories (id, restaurant_id, name, description, sort_order, dietary_type) VALUES (?, ?, ?, ?, ?, ?) RETURNING *').get(
+      `cat_${crypto.randomBytes(6).toString('hex')}`, restaurantId, name.trim(), description ?? '',
+      sortOrder ?? maxRow.max_ord + 1, normalizedTags[0]
+    );
+  }));
   res.status(201).json({ category });
 });
 
@@ -832,7 +831,10 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     }
   }
   const mid = `item_${crypto.randomBytes(6).toString('hex')}`;
-  const created = await withTransaction(async (txDb) => {
+  const created = await withTransaction(txDb => idempotentAction(txDb, {
+    restaurantId, userId: req.user!.userId, operation: 'menu-item.create',
+    key: req.get('Idempotency-Key'), payload: req.body,
+  }, async () => {
     const plan = await lockPlanCapacity(txDb, restaurantId, 'menuItems');
     if (!plan.configured) return { kind: 'plan' as const };
     if (!plan.available) return { kind: 'limit' as const };
@@ -866,7 +868,7 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
       JSON.stringify(addons ?? [])
     );
     return { kind: 'created' as const, saved };
-  });
+  }, result => result.kind === 'created'));
   if (created.kind === 'plan') {
     res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding menu items.' });
     return;
@@ -1038,8 +1040,10 @@ router.post('/tables', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { tableNumber, label, capacity, floorId, assignedWaiterId } = req.body as Record<string, any>;
-  if (!tableNumber) {
-    res.status(400).json({ error: 'tableNumber required' });
+  const number = typeof tableNumber === 'string' ? tableNumber.trim().toUpperCase() : '';
+  const seats = Number(capacity ?? 4);
+  if (!number || number.length > 40 || !Number.isInteger(seats) || seats < 1 || seats > 20) {
+    res.status(400).json({ error: 'Enter a table number and a seat count between 1 and 20.' });
     return;
   }
   const db = getDb();
@@ -1059,19 +1063,20 @@ router.post('/tables', async (req: AuthedRequest, res) => {
     const table = await txDb.prepare(
       `INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, assigned_waiter_id, qr_token, dining_pin, dining_pin_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+       ON CONFLICT (restaurant_id, table_number) DO NOTHING
        RETURNING *`
     ).get(
       tid,
       restaurantId,
       floorId ?? null,
-      tableNumber.toUpperCase(),
-      label ?? `Table ${tableNumber}`,
-      Number(capacity ?? 4),
+      number,
+      label ?? `Table ${number}`,
+      seats,
       assignedWaiterId ?? null,
       qrToken,
       hashTablePin(diningPin)
     );
-    return { kind: 'created' as const, table };
+    return table ? { kind: 'created' as const, table } : { kind: 'duplicate' as const };
   });
   if (created.kind === 'plan') {
     res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding tables.' });
@@ -1087,6 +1092,10 @@ router.post('/tables', async (req: AuthedRequest, res) => {
   }
   if (created.kind === 'waiter') {
     res.status(400).json({ error: 'Assigned staff member does not belong to this restaurant' });
+    return;
+  }
+  if (created.kind === 'duplicate') {
+    res.status(409).json({ error: 'A table with this name already exists.' });
     return;
   }
   const table = created.table as any;
@@ -2269,6 +2278,14 @@ router.get('/reports/csv', async (req: AuthedRequest, res) => {
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="restaurantos-orders-report.csv"');
   res.send(csvLines.join('\n'));
+});
+
+router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (error instanceof IdempotencyConflict) {
+    res.status(409).json({ error: error.message });
+    return;
+  }
+  next(error);
 });
 
 export default router;

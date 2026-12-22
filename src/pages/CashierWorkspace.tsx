@@ -1,3 +1,5 @@
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
+import { confirmAction } from '../components/ui/ConfirmAction';
 import { CreditCard, FileText, LogOut, Printer, Receipt, Settings, Split } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -136,11 +138,11 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
     });
     return reconcile();
   });
-  const settleBill=(amount?:number)=>{
+  const settleBill=async (amount?:number)=>{
     if(!state?.canCollect || !fresh || dirty || lock.current) return;
     if(payMethod==='RAZORPAY') return checkout();
     const total=amount ?? state.outstanding;
-    if(!window.confirm('Confirm you received '+sym+total.toFixed(2)+' via '+payMethod+' for '+selectedBill.bill_number+'?')) return;
+    if(!await confirmAction({ title: 'Confirm payment received?', description: 'Confirm you received '+sym+total.toFixed(2)+' via '+payMethod+' for '+selectedBill.bill_number+'?', confirmLabel: 'Confirm payment' })) return;
     return run(async()=>{
       const result=await post('pay',{method:payMethod,amount,confirmed:true,expectedOutstanding:state.outstanding});
       if(result.payment?.status!=='PAID') throw new Error('Receipt missing');
@@ -182,7 +184,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
@@ -190,7 +192,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
             aria-label="Personal Settings"
           >
             <Settings className="w-4 h-4" />
-          </button>
+          </GlobalButton>
           <EdButton variant="outline" size="sm" onClick={onNavigateHome}>
             Hub
           </EdButton>
@@ -273,7 +275,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                   filteredBills.map((b) => {
                     const active = selectedBill?.id === b.id;
                     return (
-                      <button
+                      <GlobalButton unstyled
                         key={b.id}
                         type="button"
                         onClick={() => {
@@ -301,7 +303,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                           {sym}
                           {Number(b.total_amount).toFixed(2)}
                         </div>
-                      </button>
+                      </GlobalButton>
                     );
                   })
                 )}
@@ -478,7 +480,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                     {dirty && <p>Apply the discount and tip before collecting.</p>}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(['CASH', 'UPI', 'CARD', 'RAZORPAY'] as const).map((m) => (
-                        <button
+                        <GlobalButton unstyled
                           key={m}
                           type="button"
                           disabled={busy || (m==='RAZORPAY' && (!onlineEnabled || !state.canAdjust))}
@@ -490,7 +492,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                           }`}
                         >
                           <CreditCard className="w-3.5 h-3.5" /> {m === 'RAZORPAY' ? (onlineEnabled ? 'Razorpay (Test)' : 'Razorpay disabled') : m}
-                        </button>
+                        </GlobalButton>
                       ))}
                     </div>
 

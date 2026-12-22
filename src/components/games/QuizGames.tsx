@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { CheckCircle2, Clock, Flame, HelpCircle, Sparkles, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -188,9 +189,9 @@ export function QuizGames({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">{title}</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-6">
           Answer fast to build streaks and earn loyalty points for restaurant discounts and free treats.
@@ -200,7 +201,7 @@ export function QuizGames({
           <span className="block text-xs font-medium text-[#686B78] mb-2">Select Difficulty</span>
           <div className="grid grid-cols-3 gap-2">
             {(['EASY', 'MEDIUM', 'HARD'] as const).map((lvl) => (
-              <button
+              <GlobalButton unstyled
                 key={lvl}
                 onClick={() => setDifficulty(lvl)}
                 className={`py-2.5 px-3 rounded-xl text-sm font-semibold border transition-colors ${
@@ -210,19 +211,19 @@ export function QuizGames({
                 }`}
               >
                 {lvl}
-              </button>
+              </GlobalButton>
             ))}
           </div>
         </div>
 
         {error && <p className="text-sm text-[#D92D20] mb-4">{error}</p>}
 
-        <button
+        <GlobalButton unstyled
           onClick={startQuiz}
           className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold transition-colors"
         >
           Start {title}
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -263,15 +264,15 @@ export function QuizGames({
         )}
 
         <div className="flex gap-3">
-          <button
+          <GlobalButton unstyled
             onClick={startQuiz}
             className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold"
           >
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );
@@ -311,12 +312,12 @@ export function QuizGames({
       {q.hint && !feedback && (
         <div className="mb-4">
           {!showHint ? (
-            <button
+            <GlobalButton unstyled
               onClick={() => setShowHint(true)}
               className="inline-flex items-center gap-1.5 text-xs text-[#B45309] hover:text-[#B45309]"
             >
               <HelpCircle className="w-3.5 h-3.5" /> Reveal Chef Hint (-5 pts)
-            </button>
+            </GlobalButton>
           ) : (
             <div className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
               Hint: {q.hint}
@@ -338,7 +339,7 @@ export function QuizGames({
             }
           }
           return (
-            <button
+            <GlobalButton unstyled
               key={idx}
               disabled={!!feedback}
               onClick={() => handleSelectOption(idx)}
@@ -352,7 +353,7 @@ export function QuizGames({
               {feedback && idx === feedback.selectedIdx && !feedback.correct && (
                 <XCircle className="w-4 h-4 text-[#D92D20] shrink-0" />
               )}
-            </button>
+            </GlobalButton>
           );
         })}
       </div>

@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from './ui/Primitives';
 import { Bell, Check, Globe, Lock, Palette, User } from 'lucide-react';
 import { useState, type CSSProperties, type FormEvent } from 'react';
 import { EdButton, EdDialog } from './ui/Primitives';
@@ -168,7 +170,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
           ].map((tItem) => {
             const Icon = tItem.icon;
             return (
-              <button
+              <GlobalButton unstyled
                 key={tItem.id}
                 type="button"
                 onClick={() => {
@@ -181,7 +183,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" /> {tItem.label}
-              </button>
+              </GlobalButton>
             );
           })}
         </div>
@@ -190,7 +192,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
         {errMsg && <div role="alert" className="p-2.5 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-[#D92D20] text-xs font-medium">{errMsg}</div>}
 
         {tab === 'PROFILE' && (
-          <form onSubmit={saveProfile} className="space-y-3">
+          <form onSubmit={globalFormAction(saveProfile)} className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-[#202124] mb-1">Full Name</label>
               <input required value={name} onChange={(e) => setName(e.target.value)} className={inputCls} />
@@ -215,7 +217,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
               <label className="block text-xs font-semibold text-[#202124] mb-2">Dashboard Appearance</label>
               <div className="grid grid-cols-2 gap-2.5">
                 {(['light', 'dark'] as const).map((m) => (
-                  <button
+                  <GlobalButton unstyled
                     key={m}
                     type="button"
                     onClick={() => {
@@ -228,7 +230,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
                   >
                     <span>{m === 'dark' ? 'Dark Mode' : 'Light Mode (Default)'}</span>
                     {themeMode === m && <Check className="w-3.5 h-3.5 text-[#FC8019]" />}
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
             </div>
@@ -237,7 +239,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
               <label className="block text-xs font-semibold text-[#202124] mb-2">Personal Accent Color</label>
               <div className="flex flex-wrap items-center gap-2.5">
                 {COLOR_PRESETS.map((c) => (
-                  <button
+                  <GlobalButton unstyled
                     key={c}
                     type="button"
                     onClick={() => {
@@ -295,7 +297,7 @@ export function PersonalSettingsModal({ open, onClose, user, onUserUpdated }: Pe
         )}
 
         {tab === 'PASSWORD' && (
-          <form onSubmit={changePassword} className="space-y-3">
+          <form onSubmit={globalFormAction(changePassword)} className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-[#202124] mb-1">Current Password</label>
               <input type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className={inputCls} />

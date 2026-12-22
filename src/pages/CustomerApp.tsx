@@ -1,3 +1,7 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
+import { notifyMessage } from '../lib/action-feedback';
+import { confirmAction } from '../components/ui/ConfirmAction';
 import {
   AlertCircle,
   Bell,
@@ -94,6 +98,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [verifyingPin, setVerifyingPin] = useState(false);
   const [retrySeed, setRetrySeed] = useState(0);
   const [lang, setLang] = useState<LanguageCode>('en');
+  useEffect(() => {
+    const previous = document.documentElement.lang;
+    document.documentElement.lang = lang;
+    return () => { document.documentElement.lang = previous; };
+  }, [lang]);
   const [tab, setTab] = useState<'MENU' | 'ORDERS' | 'PLAY' | 'SERVICES' | 'BILL'>(initialTab);
 
   const [restaurant, setRestaurant] = useState<any>(null);
@@ -135,16 +144,10 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [bill, setBill] = useState<any>(null);
   const [payments, setPayments] = useState<any[]>([]);
   const [wifiModalOpen, setWifiModalOpen] = useState(false);
-  const [toastMsg, setToastMsg] = useState('');
 
-  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showToast = useCallback((msg: string) => {
-    clearTimeout(toastTimer.current);
-    setToastMsg(msg);
-    toastTimer.current = setTimeout(() => setToastMsg(''), 4000);
+    notifyMessage(msg);
   }, []);
-
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const clearVisit = useCallback(() => {
     setTableSession(null);
@@ -667,7 +670,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               <BrandLogo size="sm" subtitle={slug.replace(/-/g, ' ')} language={lang} />
               <div className="flex items-center gap-1 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-1">
                 {(['en', 'gu', 'hi'] as const).map((code) => (
-                  <button
+                  <GlobalButton unstyled
                     key={code}
                     type="button"
                     onClick={() => setLang(code)}
@@ -676,7 +679,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     }`}
                   >
                     {code === 'en' ? 'EN' : code === 'gu' ? 'ગુજ' : 'हिन्दी'}
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
             </div>
@@ -693,7 +696,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </div>
 
             {requiresPin ? (
-              <form onSubmit={handlePinVerify} className="space-y-3.5">
+              <form onSubmit={globalFormAction(handlePinVerify)} className="space-y-3.5">
                 <div>
                   <label htmlFor="table-pin-input" className="block text-xs font-semibold text-[#202124] mb-1.5">
                     4-Digit Table Dining PIN
@@ -827,7 +830,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </div>
 
             {restaurant.wifiSsid && restaurant.wifiVisible !== false && (
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setWifiModalOpen(true)}
                 className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] min-h-[36px] min-w-[36px] flex items-center justify-center"
@@ -835,17 +838,17 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 aria-label={t(lang, 'wifi')}
               >
                 <Wifi className="w-4 h-4" />
-              </button>
+              </GlobalButton>
             )}
 
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={() => setHelpModalOpen(true)}
               className="px-2.5 py-1.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/30 text-[#C45100] hover:bg-[#FFE6CE] text-xs font-bold flex items-center gap-1 min-h-[36px]"
             >
               <HelpCircle className="w-3.5 h-3.5" />
               <span>{t(lang, 'help')}</span>
-            </button>
+            </GlobalButton>
           </div>
         </div>
 
@@ -862,7 +865,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               const Icon = item.icon;
               const active = tab === item.id;
               return (
-                <button
+                <GlobalButton unstyled
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id as any)}
@@ -873,24 +876,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" /> {item.label}
-                </button>
+                </GlobalButton>
               );
             })}
           </div>
         </nav>
       </header>
 
-      {toastMsg && (
-        <div
-          role="status"
-          className="fixed bottom-32 md:bottom-20 right-4 left-4 sm:left-auto z-50 bg-[#202124] text-white px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold max-w-sm ml-auto flex items-center justify-between gap-2"
-        >
-          <span>{toastMsg}</span>
-          <button type="button" onClick={() => setToastMsg('')} aria-label="Dismiss notification" className="text-white/70 hover:text-white">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
       <main className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-4 space-y-5">
         {/* Live Active Order Status Strip (Non-overlapping, clean inline pill bar) */}
@@ -905,20 +897,20 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setTab('ORDERS')}
                 className="px-3 py-1.5 rounded-xl bg-[#FFF3E8] text-[#C45100] text-xs font-bold hover:bg-[#FFE6CE]"
               >
                 {t(lang, 'trackOrder')}
-              </button>
-              <button
+              </GlobalButton>
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setTab('PLAY')}
                 className="px-3 py-1.5 rounded-xl bg-[#ECFDF5] text-[#15803D] text-xs font-bold hover:bg-[#D1FAE5] flex items-center gap-1"
               >
                 <Gamepad2 className="w-3.5 h-3.5" /> Play
-              </button>
+              </GlobalButton>
             </div>
           </div>
         )}
@@ -993,13 +985,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   </div>
                 </div>
 
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={() => setTab('PLAY')}
                   className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white text-xs font-bold shadow-md shrink-0 cursor-pointer"
                 >
                   <Gamepad2 className="w-4 h-4" /> Wait &amp; Play
-                </button>
+                </GlobalButton>
               </div>
             </div>
 
@@ -1007,7 +999,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             {campaigns.length > 0 && (
               <div className="flex gap-3 overflow-x-auto no-scrollbar pb-0.5">
                 {campaigns.map((c) => (
-                  <button
+                  <GlobalButton unstyled
                     key={c.id}
                     type="button"
                     onClick={() => setTab('PLAY')}
@@ -1017,7 +1009,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       <Sparkles className="w-3.5 h-3.5" /> {c.reward_text}
                     </div>
                     <div className="text-xs font-bold text-[#202124] mt-0.5">{c.title}</div>
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
             )}
@@ -1032,7 +1024,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               />
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={() => setDietaryFilter('ALL')}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -1042,11 +1034,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   }`}
                 >
                   All dishes
-                </button>
+                </GlobalButton>
                 {VEGETARIAN_DIETARY_TAGS.map((tag) => {
                   const active = dietaryFilter === tag.code;
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={tag.code}
                       type="button"
                       onClick={() => setDietaryFilter(active ? 'ALL' : tag.code)}
@@ -1057,7 +1049,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       }`}
                     >
                       {tag.label}
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -1066,7 +1058,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             {/* Horizontally Scrollable Category Cards */}
             <div className="sticky top-14 md:top-[100px] z-20 bg-[#F7F8FA]/95 backdrop-blur-sm py-2 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 border-b border-[#E5E7EB]/60">
               <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar">
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={() => setActiveCategory('ALL')}
                   className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs font-bold border whitespace-nowrap shrink-0 transition-all cursor-pointer min-h-[42px] ${
@@ -1077,13 +1069,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 >
                   <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t(lang, 'allCategories')} ({menuItems.length})</span>
-                </button>
+                </GlobalButton>
                 {categories.map((cat) => {
                   const active = activeCategory === cat.id;
                   const thumb = categoryThumbnails.get(cat.id);
                   const count = categoryCounts.get(cat.id) || 0;
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={cat.id}
                       type="button"
                       onClick={() => setActiveCategory(cat.id)}
@@ -1102,7 +1094,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       )}
                       <span>{cat.name}</span>
                       <span className={`text-[10px] font-mono ${active ? 'text-[#C45100]' : 'text-[#686B78]'}`}>({count})</span>
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -1190,13 +1182,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                           {item.spice_level && <span>{item.spice_level.replace(/_/g, ' ')}</span>}
                           {item.allergens && <span>· Allergens: {item.allergens}</span>}
                           {hasCustomizations && item.is_available === 1 && (
-                            <button
+                            <GlobalButton unstyled
                               type="button"
                               onClick={() => openCustomize(item)}
                               className="text-[#C45100] font-semibold hover:underline min-h-[32px] px-1 -mx-1 inline-flex items-center"
                             >
                               · {t(lang, 'customizable')}
-                            </button>
+                            </GlobalButton>
                           )}
                         </div>
                       </div>
@@ -1222,16 +1214,16 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                             </div>
                           ) : itemCartQty > 0 ? (
                             <div className="w-full flex items-center justify-between bg-[#FC8019] text-white rounded-xl shadow-md overflow-hidden min-h-[38px]">
-                              <button
+                              <GlobalButton unstyled
                                 type="button"
                                 aria-label={`Decrease ${item.name} quantity`}
                                 onClick={() => decrementItemFromMenu(item)}
                                 className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] cursor-pointer"
                               >
                                 <Minus className="w-3.5 h-3.5" />
-                              </button>
+                              </GlobalButton>
                               <span className="font-mono text-xs font-extrabold">{itemCartQty}</span>
-                              <button
+                              <GlobalButton unstyled
                                 type="button"
                                 disabled={!canOrderMore}
                                 aria-label={`Increase ${item.name} quantity`}
@@ -1239,17 +1231,17 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                                 className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] disabled:opacity-50 cursor-pointer"
                               >
                                 <Plus className="w-3.5 h-3.5" />
-                              </button>
+                              </GlobalButton>
                             </div>
                           ) : (
-                            <button
+                            <GlobalButton unstyled
                               type="button"
                               disabled={!canOrderMore}
                               onClick={() => quickAdd(item)}
                               className="w-full py-2 rounded-xl bg-white hover:bg-[#FFF3E8] border border-[#FC8019] text-[#C45100] text-xs font-extrabold shadow-sm min-h-[38px] disabled:opacity-50 cursor-pointer transition-colors"
                             >
                               + {t(lang, 'addToCart')}
-                            </button>
+                            </GlobalButton>
                           )}
                         </div>
                       </div>
@@ -1324,7 +1316,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                           variant="danger"
                           size="sm"
                           onClick={async () => {
-                            if (!window.confirm({ en: 'Cancel this order?', gu: 'આ ઓર્ડર રદ કરવો છે?', hi: 'यह ऑर्डर रद्द करें?' }[lang])) return;
+                            if (!await confirmAction({ title: { en: 'Cancel this order?', gu: 'આ ઓર્ડર રદ કરવો છે?', hi: 'यह ऑर्डर रद्द करें?' }[lang], description: { en: 'This will cancel the pending order.', gu: 'આથી પેન્ડિંગ ઓર્ડર રદ થશે.', hi: 'इससे लंबित ऑर्डर रद्द हो जाएगा।' }[lang], confirmLabel: { en: 'Cancel order', gu: 'ઓર્ડર રદ કરો', hi: 'ऑर्डर रद्द करें' }[lang] })) return;
                             try {
                               const result = await apiFetch(`/api/public/r/${encodeURIComponent(slug)}/orders/${encodeURIComponent(ord.id)}/cancel`, {
                                 method: 'POST',
@@ -1465,7 +1457,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               ].map((btn) => {
                 const active = hasLiveServiceType(btn.type);
                 return (
-                  <button
+                  <GlobalButton unstyled
                     key={btn.type}
                     type="button"
                     disabled={active}
@@ -1481,7 +1473,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       {active && <EdBadge tone="orange">Sent</EdBadge>}
                     </div>
                     <span className="text-xs sm:text-sm font-bold text-[#202124] mt-2">{btn.label}</span>
-                  </button>
+                  </GlobalButton>
                 );
               })}
             </div>
@@ -1574,7 +1566,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       {/* Sticky Cart Summary Bar (Section 14) */}
       {cartCount > 0 && !cartOpen && tab === 'MENU' && (
         <div className="fixed bottom-[72px] md:bottom-5 left-3.5 right-3.5 z-30 max-w-xl mx-auto pb-[env(safe-area-inset-bottom)]">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setCartOpen(true)}
             className="ed-animate-in w-full px-5 py-3.5 rounded-2xl bg-[#FC8019] hover:bg-[#E86D0C] text-white shadow-[0_12px_30px_rgba(252,128,25,0.35)] flex items-center justify-between font-bold text-sm cursor-pointer transition-colors"
@@ -1588,7 +1580,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-extrabold">
               {t(lang, 'viewCart')} →
             </span>
-          </button>
+          </GlobalButton>
         </div>
       )}
 
@@ -1607,7 +1599,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           const Icon = item.icon;
           const active = tab === item.id;
           return (
-            <button
+            <GlobalButton unstyled
               key={item.id}
               type="button"
               onClick={() => setTab(item.id as any)}
@@ -1625,7 +1617,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 ) : null}
               </div>
               <span className="truncate max-w-[64px]">{item.label}</span>
-            </button>
+            </GlobalButton>
           );
         })}
       </nav>
@@ -1666,7 +1658,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   {customizingItem.variants.map((v) => {
                     const selected = selVariant === v.name;
                     return (
-                      <button
+                      <GlobalButton unstyled
                         key={v.name}
                         type="button"
                         role="radio"
@@ -1691,7 +1683,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         <span className="font-mono font-semibold text-[#C45100]">
                           {v.priceDelta > 0 ? `+${sym}${v.priceDelta}` : 'Included'}
                         </span>
-                      </button>
+                      </GlobalButton>
                     );
                   })}
                 </div>
@@ -1705,7 +1697,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {['MILD', 'MEDIUM', 'EXTRA_SPICY'].map((sp) => (
-                  <button
+                  <GlobalButton unstyled
                     key={sp}
                     type="button"
                     onClick={() => setSelSpice(sp)}
@@ -1716,7 +1708,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     }`}
                   >
                     {sp.replace('_', ' ')}
-                  </button>
+                  </GlobalButton>
                 ))}
               </div>
             </div>
@@ -1731,7 +1723,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   {customizingItem.addons.map((a) => {
                     const checked = selAddons.includes(a.name);
                     return (
-                      <button
+                      <GlobalButton unstyled
                         key={a.name}
                         type="button"
                         role="checkbox"
@@ -1756,7 +1748,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                           <span>{a.name}</span>
                         </span>
                         <span className="font-mono font-semibold text-[#C45100]">+{sym}{a.price}</span>
-                      </button>
+                      </GlobalButton>
                     );
                   })}
                 </div>
@@ -1779,23 +1771,23 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
             <div className="flex items-center gap-3 pt-1">
               <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F7F8FA] min-h-[46px]">
-                <button
+                <GlobalButton unstyled
                   type="button"
                   aria-label="Decrease quantity"
                   onClick={() => setSelQty((q) => Math.max(1, q - 1))}
                   className="px-3 py-2 text-[#202124] cursor-pointer"
                 >
                   <Minus className="w-4 h-4" />
-                </button>
+                </GlobalButton>
                 <span className="font-mono text-sm font-bold w-6 text-center">{selQty}</span>
-                <button
+                <GlobalButton unstyled
                   type="button"
                   aria-label="Increase quantity"
                   onClick={() => setSelQty((q) => q + 1)}
                   className="px-3 py-2 text-[#202124] cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                </button>
+                </GlobalButton>
               </div>
               <EdButton onClick={addToCart} className="flex-1" size="lg">
                 Add to Cart · {sym}
@@ -1854,7 +1846,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F7F8FA]">
-                      <button
+                      <GlobalButton unstyled
                         type="button"
                         aria-label={`Decrease ${c.menuItem.name}`}
                         onClick={() =>
@@ -1867,9 +1859,9 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
                       >
                         <Minus className="w-3.5 h-3.5" />
-                      </button>
+                      </GlobalButton>
                       <span className="font-mono text-xs font-bold w-5 text-center">{c.quantity}</span>
-                      <button
+                      <GlobalButton unstyled
                         type="button"
                         aria-label={`Increase ${c.menuItem.name}`}
                         onClick={() =>
@@ -1878,16 +1870,16 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                      </button>
+                      </GlobalButton>
                     </div>
-                    <button
+                    <GlobalButton unstyled
                       type="button"
                       aria-label={`Remove ${c.menuItem.name}`}
                       onClick={() => setCart((prev) => prev.filter((x) => x.uid !== c.uid))}
                       className="p-2 rounded-xl text-[#686B78] hover:text-[#D92D20] hover:bg-[#FEF2F2]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    </GlobalButton>
                   </div>
                 </div>
               ))}
@@ -2061,7 +2053,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          <form onSubmit={submitHelpRequest} className="space-y-3">
+          <form onSubmit={globalFormAction(submitHelpRequest)} className="space-y-3">
             <input
               type="text"
               value={helpNote}

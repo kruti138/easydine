@@ -5,6 +5,8 @@
 import { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, restoreAuthSession, setAuthToken } from './lib/api';
 import { roleDefaultPath, type AuthUser } from './lib/auth-user';
+import { ActionFeedback } from './components/ui/ActionFeedback';
+import { ConfirmationHost } from './components/ui/ConfirmAction';
 
 const CashierWorkspace = lazy(() => import('./pages/CashierWorkspace').then((module) => ({ default: module.CashierWorkspace })));
 const CustomerApp = lazy(() => import('./pages/CustomerApp').then((module) => ({ default: module.CustomerApp })));
@@ -101,7 +103,7 @@ function isRoleAuthorizedForView(role: AuthUser['role'], view: RouteMatch['view'
   }
 }
 
-export default function App() {
+function AppContent() {
   const [locationState, setLocationState] = useState(() => ({
     pathname: window.location.pathname,
     search: window.location.search,
@@ -371,4 +373,8 @@ export default function App() {
       onNavigate={navigate}
     />
   );
+}
+
+export default function App() {
+  return <><AppContent /><ActionFeedback /><ConfirmationHost /></>;
 }

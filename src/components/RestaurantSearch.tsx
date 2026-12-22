@@ -1,3 +1,4 @@
+import { formAction as globalFormAction } from '../lib/async-action';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { LoaderCircle, Search, Store } from 'lucide-react';
 import { EdButton } from './ui/Primitives';
@@ -64,7 +65,7 @@ export function RestaurantSearch({ onSearch, onSelect }: {
   };
   const visible = open && query.length >= 2;
   return (
-    <form ref={root} onSubmit={submit} className="bg-white p-2 rounded-2xl border border-[#E5E7EB] shadow-[0_8px_24px_rgba(32,33,36,0.08)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+    <form ref={root} onSubmit={globalFormAction(submit)} className="bg-white p-2 rounded-2xl border border-[#E5E7EB] shadow-[0_8px_24px_rgba(32,33,36,0.08)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
       <div className="relative flex-1 min-w-0">
         <Search className="w-4 h-4 text-[#686B78] absolute left-3.5 top-3 pointer-events-none" aria-hidden="true" />
         <input

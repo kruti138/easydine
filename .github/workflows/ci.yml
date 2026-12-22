@@ -34,6 +34,7 @@ jobs:
           --exclude tests/task10-api-security.test.ts
           --exclude tests/task10-lifecycle-billing.test.ts
           --exclude tests/redis-live.test.ts
+          --exclude tests/owner-email-otp.integration.test.ts
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}

@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../../lib/async-action';
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { CheckCircle2, CreditCard, FileText, Receipt, Star } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { EdBadge, EdButton, EdCard, EdEmptyState } from '../ui/Primitives';
@@ -338,10 +340,10 @@ export function CustomerBillTab({
                 {restaurant.receiptEmailEnabled !== false && emailedBillId !== bill.id && (
                   <form
                     className="flex flex-wrap items-center gap-2 pt-1"
-                    onSubmit={(event) => {
+                    onSubmit={globalFormAction((event) => {
                       event.preventDefault();
                       void emailReceipt();
-                    }}
+                    })}
                   >
                     <input
                       type="email"
@@ -369,7 +371,7 @@ export function CustomerBillTab({
                   <span className="block text-xs font-semibold text-[#686B78] mb-2">Add Optional Tip</span>
                   <div className="flex flex-wrap gap-2">
                     {[0, 30, 50, 100].map((amt) => (
-                      <button
+                      <GlobalButton unstyled
                         key={amt}
                         type="button"
                         disabled={pendingOnline || paying}
@@ -381,7 +383,7 @@ export function CustomerBillTab({
                         }`}
                       >
                         {amt === 0 ? 'No Tip' : `+${sym}${amt}`}
-                      </button>
+                      </GlobalButton>
                     ))}
                   </div>
                 </div>
@@ -390,7 +392,7 @@ export function CustomerBillTab({
                   <span className="block text-xs font-semibold text-[#686B78] mb-2">Payment Method</span>
                   <div className="grid grid-cols-2 gap-2.5">
                     {(['CASH', 'RAZORPAY'] as const).map((m) => (
-                      <button
+                      <GlobalButton unstyled
                         key={m}
                         type="button"
                         disabled={paying || (pendingOnline && m==='CASH') || (m==='RAZORPAY' && bill.razorpayEnabled===false)}
@@ -403,7 +405,7 @@ export function CustomerBillTab({
                       >
                         <CreditCard className="w-4 h-4" />
                         {m === 'RAZORPAY' ? 'Razorpay (Test)' : 'Cash at Table'}
-                      </button>
+                      </GlobalButton>
                     ))}
                   </div>
                 </div>
@@ -432,7 +434,7 @@ export function CustomerBillTab({
             Thank you for rating your experience!
           </div>
         ) : (
-          <form onSubmit={submitReview} className="space-y-4">
+          <form onSubmit={globalFormAction(submitReview)} className="space-y-4">
             <input
               type="text"
               value={revName}
@@ -451,7 +453,7 @@ export function CustomerBillTab({
                   <div className="text-xs font-semibold text-[#686B78] mb-1.5">{r.label}</div>
                   <div className="flex gap-1">
                     {[1, 2, 3, 4, 5].map((n) => (
-                      <button
+                      <GlobalButton unstyled
                         key={n}
                         type="button"
                         onClick={() => r.set(n)}
@@ -459,7 +461,7 @@ export function CustomerBillTab({
                         aria-label={`${r.label} ${n} stars`}
                       >
                         <Star className={`w-4 h-4 ${n <= r.val ? 'text-[#FC8019] fill-[#FC8019]' : 'text-[#D1D5DB]'}`} />
-                      </button>
+                      </GlobalButton>
                     ))}
                   </div>
                 </div>

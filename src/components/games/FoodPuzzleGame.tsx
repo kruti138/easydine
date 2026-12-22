@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Clock, Eye, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -138,15 +139,15 @@ export function FoodPuzzleGame({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">Food Photo Puzzle</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-4">Drag and drop or tap two tiles to swap and assemble the signature dish!</p>
 
         <div className="grid grid-cols-2 gap-2.5 mb-5">
           {PUZZLE_IMAGES.map((img, i) => (
-            <button
+            <GlobalButton unstyled
               key={img.label}
               onClick={() => setImageIdx(i)}
               className={`rounded-xl overflow-hidden border text-left transition-all ${
@@ -155,33 +156,33 @@ export function FoodPuzzleGame({
             >
               <img src={img.url} alt={img.label} referrerPolicy="no-referrer" className="w-full h-24 object-cover" />
               <div className="p-2 text-xs font-medium text-[#202124] truncate">{img.label}</div>
-            </button>
+            </GlobalButton>
           ))}
         </div>
 
         <div className="grid grid-cols-2 gap-2 mb-6">
-          <button
+          <GlobalButton unstyled
             onClick={() => setGridSize(3)}
             className={`py-2.5 rounded-xl text-sm font-semibold border ${
               gridSize === 3 ? 'bg-[#FC8019] text-white border-orange-400' : 'bg-[#F9FAFB] text-[#4B5563] border-[#E5E7EB]'
             }`}
           >
             3 × 3 Classic
-          </button>
-          <button
+          </GlobalButton>
+          <GlobalButton unstyled
             onClick={() => setGridSize(4)}
             className={`py-2.5 rounded-xl text-sm font-semibold border ${
               gridSize === 4 ? 'bg-[#FC8019] text-white border-orange-400' : 'bg-[#F9FAFB] text-[#4B5563] border-[#E5E7EB]'
             }`}
           >
             4 × 4 Master Chef
-          </button>
+          </GlobalButton>
         </div>
 
         {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
-        <button onClick={startPuzzle} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+        <GlobalButton unstyled onClick={startPuzzle} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Puzzle
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -207,12 +208,12 @@ export function FoodPuzzleGame({
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startPuzzle} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
+          <GlobalButton unstyled onClick={startPuzzle} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );
@@ -223,12 +224,12 @@ export function FoodPuzzleGame({
       <div className="flex items-center justify-between pb-3 mb-4 border-b border-[#E5E7EB]">
         <span className="text-sm font-semibold text-[#202124]">{activeImg.label}</span>
         <div className="flex items-center gap-3 text-xs font-mono">
-          <button
+          <GlobalButton unstyled
             onClick={() => setShowHint((h) => !h)}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F3F4F6] text-[#B45309]"
           >
             <Eye className="w-3.5 h-3.5" /> {showHint ? 'Hide' : 'Hint'}
-          </button>
+          </GlobalButton>
           <span className="text-[#4B5563]">Swaps: {moves}</span>
           <span className="flex items-center gap-1 text-[#16803C]">
             <Clock className="w-3.5 h-3.5" /> {timeLeft}s
@@ -254,7 +255,7 @@ export function FoodPuzzleGame({
           const isCorrectPos = tileVal === slotIdx;
 
           return (
-            <button
+            <GlobalButton unstyled
               key={slotIdx}
               draggable
               onDragStart={() => setSelectedSlot(slotIdx)}
@@ -276,7 +277,7 @@ export function FoodPuzzleGame({
               <span className="absolute bottom-1 right-1 bg-black/65 text-[10px] font-mono text-white px-1 rounded">
                 {tileVal + 1}
               </span>
-            </button>
+            </GlobalButton>
           );
         })}
       </div>

@@ -1,5 +1,58 @@
 @import "tailwindcss";
 
+.ed-button {
+  transition: scale 150ms ease, opacity 150ms ease, background-color 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.ed-button:enabled:active { scale: .98; opacity: .86; }
+.ed-button:focus-visible { outline: 2px solid var(--ed-orange); outline-offset: 2px; }
+.ed-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  flex: 0 0 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: edSpin .7s linear infinite;
+}
+.ed-button[data-ed-loading="true"] { position: relative; color: transparent !important; }
+.ed-button[data-ed-loading="true"] > * { visibility: hidden; }
+.ed-button[data-ed-loading="true"]::after {
+  content: attr(data-loading-label);
+  color: white;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #c45100;
+  border-radius: inherit;
+}
+.ed-button[data-ed-loading="true"]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid white;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: edSpin .7s linear infinite;
+}
+@keyframes edSpin { to { transform: rotate(360deg); } }
+.ed-notices { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: grid; gap: 8px; max-width: min(400px, calc(100vw - 32px)); }
+.ed-notice { display: flex; align-items: center; gap: 10px; border: 1px solid currentColor; border-radius: 14px; padding: 12px 14px; background: #eff6ff; color: #1d4ed8; box-shadow: var(--ed-shadow); font-size: 14px; }
+.ed-notice-success { background: #ecfdf5; color: #15803d; }
+.ed-notice-error { background: #fef2f2; color: #b42318; }
+.ed-notice-warning { background: #fffbeb; color: #92400e; }
+.ed-notice .ed-button { margin-left: auto; }
+.ed-confirm { margin: auto; width: min(420px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--ed-border); border-radius: 20px; background: var(--ed-surface); color: var(--ed-ink); }
+.ed-confirm::backdrop { background: #20212488; }
+.ed-confirm h2 { font-size: 18px; font-weight: 700; margin-bottom: 8px; }
+.ed-confirm p { margin-bottom: 20px; }
+
 @theme {
   --color-easydine-orange: #FC8019;
   --color-easydine-orange-dark: #C45100;

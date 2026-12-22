@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../../lib/async-action';
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Clock, HelpCircle, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -143,17 +145,17 @@ export function WordScrambleGame({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">Culinary Word Scramble</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-6">
           Unscramble popular dishes and spices (like <span className="font-mono text-[#FC8019]">ZAZIP → PIZZA</span>) before the timer runs out.
         </p>
         {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
-        <button onClick={startScramble} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+        <GlobalButton unstyled onClick={startScramble} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Word Scramble
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -177,12 +179,12 @@ export function WordScrambleGame({
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startScramble} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
+          <GlobalButton unstyled onClick={startScramble} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );
@@ -206,26 +208,26 @@ export function WordScrambleGame({
 
       <div className="flex flex-wrap justify-center gap-2 my-6">
         {w.scrambled.split('').map((ch, i) => (
-          <button
+          <GlobalButton unstyled
             key={i}
             type="button"
             onClick={() => setGuess((g) => g + ch)}
             className="w-11 h-12 rounded-xl bg-[#F9FAFB] border border-orange-500/40 text-[#C45100] font-mono text-xl font-bold hover:bg-orange-500/15"
           >
             {ch}
-          </button>
+          </GlobalButton>
         ))}
       </div>
 
       <div className="mb-4 text-center">
         {!showHint ? (
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setShowHint(true)}
             className="inline-flex items-center gap-1 text-xs text-[#B45309]"
           >
             <HelpCircle className="w-3.5 h-3.5" /> Show Culinary Clue (-10 pts)
-          </button>
+          </GlobalButton>
         ) : (
           <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
             {w.hint}
@@ -233,7 +235,7 @@ export function WordScrambleGame({
         )}
       </div>
 
-      <form onSubmit={submitGuess} className="space-y-3">
+      <form onSubmit={globalFormAction(submitGuess)} className="space-y-3">
         <input
           type="text"
           value={guess}
@@ -243,16 +245,16 @@ export function WordScrambleGame({
         />
         {feedback && <p className="text-xs text-center text-[#B45309]">{feedback}</p>}
         <div className="flex gap-2">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setGuess('')}
             className="px-4 py-3 rounded-xl bg-[#F3F4F6] text-[#4B5563] text-sm font-medium"
           >
             Clear
-          </button>
-          <button type="submit" className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled type="submit" className="flex-1 py-3 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
             Submit Word
-          </button>
+          </GlobalButton>
         </div>
       </form>
     </div>

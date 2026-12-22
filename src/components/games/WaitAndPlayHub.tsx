@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import {
   Award,
   Flame,
@@ -272,7 +273,7 @@ export function WaitAndPlayHub({
               aria-label="Player Display Name"
               className="w-36 px-3 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
             />
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={toggleSound}
               className="p-2.5 rounded-xl bg-white border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] cursor-pointer"
@@ -280,7 +281,7 @@ export function WaitAndPlayHub({
               aria-label={muted ? 'Unmute Sound FX' : 'Mute Sound FX'}
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[#FC8019]" />}
-            </button>
+            </GlobalButton>
           </div>
         </div>
 
@@ -325,7 +326,7 @@ export function WaitAndPlayHub({
         ].map((tab) => {
           const Icon = tab.icon;
           return (
-            <button
+            <GlobalButton unstyled
               key={tab.key}
               type="button"
               onClick={() => setSubTab(tab.key as any)}
@@ -334,7 +335,7 @@ export function WaitAndPlayHub({
               }`}
             >
               <Icon className="w-3.5 h-3.5" /> {tab.label}
-            </button>
+            </GlobalButton>
           );
         })}
       </div>
@@ -358,13 +359,13 @@ export function WaitAndPlayHub({
                 </h3>
                 <p className="text-xs text-[#686B78] mt-1 leading-relaxed">{g.description}</p>
               </div>
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setActiveGame(g.code)}
                 className="mt-4 w-full py-2.5 rounded-xl bg-[#FFF3E8] hover:bg-[#FC8019] border border-[#FC8019]/25 text-[#C45100] hover:text-[#202124] text-xs font-bold transition-colors cursor-pointer"
               >
                 Play {g.title}
-              </button>
+              </GlobalButton>
             </div>
           ))}
         </div>
@@ -388,14 +389,14 @@ export function WaitAndPlayHub({
                     <p className="text-xs text-[#686B78] mt-0.5">{r.description}</p>
                     <div className="text-[11px] font-mono font-bold text-[#C45100] mt-1.5">{r.points_cost} pts required</div>
                   </div>
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     disabled={hub.wallet.points < r.points_cost}
                     onClick={() => handleRedeem(r.id)}
                     className="px-3.5 py-2 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] disabled:opacity-40 text-white text-xs font-bold shrink-0 cursor-pointer"
                   >
                     Redeem
-                  </button>
+                  </GlobalButton>
                 </div>
               ))}
             </div>
@@ -422,13 +423,13 @@ export function WaitAndPlayHub({
                       <div className="text-[11px] text-[#686B78]">Min order ₹{c.min_order_amount}</div>
                     </div>
                     {!c.is_used && onApplyCoupon ? (
-                      <button
+                      <GlobalButton unstyled
                         type="button"
                         onClick={() => onApplyCoupon(c.code)}
                         className="px-3 py-1.5 rounded-lg bg-[#16803C] hover:bg-[#15803D] text-white text-xs font-bold cursor-pointer"
                       >
                         Apply
-                      </button>
+                      </GlobalButton>
                     ) : (
                       <span className="text-xs text-[#686B78]">{c.is_used ? 'Used' : 'Active'}</span>
                     )}
@@ -472,7 +473,7 @@ export function WaitAndPlayHub({
             <h3 className="text-base font-bold text-[#202124]">Table &amp; Restaurant Leaderboard</h3>
             <div className="flex gap-1 bg-[#F7F8FA] p-1 rounded-xl border border-[#E5E7EB]">
               {(['ALL', 'DAILY', 'WEEKLY', 'MONTHLY'] as const).map((p) => (
-                <button
+                <GlobalButton unstyled
                   key={p}
                   type="button"
                   onClick={() => setLbPeriod(p)}
@@ -481,7 +482,7 @@ export function WaitAndPlayHub({
                   }`}
                 >
                   {p}
-                </button>
+                </GlobalButton>
               ))}
             </div>
           </div>

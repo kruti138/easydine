@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { AlertTriangle, Check, CheckCircle2, ChefHat, Clock, LogOut, Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -245,7 +246,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => selectStation('')}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border ${
@@ -253,9 +254,9 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
             }`}
           >
             All Stations
-          </button>
+          </GlobalButton>
           {stations.map((st) => (
-            <button
+            <GlobalButton unstyled
               key={st.id}
               type="button"
               onClick={() => selectStation(st.id)}
@@ -264,12 +265,12 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
               }`}
             >
               {st.name}
-            </button>
+            </GlobalButton>
           ))}
         </div>
 
         <div className="flex items-center gap-2">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
@@ -277,7 +278,7 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
             aria-label="Personal Settings"
           >
             <Settings className="w-4 h-4" />
-          </button>
+          </GlobalButton>
           <EdButton variant="outline" size="sm" onClick={onNavigateHome}>
             Hub
           </EdButton>

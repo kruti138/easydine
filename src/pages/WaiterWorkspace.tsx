@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { Bell, CheckCircle2, HandPlatter, LogOut, Settings, Utensils } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -177,7 +178,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setSettingsOpen(true)}
             className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124]"
@@ -185,11 +186,11 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
             aria-label="Personal Settings"
           >
             <Settings className="w-4 h-4" />
-          </button>
+          </GlobalButton>
           <EdButton variant="outline" size="sm" onClick={onNavigateHome}>
             Hub
           </EdButton>
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={onLogout}
             className="p-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20]"
@@ -197,7 +198,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
             aria-label="Sign Out"
           >
             <LogOut className="w-4 h-4" />
-          </button>
+          </GlobalButton>
         </div>
       </header>
 
@@ -211,7 +212,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
           ].map((item) => {
             const active = tab === item.id;
             return (
-              <button
+              <GlobalButton unstyled
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id as any)}
@@ -225,7 +226,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
                 <div className={`text-xs font-semibold mt-0.5 ${active ? 'text-white/95' : 'text-[#686B78] ed-muted'}`}>
                   {item.label}
                 </div>
-              </button>
+              </GlobalButton>
             );
           })}
         </div>
@@ -375,7 +376,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {tableNotice.text && <div role={tableNotice.error ? 'alert' : 'status'}
               className={`col-span-full text-sm ${tableNotice.error ? 'text-red-600' : 'text-green-700'}`}>
-              {tableNotice.text} {tableNotice.error && <button className="underline" onClick={loadData}>Refresh</button>}
+              {tableNotice.text} {tableNotice.error && <GlobalButton unstyled className="underline" onClick={loadData}>Refresh</GlobalButton>}
             </div>}
             {tables.map((tbl) => (
               <EdCard key={tbl.id} className="p-4 space-y-2">
@@ -392,7 +393,7 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
                 {tbl.releaseReason && !['AVAILABLE','INACTIVE'].includes(tbl.status) ? (
                   <div className="text-xs ed-ink space-y-1">
                     <p>{tbl.releaseReason}</p>
-                    <button type="button" className="underline" onClick={loadData}>Refresh table status</button>
+                    <GlobalButton unstyled type="button" className="underline" onClick={loadData}>Refresh table status</GlobalButton>
                   </div>
                 ) : !['AVAILABLE', 'INACTIVE'].includes(tbl.status) && (
                   <EdButton variant="success" size="sm" disabled={busy.includes(tbl.id)} onClick={() => updateTableStatus(tbl)} className="w-full mt-2">

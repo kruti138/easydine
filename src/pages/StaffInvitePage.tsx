@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Lock, ShieldCheck, Store } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { BrandLogo } from '../components/ui/BrandLogo';
@@ -137,7 +139,7 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
           </div>
         )}
 
-        <form onSubmit={handleAccept} className="space-y-3.5">
+        <form onSubmit={globalFormAction(handleAccept)} className="space-y-3.5">
           <div>
             <label className="block text-xs font-semibold text-[#202124] mb-1">Invited Email</label>
             <input
@@ -176,14 +178,14 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
                 placeholder="Minimum 12 characters"
                 className={`${inputCls} pr-10`}
               />
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => setShowPw((v) => !v)}
                 aria-label={showPw ? 'Hide password' : 'Show password'}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
               >
                 {showPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
+              </GlobalButton>
             </div>
           </div>
           <div>

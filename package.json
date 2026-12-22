@@ -13,6 +13,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "check:buttons": "node scripts/button-architecture.mjs --check",
+    "inventory:buttons": "node scripts/button-architecture.mjs --inventory",
     "test": "vitest run",
     "db:migrate": "tsx server/db/migrateRunner.ts",
     "db:import-sqlite": "tsx server/db/importSqlite.ts",
@@ -70,6 +72,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.2",
+    "rolldown": "1.3.4",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
   },

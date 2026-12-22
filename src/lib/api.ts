@@ -8,6 +8,32 @@ let apiSessionGeneration = 0;
 let staffSessionGeneration = 0;
 let refreshRequest: { generation: number; promise: Promise<boolean> } | undefined;
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
+const pendingActionKeys = new Map<string, { key: string; created: number }>();
+
+function keyedCreate<T>(path: string, options: RequestInit): Promise<T> {
+  const identity = JSON.stringify([apiSessionGeneration, path, options.body]);
+  const now = Date.now();
+  for (const [id, entry] of pendingActionKeys) {
+    if (now - entry.created > 600_000) pendingActionKeys.delete(id);
+  }
+  let entry = pendingActionKeys.get(identity);
+  if (!entry) {
+    if (pendingActionKeys.size >= 100) pendingActionKeys.delete(pendingActionKeys.keys().next().value!);
+    entry = { key: crypto.randomUUID(), created: now };
+    pendingActionKeys.set(identity, entry);
+  }
+  const current = entry;
+  const headers = new Headers(options.headers);
+  headers.set('Idempotency-Key', current.key);
+  const release = () => { if (pendingActionKeys.get(identity) === current) pendingActionKeys.delete(identity); };
+  return performApiFetch<T>(path, { ...options, headers }).then(result => {
+    release();
+    return result;
+  }, error => {
+    if (error?.status >= 400 && error.status < 500) release();
+    throw error;
+  });
+}
 
 export function setAuthToken(token: string | null): void {
   staffSessionGeneration += 1;
@@ -123,6 +149,10 @@ export async function uploadManagedImage(kind: 'logo' | 'cover' | 'menu' | 'cate
 
 export function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
+  if (method === 'POST' && ['/api/owner/categories', '/api/owner/menu-items'].includes(path) &&
+      typeof options.body === 'string' && !new Headers(options.headers).has('Idempotency-Key')) {
+    return keyedCreate<T>(path, options);
+  }
   if (method !== 'GET' || options.signal || options.body || options.headers) {
     return performApiFetch<T>(path, options);
   }
@@ -162,6 +192,7 @@ async function performApiFetch<T>(path: string, options: RequestInit): Promise<T
   }
   if (
     res.status === 401 &&
+    (['GET', 'HEAD'].includes(method) || !/\b(?:pay|payments?|refunds?|checkout|settle|subscriptions?|bills?)\b/i.test(path.replaceAll('/', ' '))) &&
     token && authTokenMemory && generation === apiSessionGeneration &&
     !path.startsWith('/api/auth/refresh') &&
     !path.startsWith('/api/auth/login')

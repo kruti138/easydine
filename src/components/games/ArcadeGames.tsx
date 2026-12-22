@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Clock, Flame, Heart, Sparkles, Zap } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -177,17 +178,17 @@ function QuickTapChallenge({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">Quick Tap Challenge</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-6">
           30-second chef reflex sprint! Tap only the requested dish as fast as possible to boost your reaction score.
         </p>
         {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
-        <button onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+        <GlobalButton unstyled onClick={startGame} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start 30s Sprint
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -209,12 +210,12 @@ function QuickTapChallenge({
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
+          <GlobalButton unstyled onClick={startGame} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );
@@ -237,7 +238,7 @@ function QuickTapChallenge({
 
       <div className="relative h-72 bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl overflow-hidden">
         {tiles.map((tile) => (
-          <button
+          <GlobalButton unstyled
             key={tile.id}
             onClick={() => handleTapTile(tile.isTarget)}
             style={{ left: `${tile.x}%`, top: `${tile.y}%` }}
@@ -248,7 +249,7 @@ function QuickTapChallenge({
             }`}
           >
             {tile.label}
-          </button>
+          </GlobalButton>
         ))}
       </div>
     </div>
@@ -468,17 +469,17 @@ function CatchTheFoodCanvas({
       <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-xl mx-auto">
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-xl font-bold text-[#202124]">Catch the Food</h3>
-          <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+          <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
             Back
-          </button>
+          </GlobalButton>
         </div>
         <p className="text-sm text-[#686B78] mb-6">
           Slide your copper handi with touch, mouse, or arrow keys to catch delicious dishes and dodge spoiled hazards!
         </p>
         {error && <p className="text-sm text-[#D92D20] mb-3">{error}</p>}
-        <button onClick={startCatch} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
+        <GlobalButton unstyled onClick={startCatch} className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 text-white font-semibold">
           Start Arcade Game
-        </button>
+        </GlobalButton>
       </div>
     );
   }
@@ -499,12 +500,12 @@ function CatchTheFoodCanvas({
           </div>
         </div>
         <div className="flex gap-3">
-          <button onClick={startCatch} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
+          <GlobalButton unstyled onClick={startCatch} className="flex-1 py-3 rounded-xl bg-[#FC8019] text-white font-semibold">
             Play Again
-          </button>
-          <button onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onBack} className="flex-1 py-3 rounded-xl bg-[#F3F4F6] text-[#202124] font-semibold">
             Back to Arcade
-          </button>
+          </GlobalButton>
         </div>
       </div>
     );

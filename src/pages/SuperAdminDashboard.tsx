@@ -1,3 +1,5 @@
+import { notifyMessage as setToast } from '../lib/action-feedback';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { Building2, LogOut, Settings, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -20,7 +22,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
   const [tab, setTab] = useState<'RESTAURANTS' | 'PLANS' | 'USERS' | 'LOGS'>('RESTAURANTS');
   const [planPrices, setPlanPrices] = useState<Record<string, number>>({});
   const { guard, actionFailure } = useDashboardActions();
-  const [toast, setToast] = useState('');
+
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [loadingMore, setLoadingMore] = useState(false);
@@ -68,9 +70,9 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
     return (
       <div className="min-h-screen bg-[#F7F8FA] flex items-center justify-center text-[#686B78] text-sm">
         {pageError ? (
-          <button onClick={() => void loadRestaurants()} className="px-4 py-2 rounded-xl bg-white border border-[#E5E7EB] text-[#202124] font-semibold">
+          <GlobalButton unstyled onClick={() => void loadRestaurants()} className="px-4 py-2 rounded-xl bg-white border border-[#E5E7EB] text-[#202124] font-semibold">
             {pageError}
-          </button>
+          </GlobalButton>
         ) : (
           'Loading Nirvaan Tech Admin...'
         )}
@@ -98,25 +100,25 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          <GlobalButton unstyled
             onClick={() => setSettingsOpen(true)}
             className="ed-surface-subtle p-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] transition-colors cursor-pointer"
             title="Personal Settings"
           >
             <Settings className="w-4 h-4" />
-          </button>
-          <button onClick={onNavigateHome} className="ed-surface-subtle px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-semibold text-[#202124] hover:bg-[#F3F4F6] transition-colors cursor-pointer">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onNavigateHome} className="ed-surface-subtle px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-semibold text-[#202124] hover:bg-[#F3F4F6] transition-colors cursor-pointer">
             Hub
-          </button>
-          <button onClick={onLogout} className="px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#D92D20] hover:bg-[#FEE2E2] flex items-center gap-1 transition-colors cursor-pointer">
+          </GlobalButton>
+          <GlobalButton unstyled onClick={onLogout} className="px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#D92D20] hover:bg-[#FEE2E2] flex items-center gap-1 transition-colors cursor-pointer">
             <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
+          </GlobalButton>
         </div>
       </header>
 
       <main className="max-w-7xl mx-auto p-6 space-y-6">
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        {!actionFailure && toast && <div className="p-3 rounded-xl bg-[#ECFDF5] border border-[#BBF7D0] text-[#15803D] text-xs font-semibold">{toast}</div>}
+        
 
         <div className="grid sm:grid-cols-4 gap-4">
           <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-xs">
@@ -143,7 +145,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
 
         <div className="ed-surface flex gap-1.5 bg-white p-1.5 rounded-xl border border-[#E5E7EB] w-fit shadow-xs">
           {(['RESTAURANTS', 'PLANS', 'USERS', 'LOGS'] as const).map((t) => (
-            <button
+            <GlobalButton unstyled
               key={t}
               onClick={() => setTab(t)}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
@@ -151,7 +153,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
               }`}
             >
               {t}
-            </button>
+            </GlobalButton>
           ))}
         </div>
 
@@ -168,7 +170,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                     /r/{r.slug} · Plan: {r.plan_name} · Orders: {r.order_count} · GMV: ₹{Number(r.gmv).toFixed(0)}
                   </div>
                 </div>
-                <button
+                <GlobalButton unstyled
                   onClick={guard(async () => {
                     await apiFetch(`/api/admin/restaurants/${r.id}/status`, {
                       method: 'PATCH',
@@ -197,7 +199,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                   }`}
                 >
                   {r.is_active === 1 ? 'Active' : 'Suspended'}
-                </button>
+                </GlobalButton>
               </div>
             ))}
           </div>
@@ -206,7 +208,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
         {tab === 'RESTAURANTS' && (data.nextOffset !== null || pageError) && (
           <div className="flex items-center gap-3">
             {data.nextOffset !== null && (
-              <button
+              <GlobalButton unstyled
                 disabled={loadingMore}
                 onClick={guard(async () => {
                   setLoadingMore(true);
@@ -216,7 +218,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                 className="ed-surface px-3.5 py-2 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] hover:bg-[#F9FAFB] disabled:opacity-50 cursor-pointer"
               >
                 {loadingMore ? 'Loading…' : 'Load more restaurants'}
-              </button>
+              </GlobalButton>
             )}
             {pageError && <p role="alert" className="text-xs text-[#D92D20] font-medium">{pageError}</p>}
           </div>
@@ -238,7 +240,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                     onChange={(e) => setPlanPrices({ ...planPrices, [p.id]: Number(e.target.value) })}
                     className="w-28 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
                   />
-                  <button
+                  <GlobalButton unstyled
                     onClick={guard(async () => {
                       await apiFetch(`/api/admin/plans/${p.id}`, {
                         method: 'PATCH',
@@ -250,7 +252,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                     className="px-3.5 py-2 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white text-xs font-bold transition-colors cursor-pointer"
                   >
                     Save Price
-                  </button>
+                  </GlobalButton>
                 </div>
               </div>
             ))}

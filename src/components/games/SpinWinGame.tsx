@@ -1,3 +1,4 @@
+import { EdButton as GlobalButton } from '../ui/Primitives';
 import { Gift, RotateCw, Sparkles, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import { apiFetch } from '../../lib/api';
@@ -109,9 +110,9 @@ export function SpinWinGame({
           <h3 className="text-xl font-bold text-[#202124]">Spin &amp; Win Rewards</h3>
           <p className="text-xs text-[#686B78]">Server-verified prize wheel · {spinsLeft} spins left today</p>
         </div>
-        <button onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
+        <GlobalButton unstyled onClick={onBack} className="text-sm text-[#686B78] hover:text-[#202124] px-3 py-1.5 rounded-lg bg-[#F3F4F6]">
           Back
-        </button>
+        </GlobalButton>
       </div>
 
       <div className="relative flex flex-col items-center my-6">
@@ -160,14 +161,14 @@ export function SpinWinGame({
 
       {error && <p className="text-sm text-[#D92D20] text-center mb-4">{error}</p>}
 
-      <button
+      <GlobalButton unstyled
         onClick={handleSpin}
         disabled={spinning || spinsLeft <= 0}
         className="w-full py-3.5 rounded-xl bg-[#FC8019] hover:bg-orange-600 disabled:opacity-50 text-white font-semibold flex items-center justify-center gap-2 transition-colors"
       >
         <RotateCw className={`w-4 h-4 ${spinning ? 'animate-spin' : ''}`} />
         {spinning ? 'Spinning Wheel...' : spinsLeft > 0 ? `Spin Now (${spinsLeft} left)` : 'Daily Spin Limit Reached'}
-      </button>
+      </GlobalButton>
 
       {result && (
         <div className="mt-5 p-4 rounded-xl bg-[#F9FAFB] border border-orange-500/40 text-center">

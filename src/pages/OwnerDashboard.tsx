@@ -1,3 +1,7 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
+import { notifyMessage } from '../lib/action-feedback';
+import { confirmAction } from '../components/ui/ConfirmAction';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import { BrandLogo } from '../components/ui/BrandLogo';
@@ -124,12 +128,10 @@ export function OwnerDashboard({
   const [settingsForm, setSettingsForm] = useState<any>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const { guard, actionFailure } = useDashboardActions();
-  const [toast, setToast] = useState('');
   const [revealedPins, setRevealedPins] = useState<Record<string, string>>({});
 
   const notify = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 3500);
+    notifyMessage(msg);
   };
 
   const loadOverview = useCallback(async (populateSettings = false) => {
@@ -320,7 +322,7 @@ export function OwnerDashboard({
             {navItems.map((n) => {
               const Icon = n.icon;
               return (
-                <button
+                <GlobalButton unstyled
                   key={n.id}
                   onClick={() => setSection(n.id)}
                   className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition-colors ${
@@ -331,44 +333,44 @@ export function OwnerDashboard({
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{n.label}</span>
-                </button>
+                </GlobalButton>
               );
             })}
           </nav>
 
           <div className="pt-4 border-t border-[#E5E7EB] space-y-1.5">
             <div className="text-[11px] text-[#8A8D98] ed-muted px-2">Restaurant Tools</div>
-            <button
+            <GlobalButton unstyled
               onClick={onOpenSetupWizard}
               className="w-full px-3 py-2 rounded-lg text-xs text-[#4B5563] hover:bg-[#F3F4F6] text-left flex items-center gap-2"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#FC8019]" /> Restaurant Setup Wizard
-            </button>
-            <button
+            </GlobalButton>
+            <GlobalButton unstyled
               onClick={() => onOpenCustomerTable(overview.restaurant.slug, 'T01')}
               className="w-full px-3 py-2 rounded-lg text-xs text-[#4B5563] hover:bg-[#F3F4F6] text-left flex items-center gap-2"
             >
               <QrCode className="w-3.5 h-3.5 text-[#16803C]" /> Preview Customer Menu
-            </button>
+            </GlobalButton>
           </div>
         </div>
 
           <div className="pt-4 border-t border-[#E5E7EB] space-y-2">
           <div className="text-xs text-[#686B78] ed-muted truncate">{user.name} (OWNER)</div>
-          <button
+          <GlobalButton unstyled
             type="button"
             onClick={() => setPersonalSettingsOpen(true)}
             className="w-full py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center justify-center gap-1.5 hover:border-orange-500/40"
           >
             <UserCog className="w-3.5 h-3.5 text-[#FC8019]" /> Personal Settings
-          </button>
+          </GlobalButton>
           <div className="flex gap-2">
-            <button onClick={onNavigateHome} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#4B5563]">
+            <GlobalButton unstyled onClick={onNavigateHome} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#4B5563]">
               Home
-            </button>
-            <button onClick={onLogout} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#D92D20]">
+            </GlobalButton>
+            <GlobalButton unstyled onClick={onLogout} className="flex-1 py-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-xs text-[#D92D20]">
               Sign Out
-            </button>
+            </GlobalButton>
           </div>
         </div>
       </aside>
@@ -405,31 +407,26 @@ export function OwnerDashboard({
                 </option>
               ))}
             </select>
-            <button
+            <GlobalButton unstyled
               onClick={guard(downloadCsv)}
               className="px-3.5 py-2 rounded-xl ed-surface bg-white border border-[#E5E7EB] hover:border-[#D1D5DB] text-xs font-semibold text-[#202124] ed-ink flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" /> Export Orders CSV
-            </button>
-            <button
+            </GlobalButton>
+            <GlobalButton unstyled
               onClick={() => setPersonalSettingsOpen(true)}
               className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#4B5563]"
               title="Personal Settings"
             >
               <UserCog className="w-4 h-4" />
-            </button>
-            <button onClick={onLogout} className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#D92D20]">
+            </GlobalButton>
+            <GlobalButton unstyled aria-label="Log out" onClick={onLogout} className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#D92D20]">
               <LogOut className="w-4 h-4" />
-            </button>
+            </GlobalButton>
           </div>
         </header>
 
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        {!actionFailure && toast && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-[#15803D] text-xs">
-            {toast}
-          </div>
-        )}
 
         <main className="p-6 space-y-6">
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
@@ -485,9 +482,9 @@ export function OwnerDashboard({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-[#202124] ed-ink">Live Notifications &amp; Alerts</h3>
                     {!!overview.unreadCount && (
-                      <button className="text-xs text-[#C45100]" onClick={() => void refreshNotifications(0, { all: true })}>
+                      <GlobalButton unstyled className="text-xs text-[#C45100]" onClick={() => void refreshNotifications(0, { all: true })}>
                         Mark all as read ({overview.unreadCount})
-                      </button>
+                      </GlobalButton>
                     )}
                   </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
@@ -498,17 +495,17 @@ export function OwnerDashboard({
                         <div className="flex items-center justify-between gap-2 mt-1 text-[#8A8D98] ed-muted">
                           <time>{new Date(n.created_at).toLocaleString()}</time>
                           {!n.read_at && (
-                            <button className="text-[#C45100]" onClick={() => void refreshNotifications(0, { id: n.id })}>
+                            <GlobalButton unstyled className="text-[#C45100]" onClick={() => void refreshNotifications(0, { id: n.id })}>
                               Mark as read
-                            </button>
+                            </GlobalButton>
                           )}
                         </div>
                       </div>
                     ))}
                     {overview.hasMore && (
-                      <button className="px-3 py-2 text-xs text-[#C45100]" onClick={() => void refreshNotifications(overview.notifications.length)}>
+                      <GlobalButton unstyled className="px-3 py-2 text-xs text-[#C45100]" onClick={() => void refreshNotifications(overview.notifications.length)}>
                         Load more alerts
-                      </button>
+                      </GlobalButton>
                     )}
                   </div>
                 </div>
@@ -551,12 +548,12 @@ export function OwnerDashboard({
             <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink">All Restaurant Orders ({detailedOrders.length})</h3>
-                <button
+                <GlobalButton unstyled
                   onClick={guard(downloadCsv)}
                   className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" /> Export CSV
-                </button>
+                </GlobalButton>
               </div>
               <div className="space-y-3">
                 {detailedOrders.map((o: any) => (
@@ -592,7 +589,7 @@ export function OwnerDashboard({
           {section === 'TABLES' && tablesData && (
             <div className="space-y-6">
               <form
-                onSubmit={guard(async (e) => {
+                onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   if (!newTableNum.trim()) return;
                   const result = await apiFetch<{ table: { id: string; dining_pin: string } }>('/api/owner/tables', {
@@ -605,15 +602,17 @@ export function OwnerDashboard({
                   });
                   setRevealedPins((pins) => ({ ...pins, [result.table.id]: result.table.dining_pin }));
                   setNewTableNum('');
-                  notify(`Table added. Record its one-time dining PIN: ${result.table.dining_pin}`);
-                  reloadSection();
-                })}
+                  notify('Table added successfully.');
+                  await reloadSection();
+                }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 flex flex-wrap items-end gap-3"
               >
                 <div>
                   <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Table Number</label>
                   <input
                     type="text"
+                    required
+                    maxLength={40}
                     value={newTableNum}
                     onChange={(e) => setNewTableNum(e.target.value)}
                     placeholder="e.g. T11"
@@ -631,9 +630,9 @@ export function OwnerDashboard({
                     className="w-24 px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
                 </div>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold flex items-center gap-1">
+                <GlobalButton unstyled type="submit" className="px-4 py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold flex items-center gap-1">
                   <Plus className="w-3.5 h-3.5" /> Add Table
-                </button>
+                </GlobalButton>
               </form>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -677,7 +676,7 @@ export function OwnerDashboard({
                         <span className="text-[10px] text-[#8A8D98] ed-muted uppercase tracking-wider mr-1.5">Dining PIN</span>
                         <span className="font-mono font-bold text-[#16803C]">{revealedPins[tbl.id] || '••••'}</span>
                       </div>
-                      <button
+                      <GlobalButton unstyled
                         type="button"
                         onClick={guard(async () => {
                           const result = await apiFetch<{ table: { dining_pin: string } }>(
@@ -691,11 +690,11 @@ export function OwnerDashboard({
                         className="text-[11px] font-semibold text-[#FC8019] hover:text-[#C45100]"
                       >
                         Regenerate PIN
-                      </button>
+                      </GlobalButton>
                     </div>
 
                     {tbl.status !== 'AVAILABLE' && (
-                      <button type="button" className="text-xs text-[#C45100]" onClick={guard(async () => {
+                      <GlobalButton unstyled type="button" className="text-xs text-[#C45100]" onClick={guard(async () => {
                         try {
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'AVAILABLE' }) });
                           reloadSection();
@@ -704,16 +703,16 @@ export function OwnerDashboard({
                         }
                       })}>
                         {tbl.status === 'INACTIVE' ? 'Reactivate table' : 'Reset table'}
-                      </button>
+                      </GlobalButton>
                     )}
                     <div className="flex gap-2 pt-1">
-                      <button
+                      <GlobalButton unstyled
                         onClick={guard(() => openQrForTable(tbl.id))}
                         className="flex-1 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink flex items-center justify-center gap-1"
                       >
                         <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> QR Code
-                      </button>
-                      <button
+                      </GlobalButton>
+                      <GlobalButton unstyled
                         onClick={guard(async () => {
                           await apiFetch(`/api/owner/tables/${tbl.id}/regenerate-qr`, { method: 'POST' });
                           await openQrForTable(tbl.id);
@@ -721,15 +720,16 @@ export function OwnerDashboard({
                         className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold"
                       >
                         Rotate QR
-                      </button>
-                      <button
+                      </GlobalButton>
+                      <GlobalButton unstyled
                         onClick={() => onOpenCustomerTable(tablesData.restaurant.slug, tbl.table_number, tbl.qr_token)}
                         className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#C45100] text-xs font-semibold"
                       >
                         Open
-                      </button>
-                      <button
+                      </GlobalButton>
+                      <GlobalButton unstyled
                         onClick={guard(async () => {
+                          if (!await confirmAction({ title: 'Deactivate table?', description: 'This table will no longer be available for new visits.', confirmLabel: 'Deactivate' })) return;
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'DELETE' });
                           reloadSection();
                         })}
@@ -737,7 +737,7 @@ export function OwnerDashboard({
                         title="Deactivate Table"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </GlobalButton>
                     </div>
                   </div>
                 ))}
@@ -769,7 +769,7 @@ export function OwnerDashboard({
                         </option>
                       ))}
                     </select>
-                    <button
+                    <GlobalButton unstyled
                       type="button"
                       onClick={guard(async () => {
                         if (!newCategoryName.trim()) return;
@@ -784,7 +784,7 @@ export function OwnerDashboard({
                       className="px-3 py-1.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold"
                     >
                       + Category
-                    </button>
+                    </GlobalButton>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -811,7 +811,7 @@ export function OwnerDashboard({
                               </option>
                             ))}
                           </select>
-                          <button
+                          <GlobalButton unstyled
                             type="button"
                             onClick={guard(async () => {
                               if (!editingCat) return;
@@ -826,10 +826,10 @@ export function OwnerDashboard({
                             className="text-[#16803C] font-semibold"
                           >
                             Save
-                          </button>
-                          <button type="button" onClick={() => setEditingCat(null)} className="text-[#686B78] ed-muted">
+                          </GlobalButton>
+                          <GlobalButton unstyled type="button" onClick={() => setEditingCat(null)} className="text-[#686B78] ed-muted">
                             Cancel
-                          </button>
+                          </GlobalButton>
                         </>
                       ) : (
                         <>
@@ -837,7 +837,7 @@ export function OwnerDashboard({
                           <span className="text-[10px] text-[#16803C]">
                             {c.dietary_type === 'BOTH' || c.dietary_type === 'VEG' ? 'VEGETARIAN' : c.dietary_type || 'VEGETARIAN'}
                           </span>
-                          <button
+                          <GlobalButton unstyled
                             type="button"
                             onClick={() =>
                               setEditingCat({
@@ -853,10 +853,11 @@ export function OwnerDashboard({
                             title="Edit Category"
                           >
                             <Edit2 className="w-3 h-3" />
-                          </button>
-                          <button
+                          </GlobalButton>
+                          <GlobalButton unstyled
                             type="button"
                             onClick={guard(async () => {
+                              if (!await confirmAction({ title: 'Delete category?', description: 'Review the category and its menu items before deleting.', confirmLabel: 'Delete' })) return;
                               await apiFetch(`/api/owner/categories/${c.id}`, { method: 'DELETE' });
                               notify('Category deleted');
                               reloadSection();
@@ -865,7 +866,7 @@ export function OwnerDashboard({
                             title="Delete Category"
                           >
                             <X className="w-3 h-3" />
-                          </button>
+                          </GlobalButton>
                         </>
                       )}
                     </div>
@@ -874,7 +875,7 @@ export function OwnerDashboard({
               </div>
 
               <form
-                onSubmit={guard(async (e) => {
+                onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   if (!newItemForm.name) return;
                   const created = await apiFetch<{ item: { id: string } }>('/api/owner/menu-items', {
@@ -909,7 +910,7 @@ export function OwnerDashboard({
                   });
                   notify(imageFailed ? 'Item saved. Check its image and retry the upload from Edit.' : 'Menu item added — live on customer QR menu');
                   reloadSection();
-                })}
+                }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3"
               >
                 <div className="grid sm:grid-cols-6 gap-3 items-end">
@@ -951,7 +952,7 @@ export function OwnerDashboard({
                       {VEGETARIAN_DIETARY_TAGS.filter((tag) => newItemForm.isVeg ? tag.code !== 'NON_VEG' : tag.code === 'NON_VEG').map((tag) => {
                         const checked = newItemForm.dietaryTags.includes(tag.code);
                         return (
-                          <button
+                          <GlobalButton unstyled
                             key={tag.code}
                             type="button"
                             onClick={() => {
@@ -969,7 +970,7 @@ export function OwnerDashboard({
                             }`}
                           >
                             {tag.shortLabel}
-                          </button>
+                          </GlobalButton>
                         );
                       })}
                     </div>
@@ -985,9 +986,9 @@ export function OwnerDashboard({
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                  <GlobalButton unstyled type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                     + Add Dish
-                  </button>
+                  </GlobalButton>
                 </div>
 
                 <div className="grid sm:grid-cols-4 gap-3 items-center">
@@ -1091,7 +1092,7 @@ export function OwnerDashboard({
                           {item.price}
                         </td>
                         <td className="py-3 px-4">
-                          <button
+                          <GlobalButton unstyled
                             onClick={guard(async () => {
                               await apiFetch(`/api/owner/menu-items/${item.id}`, {
                                 method: 'PATCH',
@@ -1104,10 +1105,10 @@ export function OwnerDashboard({
                             }`}
                           >
                             {item.is_available === 1 ? 'Available' : 'Sold Out'}
-                          </button>
+                          </GlobalButton>
                         </td>
                         <td className="py-3 px-4 text-right space-x-2">
-                          <button
+                          <GlobalButton unstyled
                             type="button"
                             onClick={() =>
                               setEditingItem({
@@ -1128,9 +1129,10 @@ export function OwnerDashboard({
                             title="Edit Item"
                           >
                             <Edit2 className="w-4 h-4 inline" />
-                          </button>
-                          <button
+                          </GlobalButton>
+                          <GlobalButton unstyled
                             onClick={guard(async () => {
+                              if (!await confirmAction({ title: 'Delete menu item?', description: 'This item will be removed from the menu.', confirmLabel: 'Delete' })) return;
                               await apiFetch(`/api/owner/menu-items/${item.id}`, { method: 'DELETE' });
                               reloadSection();
                             })}
@@ -1138,7 +1140,7 @@ export function OwnerDashboard({
                             title="Delete Item"
                           >
                             <Trash2 className="w-4 h-4 inline" />
-                          </button>
+                          </GlobalButton>
                         </td>
                       </tr>
                     ))}
@@ -1151,14 +1153,14 @@ export function OwnerDashboard({
           {section === 'INVENTORY' && invData && (
             <div className="space-y-6">
               <form
-                onSubmit={guard(async (e) => {
+                onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   if (!newIngForm.name) return;
                   await apiFetch('/api/owner/ingredients', { method: 'POST', body: JSON.stringify(newIngForm) });
                   setNewIngForm({ ...newIngForm, name: '' });
                   notify('Ingredient added');
                   reloadSection();
-                })}
+                }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <div>
@@ -1198,9 +1200,9 @@ export function OwnerDashboard({
                     className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                   />
                 </div>
-                <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                <GlobalButton unstyled type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   + Add Stock Item
-                </button>
+                </GlobalButton>
               </form>
 
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -1222,7 +1224,7 @@ export function OwnerDashboard({
                         {Number(ing.stock_qty).toFixed(2)} {ing.unit}
                       </div>
                       <div className="flex gap-2">
-                        <button
+                        <GlobalButton unstyled
                           onClick={guard(async () => {
                             await apiFetch(`/api/owner/ingredients/${ing.id}/adjust`, {
                               method: 'POST',
@@ -1233,8 +1235,8 @@ export function OwnerDashboard({
                           className="flex-1 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-[#15803D] text-xs font-semibold"
                         >
                           +5 Restock
-                        </button>
-                        <button
+                        </GlobalButton>
+                        <GlobalButton unstyled
                           onClick={guard(async () => {
                             await apiFetch(`/api/owner/ingredients/${ing.id}/adjust`, {
                               method: 'POST',
@@ -1245,7 +1247,7 @@ export function OwnerDashboard({
                           className="px-3 py-1.5 rounded-lg bg-[#F3F4F6] text-[#4B5563] text-xs"
                         >
                           -1
-                        </button>
+                        </GlobalButton>
                       </div>
                     </div>
                   );
@@ -1316,13 +1318,13 @@ export function OwnerDashboard({
           {section === 'CRM' && crmData && (
             <div className="space-y-6">
               <form
-                onSubmit={guard(async (e) => {
+                onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   await apiFetch('/api/owner/coupons', { method: 'POST', body: JSON.stringify(newCouponForm) });
                   setNewCouponForm({ ...newCouponForm, code: '', title: '' });
                   notify('Promo coupon published');
                   reloadSection();
-                })}
+                }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
               >
                 <input
@@ -1354,9 +1356,9 @@ export function OwnerDashboard({
                   placeholder="Value"
                   className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                 />
-                <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                <GlobalButton unstyled type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   Create Coupon
-                </button>
+                </GlobalButton>
               </form>
 
               <div className="grid lg:grid-cols-2 gap-6">
@@ -1398,7 +1400,7 @@ export function OwnerDashboard({
                             placeholder="Write response..."
                             className="flex-1 px-2.5 py-1.5 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#202124] ed-ink"
                           />
-                          <button
+                          <GlobalButton unstyled
                             onClick={guard(async () => {
                               await apiFetch(`/api/owner/reviews/${rv.id}/reply`, {
                                 method: 'POST',
@@ -1409,7 +1411,7 @@ export function OwnerDashboard({
                             className="px-3 py-1.5 rounded-lg bg-[#FC8019] text-white font-semibold"
                           >
                             Reply
-                          </button>
+                          </GlobalButton>
                         </div>
                       )}
                     </div>
@@ -1433,7 +1435,7 @@ export function OwnerDashboard({
                           {g.base_points} pts · Limit {g.daily_limit}/day
                         </div>
                       </div>
-                      <button
+                      <GlobalButton unstyled
                         onClick={guard(async () => {
                           await apiFetch(`/api/owner/games/${g.id}`, {
                             method: 'PATCH',
@@ -1446,7 +1448,7 @@ export function OwnerDashboard({
                         }`}
                       >
                         {g.is_enabled === 1 ? 'Enabled' : 'Disabled'}
-                      </button>
+                      </GlobalButton>
                     </div>
                   ))}
                 </div>
@@ -1483,14 +1485,14 @@ export function OwnerDashboard({
                 <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
                   <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Loyalty Reward</h3>
                   <form
-                    onSubmit={guard(async (e) => {
+                    onSubmit={globalFormAction(guard(async (e) => {
                       e.preventDefault();
                       if (!newRewardForm.title) return;
                       await apiFetch('/api/owner/games/rewards', { method: 'POST', body: JSON.stringify(newRewardForm) });
                       setNewRewardForm({ ...newRewardForm, title: '' });
                       notify('Reward created');
                       reloadSection();
-                    })}
+                    }))}
                     className="grid grid-cols-2 gap-2"
                   >
                     <input
@@ -1507,21 +1509,21 @@ export function OwnerDashboard({
                       placeholder="Points Cost"
                       className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124] ed-ink"
                     />
-                    <button type="submit" className="py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                    <GlobalButton unstyled type="submit" className="py-2 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                       + Add Reward
-                    </button>
+                    </GlobalButton>
                   </form>
 
                   <h4 className="text-xs font-semibold text-[#686B78] ed-muted">Active Campaigns</h4>
                   <form
-                    onSubmit={guard(async (e) => {
+                    onSubmit={globalFormAction(guard(async (e) => {
                       e.preventDefault();
                       if (!newCampaignForm.title) return;
                       await apiFetch('/api/owner/games/campaigns', { method: 'POST', body: JSON.stringify(newCampaignForm) });
                       setNewCampaignForm({ title: '', targetGameCode: 'FOOD_TRIVIA', rewardText: '' });
                       notify('Campaign launched');
                       reloadSection();
-                    })}
+                    }))}
                     className="grid grid-cols-2 gap-2"
                   >
                     <input
@@ -1538,9 +1540,9 @@ export function OwnerDashboard({
                       placeholder="Reward Badge (e.g. Free Dessert)"
                       className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     />
-                    <button type="submit" className="py-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] ed-ink text-xs font-bold">
+                    <GlobalButton unstyled type="submit" className="py-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#202124] ed-ink text-xs font-bold">
                       Launch Campaign
-                    </button>
+                    </GlobalButton>
                   </form>
                 </div>
               </div>
@@ -1549,7 +1551,7 @@ export function OwnerDashboard({
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink">Add Quiz / Trivia Question ({gamesData.questions.length} in bank)</h3>
                 <form
-                  onSubmit={guard(async (e) => {
+                  onSubmit={globalFormAction(guard(async (e) => {
                     e.preventDefault();
                     await apiFetch('/api/owner/games/questions', {
                       method: 'POST',
@@ -1565,7 +1567,7 @@ export function OwnerDashboard({
                     setNewQuestionForm({ ...newQuestionForm, prompt: '', opt0: '', opt1: '', opt2: '', opt3: '', explanation: '' });
                     notify('Question added to Wait & Play bank');
                     reloadSection();
-                  })}
+                  }))}
                   className="grid sm:grid-cols-2 gap-2.5"
                 >
                   <select
@@ -1619,9 +1621,9 @@ export function OwnerDashboard({
                     placeholder="Option D"
                     className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                   />
-                  <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                  <GlobalButton unstyled type="submit" className="sm:col-span-2 py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                     Add Question to Bank
-                  </button>
+                  </GlobalButton>
                 </form>
               </div>
             </div>
@@ -1630,23 +1632,23 @@ export function OwnerDashboard({
           {section === 'SETTINGS' && subData && (
             <div className="grid lg:grid-cols-2 gap-6">
               <form
-                onSubmit={guard(async (e) => {
+                onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   await apiFetch('/api/owner/settings', { method: 'PUT', body: JSON.stringify(settingsForm) });
                   notify('Restaurant branding & tax settings saved');
                   reloadSection();
-                })}
+                }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-[#202124] ed-ink">Restaurant Profile &amp; Taxes</h3>
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     onClick={onOpenSetupWizard}
                     className="px-3 py-1.5 rounded-lg bg-orange-500/15 border border-orange-500/40 text-[#C45100] text-xs font-semibold flex items-center gap-1"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Full 8-Step Setup Wizard
-                  </button>
+                  </GlobalButton>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
@@ -1703,9 +1705,9 @@ export function OwnerDashboard({
                     onChange={(event) => setSettingsForm({ ...settingsForm, receiptEmailEnabled: event.target.checked })} />
                   Allow guests to request paid receipts by email
                 </label>
-                <button type="submit" className="w-full py-3 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+                <GlobalButton unstyled type="submit" className="w-full py-3 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
                   Save Restaurant Settings
-                </button>
+                </GlobalButton>
               </form>
 
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
@@ -1729,7 +1731,7 @@ export function OwnerDashboard({
                         </div>
                         <p className="text-xs text-[#686B78] ed-muted mt-1">{p.description}</p>
                         {!isCurrent && (
-                          <button
+                          <GlobalButton unstyled
                             disabled
                             title="Subscription checkout is inactive pending Task 5 review"
                             onClick={guard(async () => {
@@ -1777,7 +1779,7 @@ export function OwnerDashboard({
                             className="mt-3 px-3.5 py-1.5 rounded-lg bg-[#E5E7EB] text-[#686B78] ed-muted text-xs font-semibold cursor-not-allowed"
                           >
                             Switch to {p.name}
-                          </button>
+                          </GlobalButton>
                         )}
                       </div>
                     );
@@ -1797,9 +1799,9 @@ export function OwnerDashboard({
               <h3 className="text-base font-bold text-[#202124] ed-ink">
                 {qrModal.restaurantName} · Table {qrModal.tableNumber}
               </h3>
-              <button onClick={() => setQrModal(null)} className="text-[#686B78] ed-muted">
+            <GlobalButton unstyled aria-label="Close QR dialog" onClick={() => setQrModal(null)} className="text-[#686B78] ed-muted">
                 <X className="w-4 h-4" />
-              </button>
+              </GlobalButton>
             </div>
             <img src={qrModal.pngDataUrl} alt={`QR Table ${qrModal.tableNumber}`} className="w-56 h-56 mx-auto rounded-xl bg-white p-2" />
             <p className="text-[11px] font-mono text-[#686B78] ed-muted break-all">{qrModal.targetUrl}</p>
@@ -1811,12 +1813,12 @@ export function OwnerDashboard({
               >
                 Download PNG
               </a>
-              <button
+              <GlobalButton unstyled
                 onClick={() => window.print()}
                 className="flex-1 py-2.5 rounded-xl bg-[#F3F4F6] text-[#202124] ed-ink text-xs font-bold"
               >
                 Print QR
-              </button>
+              </GlobalButton>
             </div>
           </div>
         </div>
@@ -1825,7 +1827,7 @@ export function OwnerDashboard({
       {editingItem && menuData && (
         <div role="dialog" aria-modal="true" aria-label="Edit Menu Item" className="fixed inset-0 z-50 bg-[#202124]/55 backdrop-blur-xs flex items-center justify-center p-4">
           <form
-            onSubmit={guard(async (e) => {
+            onSubmit={globalFormAction(guard(async (e) => {
               e.preventDefault();
               await apiFetch(`/api/owner/menu-items/${editingItem.id}`, {
                 method: 'PATCH',
@@ -1834,14 +1836,14 @@ export function OwnerDashboard({
               setEditingItem(null);
               notify('Menu item updated');
               reloadSection();
-            })}
+            }))}
             className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-6 max-w-md w-full space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[#202124] ed-ink">Edit Menu Item</h3>
-              <button type="button" onClick={() => setEditingItem(null)} className="text-[#686B78] ed-muted hover:text-[#202124]">
+            <GlobalButton unstyled aria-label="Close item editor" type="button" onClick={() => setEditingItem(null)} className="text-[#686B78] ed-muted hover:text-[#202124]">
                 <X className="w-4 h-4" />
-              </button>
+              </GlobalButton>
             </div>
             <div>
               <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dish Name</label>
@@ -1881,7 +1883,7 @@ export function OwnerDashboard({
                     const currentTags: string[] = Array.isArray(editingItem.dietaryTags) ? editingItem.dietaryTags : ['VEGETARIAN'];
                     const checked = currentTags.includes(tag.code);
                     return (
-                      <button
+                      <GlobalButton unstyled
                         key={tag.code}
                         type="button"
                         onClick={() => {
@@ -1893,7 +1895,7 @@ export function OwnerDashboard({
                         }`}
                       >
                         {tag.shortLabel}
-                      </button>
+                      </GlobalButton>
                     );
                   })}
                 </div>
@@ -1965,9 +1967,9 @@ export function OwnerDashboard({
               />
               Available on Menu
             </label>
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
+            <GlobalButton unstyled type="submit" className="w-full py-2.5 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
               Save Item Changes
-            </button>
+            </GlobalButton>
           </form>
         </div>
       )}

@@ -1,3 +1,5 @@
+import { formAction as globalFormAction } from '../lib/async-action';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import {
   ArrowRight,
   BarChart3,
@@ -602,7 +604,7 @@ export function LandingHub({
                   <span className="sm:hidden">Workspace</span>
                   <ArrowRight className="w-4 h-4" />
                 </EdButton>
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={onLogout}
                   className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#D92D20] hover:bg-[#FEF2F2] min-h-[36px] min-w-[36px] flex items-center justify-center"
@@ -610,7 +612,7 @@ export function LandingHub({
                   aria-label="Sign Out"
                 >
                   <LogOut className="w-4 h-4" />
-                </button>
+                </GlobalButton>
               </>
             ) : (
               <>
@@ -651,7 +653,7 @@ export function LandingHub({
               </>
             )}
 
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
               className="lg:hidden p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#202124] min-h-[38px] min-w-[38px] flex items-center justify-center"
@@ -659,7 +661,7 @@ export function LandingHub({
               aria-expanded={mobileMenuOpen}
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-            </button>
+            </GlobalButton>
           </div>
         </div>
 
@@ -835,13 +837,13 @@ export function LandingHub({
                   </p>
                 </div>
                 {cuisineFilter !== 'ALL' && (
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     onClick={() => setCuisineFilter('ALL')}
                     className="text-xs font-semibold text-[#C45100] hover:underline shrink-0"
                   >
                     Show all cuisines
-                  </button>
+                  </GlobalButton>
                 )}
               </div>
 
@@ -849,7 +851,7 @@ export function LandingHub({
                 {supportedCuisineCards.map((c) => {
                   const selected = cuisineFilter.toLowerCase() === c.name.toLowerCase();
                   return (
-                    <button
+                    <GlobalButton unstyled
                       key={c.name}
                       type="button"
                       onClick={() => {
@@ -873,7 +875,7 @@ export function LandingHub({
                         <div className={`text-xs font-bold ${selected ? 'text-[#C45100]' : 'text-[#202124]'}`}>{c.name}</div>
                         <div className="text-[10px] text-[#686B78]">{c.subtitle}</div>
                       </div>
-                    </button>
+                    </GlobalButton>
                   );
                 })}
               </div>
@@ -1210,7 +1212,7 @@ export function LandingHub({
                 <p className="text-xs text-[#15803D]/90">
                   Thank you for reaching out! Your message has been sent successfully. Our team will get back to you soon.
                 </p>
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={() => {
                     setContactState('idle');
@@ -1219,11 +1221,11 @@ export function LandingHub({
                   className="text-xs font-semibold underline underline-offset-4 text-[#202124]"
                 >
                   Send another message
-                </button>
+                </GlobalButton>
               </div>
             ) : (
               <form
-                onSubmit={sendContact}
+                onSubmit={globalFormAction(sendContact)}
                 className="space-y-3"
               >
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -1439,7 +1441,7 @@ export function LandingHub({
               </div>
             )}
 
-            <form onSubmit={handleVerifyTableSubmit} className="space-y-3.5">
+            <form onSubmit={globalFormAction(handleVerifyTableSubmit)} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Select or Enter Table Number</label>
                 {verifyTables.length > 0 ? (
@@ -1524,7 +1526,7 @@ export function LandingHub({
               </EdButton>
             </div>
           ) : mfaFlow ? (
-            <form onSubmit={submitMfa} className="space-y-3.5">
+            <form onSubmit={globalFormAction(submitMfa)} className="space-y-3.5">
               <div className="text-sm font-bold text-[#202124]">
                 {mfaFlow.setup ? 'Set up authenticator two-factor authentication' : 'Enter your authenticator code'}
               </div>
@@ -1558,7 +1560,7 @@ export function LandingHub({
               <EdButton type="submit" className="w-full">Verify and Continue</EdButton>
             </form>
           ) : passwordRecoveryMode ? (
-            <form onSubmit={handlePasswordRecovery} className="space-y-3.5">
+            <form onSubmit={globalFormAction(handlePasswordRecovery)} className="space-y-3.5">
               <div className="text-sm font-bold text-[#202124]">
                 {passwordRecoveryMode === 'request' ? 'Reset your password' : 'Choose a new password'}
               </div>
@@ -1600,7 +1602,7 @@ export function LandingHub({
               <EdButton type="submit" disabled={recoveryLoading || Boolean(recoveryNotice)} className="w-full">
                 {recoveryLoading ? 'Please wait...' : recoveryNotice ? 'Request received' : passwordRecoveryMode === 'request' ? 'Send recovery email' : 'Update password'}
               </EdButton>
-              <button
+              <GlobalButton unstyled
                 type="button"
                 onClick={() => {
                   setPasswordRecoveryMode(null);
@@ -1610,10 +1612,10 @@ export function LandingHub({
                 className="w-full text-xs font-semibold text-[#686B78] hover:text-[#202124]"
               >
                 Back to sign in
-              </button>
+              </GlobalButton>
             </form>
           ) : (
-            <form onSubmit={performLogin} className="space-y-3.5">
+            <form onSubmit={globalFormAction(performLogin)} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Email Address</label>
                 <input
@@ -1628,7 +1630,7 @@ export function LandingHub({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-[#202124]">Password</label>
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     onClick={() => {
                       setPasswordRecoveryMode('request');
@@ -1638,7 +1640,7 @@ export function LandingHub({
                     className="text-xs font-semibold text-[#C45100] hover:underline min-h-[32px] inline-flex items-center"
                   >
                     Forgot password?
-                  </button>
+                  </GlobalButton>
                 </div>
                 <div className="relative">
                   <input
@@ -1649,14 +1651,14 @@ export function LandingHub({
                     placeholder="••••••••"
                     className={`${inputCls} pr-10`}
                   />
-                  <button
+                  <GlobalButton unstyled
                     type="button"
                     onClick={() => setShowLoginPw((v) => !v)}
                     aria-label={showLoginPw ? 'Hide password' : 'Show password'}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
                   >
                     {showLoginPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  </GlobalButton>
                 </div>
               </div>
               <EdButton type="submit" disabled={loginLoading} className="w-full" size="lg">
@@ -1668,7 +1670,7 @@ export function LandingHub({
 
           {!mfaFlow && !mfaResult && !passwordRecoveryMode && (
             <>
-              <form onSubmit={handleInviteSubmit} className="pt-4 border-t border-[#E5E7EB] space-y-2">
+              <form onSubmit={globalFormAction(handleInviteSubmit)} className="pt-4 border-t border-[#E5E7EB] space-y-2">
                 <div className="text-[11px] font-semibold text-[#686B78]">Received a Staff Invitation?</div>
                 <div className="flex gap-2">
                   <input
@@ -1686,13 +1688,13 @@ export function LandingHub({
 
               <div className="text-center text-xs text-[#686B78]">
                 Own a restaurant?{' '}
-                <button
+                <GlobalButton unstyled
                   type="button"
                   onClick={() => setAuthModal('REGISTER')}
                   className="text-[#C45100] font-bold hover:underline min-h-[32px] inline-flex items-center"
                 >
                   Register your restaurant
-                </button>
+                </GlobalButton>
               </div>
             </>
           )}
@@ -1720,7 +1722,7 @@ export function LandingHub({
           )}
 
           {regNotice && (
-            <button type="button" disabled={regLoading || resendWait > 0}
+            <GlobalButton unstyled type="button" disabled={regLoading || resendWait > 0}
               className="text-xs font-bold text-[#C45100] disabled:opacity-60"
               onClick={async () => {
                 setRegLoading(true);
@@ -1739,9 +1741,9 @@ export function LandingHub({
                 }
               }}>
               {resendWait ? `Resend verification in ${resendWait}s` : 'Resend verification email'}
-            </button>
+            </GlobalButton>
           )}
-          <form onSubmit={handleRegister} onChange={() => { setRegError(''); setRegNotice(''); }} className="space-y-3.5">
+          <form onSubmit={globalFormAction(handleRegister)} onChange={() => { setRegError(''); setRegNotice(''); }} className="space-y-3.5">
             <fieldset disabled={regLoading} className="space-y-3.5">
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
@@ -1847,14 +1849,14 @@ export function LandingHub({
                       placeholder="Create strong password"
                       className={`${inputCls} pr-10`}
                     />
-                    <button
+                    <GlobalButton unstyled
                       type="button"
                       onClick={() => setShowRegPw((v) => !v)}
                       aria-label={showRegPw ? 'Hide password' : 'Show password'}
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[#686B78] hover:text-[#202124]"
                     >
                       {showRegPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
+                    </GlobalButton>
                   </div>
                 </div>
               </div>
@@ -1904,13 +1906,13 @@ export function LandingHub({
 
           <div className="text-center text-xs text-[#686B78]">
             Already have an EasyDine account?{' '}
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={() => setAuthModal('LOGIN')}
               className="text-[#C45100] font-bold hover:underline"
             >
               Sign in
-            </button>
+            </GlobalButton>
           </div>
         </div>
       </EdDialog>

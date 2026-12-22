@@ -1,3 +1,5 @@
+import { notifyMessage as setToast } from '../lib/action-feedback';
+import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import {
@@ -43,11 +45,10 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
   const [invData, setInvData] = useState<any>(null);
   const [staffData, setStaffData] = useState<any[]>([]);
   const { guard, actionFailure } = useDashboardActions();
-  const [toast, setToast] = useState('');
+
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
   };
 
   const loadOverview = useCallback(() => apiFetch('/api/owner/overview?view=manager').then(setOverview), []);
@@ -171,7 +172,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
               const Icon = n.icon;
               const active = section === n.id;
               return (
-                <button
+                <GlobalButton unstyled
                   key={n.id}
                   type="button"
                   onClick={() => setSection(n.id)}
@@ -181,7 +182,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span>{n.label}</span>
-                </button>
+                </GlobalButton>
               );
             })}
           </nav>
@@ -231,7 +232,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                 <option key={n.id} value={n.id}>{n.label}</option>
               ))}
             </select>
-            <button
+            <GlobalButton unstyled
               type="button"
               onClick={() => setSettingsOpen(true)}
               className="md:hidden p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78]"
@@ -239,24 +240,20 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
               aria-label="Personal Settings"
             >
               <Settings className="w-4 h-4" />
-            </button>
-            <button
+            </GlobalButton>
+            <GlobalButton unstyled
               type="button"
               onClick={onLogout}
               className="md:hidden p-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20]"
               aria-label="Sign Out"
             >
               <LogOut className="w-4 h-4" />
-            </button>
+            </GlobalButton>
           </div>
         </header>
 
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        {!actionFailure && toast && (
-          <div role="status" className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-xs font-semibold">
-            {toast}
-          </div>
-        )}
+        
 
         <main className="p-4 sm:p-6 space-y-6">
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
