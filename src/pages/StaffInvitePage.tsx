@@ -106,7 +106,7 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
     <div className="min-h-screen bg-[#FFF9F3] text-[#202124] flex items-center justify-center p-4">
       <EdCard className="w-full max-w-md p-6 sm:p-7 space-y-6 shadow-[0_14px_40px_rgba(32,33,36,0.08)]">
         <div className="flex items-center justify-between gap-2">
-          <BrandLogo size="sm" subtitle="Staff Onboarding" showPureVeg={false} />
+          <BrandLogo size="sm" subtitle="Staff Onboarding" showTagline={false} />
           <EdBadge tone="green">
             <ShieldCheck className="w-3.5 h-3.5" /> Verified Invite
           </EdBadge>

@@ -7,9 +7,8 @@ import { createApp } from '../server.ts';
 import { closeDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
 import { runWithDatabaseTenantContext, setDatabaseUserId } from '../server/db/tenant-context.ts';
-import { generateTotpCode } from '../server/lib/secure-tokens.ts';
-import { getTestEmailOutbox } from '../server/services/email.ts';
 import { initSocketIO } from '../server/services/socket.ts';
+import { advanceFixtureSendWindow, disableOwnerOtpFixtures, enableOwnerOtpFixtures, verifyFixtureOtp } from './support/owner-otp-fixtures.ts';
 
 let app: ReturnType<typeof createApp>;
 let socketHttpServer: HttpServer;
@@ -59,6 +58,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     process.env.TABLE_PIN_PEPPER = crypto.randomBytes(32).toString('base64');
     process.env.TOTP_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
     process.env.APP_URL = 'http://localhost:3000';
+    enableOwnerOtpFixtures();
 
     const connectionString = directTestConnectionString(configuredTestDatabaseUrl);
     const adminPool = new pg.Pool({ connectionString });
@@ -86,6 +86,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
   }, 120_000);
 
   afterAll(async () => {
+    disableOwnerOtpFixtures();
     if (socketServer) {
       await new Promise<void>((resolve) => socketServer.close(() => resolve()));
     }
@@ -103,8 +104,19 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     else delete process.env.DATABASE_URL;
   });
 
-  it('executes full end-to-end operating day lifecycle for a newly registered pure-veg restaurant', async () => {
-    const slug = `green-lotus-${Date.now()}`;
+  let slug: string;
+  let ownerToken: string;
+  let itemId: string;
+  let ingredientId: string;
+  let tableId: string;
+  let tableRow: { qr_token: string };
+  const staffTokens: Record<string, string> = {};
+  let qrEntry: any;
+  let sessionId: string;
+  let orderId: string;
+
+  it('registers and configures a pure-veg restaurant and its inventory', async () => {
+    slug = `green-lotus-${Date.now()}`;
     const ownerEmail = `owner@${slug}.in`;
     const ownerPass = 'LotusOwner@12345';
 
@@ -116,28 +128,20 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
       email: ownerEmail,
       phone: '+91 98765 43210',
       password: ownerPass,
+      confirmPassword: ownerPass,
+      consent: true,
       restaurantType: 'PURE_VEG',
       vegetarianConfirmed: true,
-      planCode: 'STARTER',
+      planCode: 'PROFESSIONAL',
     }).expect(202);
-    expect(regRes.body.verificationRequired).toBe(true);
-
-    // 2. Verify email from test outbox & complete MFA enrollment
-    const outbox = getTestEmailOutbox();
-    const verifyMail = [...outbox].reverse().find((m) => m.to === ownerEmail && m.text.includes('verify-email?token='));
-    expect(verifyMail).toBeTruthy();
-    const verifyToken = new URL(verifyMail!.text.match(/https?:\/\/[^\s]+/)![0]).searchParams.get('token')!;
-    await request(app).post('/api/auth/email/verify').send({ token: verifyToken }).expect(200);
-
+    expect(regRes.body.emailOtpRequired).toBe(true);
+    const confirmRes = await verifyFixtureOtp(app, regRes.body.challengeToken, ownerEmail, 'REGISTER');
+    await advanceFixtureSendWindow(db);
     const loginInit = await request(app).post('/api/auth/login').send({ email: ownerEmail, password: ownerPass }).expect(200);
-    expect(loginInit.body.mfaSetupRequired).toBe(true);
-    const setupRes = await request(app).post('/api/auth/mfa/setup').send({ challengeToken: loginInit.body.challengeToken }).expect(200);
-    const mfaCode = generateTotpCode(setupRes.body.secret);
-    const confirmRes = await request(app).post('/api/auth/mfa/confirm').send({
-      challengeToken: loginInit.body.challengeToken,
-      code: mfaCode,
-    }).expect(200);
-    const ownerToken = confirmRes.body.token as string;
+    expect(loginInit.body.token).toBeUndefined();
+    expect(loginInit.body.emailOtpRequired).toBe(true);
+    await verifyFixtureOtp(app, loginInit.body.challengeToken, ownerEmail, 'LOGIN');
+    ownerToken = confirmRes.body.token as string;
     expect(ownerToken).toBeTruthy();
 
     // 3. Complete onboarding, GST settings, and operating hours
@@ -173,7 +177,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
       variants: [{ name: 'Regular', priceDelta: 0 }, { name: 'Family', priceDelta: 100 }],
       addons: [{ name: 'Extra Puri', price: 40 }],
     }).expect(201);
-    const itemId = itemRes.body.item.id as string;
+    itemId = itemRes.body.item.id as string;
 
     const ingRes = await request(app).post('/api/owner/ingredients').set('Authorization', `Bearer ${ownerToken}`).send({
       name: 'Surti Papdi',
@@ -182,7 +186,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
       minThreshold: 100,
       costPerUnit: 0.5,
     }).expect(201);
-    const ingredientId = ingRes.body.ingredient.id as string;
+    ingredientId = ingRes.body.ingredient.id as string;
     await db.prepare('INSERT INTO recipes (id, restaurant_id, menu_item_id, ingredient_id, qty_required) VALUES (?, ?, ?, ?, ?)')
       .run(`rec_${crypto.randomBytes(5).toString('hex')}`, confirmRes.body.restaurant.id, itemId, ingredientId, 200);
 
@@ -192,10 +196,12 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
       label: 'Window Booth',
       capacity: 4,
     }).expect(201);
-    const tableId = tableRes.body.table.id as string;
+    tableId = tableRes.body.table.id as string;
+    tableRow = await db.prepare('SELECT qr_token FROM tables WHERE id = ?').get(tableId) as { qr_token: string };
+  }, 60000);
 
+  it('runs staff, QR ordering, kitchen and waiter workflows', async () => {
     // 6. Invite and accept kitchen, waiter, cashier staff
-    const staffTokens: Record<string, string> = {};
     for (const role of ['KITCHEN_STAFF', 'WAITER', 'CASHIER'] as const) {
       const staffEmail = `${role.toLowerCase()}@${slug}.in`;
       const invRes = await request(app).post('/api/owner/staff/invite').set('Authorization', `Bearer ${ownerToken}`).send({
@@ -212,18 +218,17 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     }
 
     // 7. Customer opens QR, places customized order (200 + 100 variant + 40 addon = 340)
-    const tableRow = await db.prepare('SELECT qr_token FROM tables WHERE id = ?').get(tableId) as { qr_token: string };
-    const qrEntry = await request(app)
+    qrEntry = await request(app)
       .get(`/api/public/r/${slug}/table/G01?qr=${encodeURIComponent(tableRow.qr_token)}`)
       .expect(200);
-    const sessionId = qrEntry.body.tableSession.id as string;
+    sessionId = qrEntry.body.tableSession.id as string;
 
     const orderRes = await asCustomer(request(app).post(`/api/public/r/${slug}/orders`), qrEntry).send({
       tableSessionId: sessionId,
       idempotencyKey: 't10-life-order-1',
       items: [{ menuItemId: itemId, quantity: 1, variantName: 'Family', addonNames: ['Extra Puri'] }],
     }).expect(201);
-    const orderId = orderRes.body.order.id as string;
+    orderId = orderRes.body.order.id as string;
     expect(orderRes.body.order.subtotal).toBe(340);
     expect(orderRes.body.order.tax_amount).toBe(17); // 5% GST of 340
     expect(orderRes.body.order.total_amount).toBe(357);
@@ -242,7 +247,9 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
     await request(app).post(`/api/waiter/requests/${reqId}/accept`).set('Authorization', `Bearer ${staffTokens.WAITER}`).expect(200);
     await request(app).post(`/api/waiter/requests/${reqId}/complete`).set('Authorization', `Bearer ${staffTokens.WAITER}`).expect(200);
     await request(app).post(`/api/waiter/orders/${orderId}/serve`).set('Authorization', `Bearer ${staffTokens.WAITER}`).expect(200);
+  }, 60000);
 
+  it('settles billing, verifies inventory and reports, and closes the restaurant', async () => {
     // 10. Customer requests bill -> verify GST & totals -> cashier collects cash payment
     const billRes = await asCustomer(request(app).post(`/api/public/r/${slug}/bill/request`), qrEntry).send({
       tableSessionId: sessionId,

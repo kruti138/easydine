@@ -5,12 +5,15 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { createServer as createViteServer } from 'vite';
 import {
   assertRestrictedApplicationRole,
   closeDatabase,
   createDatabase,
+  getDb,
   getDatabaseQueryCount,
+  getDatabasePoolState,
   getMigrationDatabaseUrl,
   initDatabase,
   runMigrations,
@@ -24,6 +27,7 @@ import gamesRoutes from './server/routes/games.routes.ts';
 import kitchenRoutes from './server/routes/kitchen.routes.ts';
 import ownerRoutes from './server/routes/owner.routes.ts';
 import publicRoutes from './server/routes/public.routes.ts';
+import contactRoutes from './server/routes/contact.routes.ts';
 import waiterRoutes from './server/routes/waiter.routes.ts';
 import { initSocketIO, initializeSocketRedisAdapter } from './server/services/socket.ts';
 import { getSecurityConfig, validateEnvironment } from './server/config/security.ts';
@@ -33,6 +37,7 @@ import { resendWebhook } from './server/routes/resend-webhook.ts';
 import {
   closeRedis,
   createDistributedRateLimitStore,
+  getRedisClient,
   getPublicMenuCacheMetrics,
   initializeRedis,
 } from './server/services/redis.ts';
@@ -69,6 +74,23 @@ export function createApp() {
     passOnStoreError: false,
   });
   const { production, appUrl } = getSecurityConfig();
+  // Probes must remain reachable when the Redis-backed API limiter is down.
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'RestaurantOS by Nirvaan Tech' });
+  });
+  app.get('/api/ready', async (_req, res) => {
+    try {
+      await getDb().prepare('SELECT 1').get();
+      if (production) {
+        const redis = getRedisClient();
+        if (!redis) throw new Error('Redis is not connected');
+        await redis.ping();
+      }
+      res.json({ status: 'ready' });
+    } catch {
+      res.status(503).json({ status: 'not_ready' });
+    }
+  });
   const localDev = !production && process.env.NODE_ENV !== 'test'
     && ['localhost', '127.0.0.1', '[::1]'].includes(appUrl.hostname);
   const createRecoveryLimiter = (storePrefix: string) => rateLimit({
@@ -128,6 +150,11 @@ export function createApp() {
   app.use('/api/auth/password/reset', createRecoveryLimiter('password-reset'));
   app.use('/api/auth/email/verification/resend', createRecoveryLimiter('email-verification'));
   app.use('/api/auth/mfa', mfaLimiter);
+  app.use('/api/auth/owner-otp', rateLimit({
+    windowMs: 15 * 60_000, max: 60, standardHeaders: true, legacyHeaders: false,
+    store: createDistributedRateLimitStore('owner-email-otp'), passOnStoreError: false,
+    message: { error: 'Too many verification requests. Please try again later.' },
+  }));
   app.use('/api/public/r/:slug/verify-table', customerPinLimiter);
   app.use('/api/public/r/:slug/bill/receipt-email', rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -138,17 +165,24 @@ export function createApp() {
     passOnStoreError: false,
   }));
   app.use('/api/games', gameActionLimiter);
+  app.use('/api/public/restaurants/search', rateLimit({
+    windowMs: 60_000, max: 60, standardHeaders: true, legacyHeaders: false,
+    store: createDistributedRateLimitStore('public-directory-search'), passOnStoreError: false,
+  }));
+  app.use('/api/contact', rateLimit({
+    windowMs: 15 * 60_000, max: 5, standardHeaders: true, legacyHeaders: false,
+    message: { error: 'Too many enquiries. Please try again later.' },
+    store: createDistributedRateLimitStore('public-contact'), passOnStoreError: false,
+  }));
   app.use((_req, _res, next) => {
     runWithDatabaseTenantContext(next);
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'RestaurantOS by Nirvaan Tech' });
-  });
 
   app.post('/api/webhooks/resend', resendWebhook);
   app.use('/api/auth', authRoutes);
   app.use('/api/public', publicRoutes);
+  app.use('/api/contact', contactRoutes);
   app.use('/api/kitchen', kitchenRoutes);
   app.use('/api/waiter', waiterRoutes);
   app.use('/api/cashier', cashierRoutes);
@@ -173,7 +207,10 @@ async function startServer() {
   }
   const db = initDatabase();
   if (process.env.NODE_ENV === 'production') await assertRestrictedApplicationRole(db);
-  await initializeRedis();
+  const redis = await initializeRedis();
+  if (process.env.NODE_ENV === 'production' && !redis) {
+    throw new Error('Redis readiness check failed; production startup aborted');
+  }
 
   const app = createApp();
   const httpServer = http.createServer(app);
@@ -181,15 +218,29 @@ async function startServer() {
   await initializeSocketRedisAdapter(io);
 
   const isProd = process.env.NODE_ENV === 'production';
+  const runtimeMetricsEnabled = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'production';
+  const eventLoopDelay = runtimeMetricsEnabled
+    ? monitorEventLoopDelay({ resolution: 20 })
+    : null;
+  eventLoopDelay?.enable();
   let previousQueryCount = getDatabaseQueryCount();
-  const performanceMetricsInterval = process.env.NODE_ENV === 'development'
+  let previousCpuUsage = process.cpuUsage();
+  const performanceMetricsInterval = runtimeMetricsEnabled
     ? setInterval(() => {
       const currentQueryCount = getDatabaseQueryCount();
-      console.info('Development performance metrics', {
+      const cpuUsage = process.cpuUsage(previousCpuUsage);
+      previousCpuUsage = process.cpuUsage();
+      console.info('Runtime performance metrics', {
         databaseQueriesSinceLastSample: currentQueryCount - previousQueryCount,
+        databasePool: getDatabasePoolState(),
         publicMenuCache: getPublicMenuCacheMetrics(),
         socketConnections: io.engine.clientsCount,
+        cpuUserMicros: cpuUsage.user,
+        cpuSystemMicros: cpuUsage.system,
+        eventLoopP95Ms: Number(((eventLoopDelay?.percentile(95) ?? 0) / 1e6).toFixed(2)),
+        memoryBytes: process.memoryUsage(),
       });
+      eventLoopDelay?.reset();
       previousQueryCount = currentQueryCount;
     }, 60_000)
     : null;
@@ -209,7 +260,7 @@ async function startServer() {
   const stopEmailWorker = startEmailWorker();
   const PORT = Number(process.env.PORT || 3000);
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`RestaurantOS server running on http://localhost:${PORT} (listening on 0.0.0.0:${PORT})`);
+    console.log('EasyDine server listening', { port: PORT, production: isProd });
   });
 
   let shuttingDown = false;
@@ -217,6 +268,7 @@ async function startServer() {
     if (shuttingDown) return;
     shuttingDown = true;
     if (performanceMetricsInterval) clearInterval(performanceMetricsInterval);
+    eventLoopDelay?.disable();
     console.log(`Received ${signal}; shutting down RestaurantOS`);
     io.close(async () => {
       try {
@@ -225,7 +277,9 @@ async function startServer() {
         await closeRedis();
         await closeDatabase();
       } catch (error) {
-        console.error('Failed to close application resources cleanly:', error);
+        console.error('Failed to close application resources cleanly', {
+          errorType: error instanceof Error ? error.name : 'UnknownError',
+        });
         process.exitCode = 1;
       }
     });
@@ -238,7 +292,9 @@ async function startServer() {
 const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 if (!isTestEnv) {
   startServer().catch((err) => {
-    console.error('Failed to start RestaurantOS server:', err);
+    console.error('Failed to start EasyDine server', {
+      errorType: err instanceof Error ? err.name : 'UnknownError',
+    });
     process.exit(1);
   });
 }

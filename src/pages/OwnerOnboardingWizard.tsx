@@ -27,7 +27,7 @@ import { StaffManagementPanel, type StaffInvitation, type StaffMember, type Staf
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { EdBadge, EdButton, EdCard, EdSkeleton } from '../components/ui/Primitives';
 import { apiFetch, uploadManagedImage } from '../lib/api';
-import { VEGETARIAN_CUISINES, VEGETARIAN_DIETARY_TAGS, VEGETARIAN_RESTAURANT_TYPES } from '../lib/vegetarian';
+import { RESTAURANT_TYPE_OPTIONS, VEGETARIAN_CUISINES, VEGETARIAN_DIETARY_TAGS, isVegetarianOnlyRestaurant } from '../lib/vegetarian';
 
 interface OwnerOnboardingWizardProps {
   user: { name: string; email: string; role: string };
@@ -37,7 +37,7 @@ interface OwnerOnboardingWizardProps {
 
 const STEPS = [
   { id: 1, title: 'Restaurant Info', icon: Store },
-  { id: 2, title: 'Pure Veg Type', icon: Utensils },
+  { id: 2, title: 'Restaurant Type', icon: Utensils },
   { id: 3, title: 'Tax & Billing', icon: Receipt },
   { id: 4, title: 'Menu & Theme', icon: Palette },
   { id: 5, title: 'Payments & Wi-Fi', icon: CreditCard },
@@ -154,7 +154,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
           openingHours: r.opening_hours || '11:00 AM - 11:00 PM',
           currency: r.currency || 'INR',
           currencySymbol: r.currency_symbol || '₹',
-          restaurantType: r.restaurant_type && r.restaurant_type !== 'BOTH' && r.restaurant_type !== 'PURE_NON_VEG' ? r.restaurant_type : 'PURE_VEG',
+          restaurantType: r.restaurant_type || 'PURE_VEG',
           foodCategory: r.food_category || 'Multi-Cuisine',
           vegetarianConfirmed: r.vegetarian_confirmed === 1,
           gstRegistered: r.gst_registered === 1,
@@ -213,7 +213,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
   };
 
   const saveProgress = async (nextStep = step, markComplete = false) => {
-    if ((step === 2 || markComplete) && !form.vegetarianConfirmed) {
+    if ((step === 2 || markComplete) && isVegetarianOnlyRestaurant(form.restaurantType) && !form.vegetarianConfirmed) {
       notify('Please confirm that your restaurant serves exclusively vegetarian food.');
       return;
     }
@@ -240,7 +240,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
   };
 
   const handleNext = async () => {
-    if (step === 2 && !form.vegetarianConfirmed) {
+    if (step === 2 && isVegetarianOnlyRestaurant(form.restaurantType) && !form.vegetarianConfirmed) {
       notify('Please check the pure-vegetarian confirmation box before continuing.');
       return;
     }
@@ -412,7 +412,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Type (Quick Select)</label>
                 <select value={form.restaurantType} onChange={(e) => setForm({ ...form, restaurantType: e.target.value })} className={inputCls}>
-                  {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
+                  {RESTAURANT_TYPE_OPTIONS.map((rt) => (
                     <option key={rt.code} value={rt.code}>{rt.label}</option>
                   ))}
                 </select>
@@ -468,17 +468,17 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
         {step === 2 && (
           <EdCard className="p-6 sm:p-8 space-y-6">
             <div>
-              <EdBadge tone="green">Step 2 of 8 · Pure Vegetarian Only</EdBadge>
-              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Pure Vegetarian Restaurant Type &amp; Cuisine</h2>
+              <EdBadge tone="green">Step 2 of 8 · Restaurant Type</EdBadge>
+              <h2 className="text-xl font-extrabold text-[#202124] mt-2">Restaurant Type &amp; Cuisine</h2>
               <p className="text-xs sm:text-sm text-[#686B78] mt-1">
-                EasyDine is exclusively for 100% vegetarian dine-in kitchens and hospitality venues.
+                Choose the restaurant type that matches your menu. Vegetarian-only restaurants can confirm their dietary policy below.
               </p>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#202124] mb-2.5">Select Vegetarian Business Type</label>
+              <label className="block text-xs font-bold text-[#202124] mb-2.5">Select Restaurant Type</label>
               <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {VEGETARIAN_RESTAURANT_TYPES.map((rt) => {
+                {RESTAURANT_TYPE_OPTIONS.map((rt) => {
                   const selected = form.restaurantType === rt.code;
                   return (
                     <button
@@ -500,7 +500,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
             </div>
 
             <div className="pt-4 border-t border-[#E5E7EB] space-y-3">
-              <label className="block text-xs font-bold text-[#202124]">Primary Vegetarian Cuisine / Category</label>
+              <label className="block text-xs font-bold text-[#202124]">Primary Cuisine / Category</label>
               <div className="flex flex-wrap gap-2">
                 {VEGETARIAN_CUISINES.map((cat) => (
                   <button
@@ -517,10 +517,10 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   </button>
                 ))}
               </div>
-              <input value={form.foodCategory} onChange={(e) => setForm({ ...form, foodCategory: e.target.value })} placeholder="Or type a custom vegetarian cuisine..." className={inputCls} />
+              <input value={form.foodCategory} onChange={(e) => setForm({ ...form, foodCategory: e.target.value })} placeholder="Or type a custom cuisine..." className={inputCls} />
             </div>
 
-            <label className="flex items-start gap-3 p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
+            {isVegetarianOnlyRestaurant(form.restaurantType) && <label className="flex items-start gap-3 p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
               <input
                 type="checkbox"
                 checked={form.vegetarianConfirmed}
@@ -531,7 +531,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 <strong className="block text-[#15803D] mb-0.5">Mandatory Pure-Vegetarian Confirmation</strong>
                 I confirm that my restaurant serves exclusively vegetarian food, including no meat, fish, seafood, or eggs.
               </span>
-            </label>
+            </label>}
           </EdCard>
         )}
 
@@ -817,7 +817,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               <EdBadge tone="orange">Step 7 of 8</EdBadge>
               <h2 className="text-xl font-extrabold text-[#202124] mt-2">Food Categories</h2>
               <p className="text-xs sm:text-sm text-[#686B78] mt-1">
-                Create, edit, delete, and reorder your pure-vegetarian menu categories.
+                Create, edit, delete, and reorder your menu categories.
               </p>
             </div>
 
@@ -845,7 +845,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                 <input value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="e.g. Kathiyawadi Specials" className={inputCls} />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Vegetarian Classification</label>
+                <label className="block text-xs font-semibold text-[#202124] mb-1">Dietary Classification</label>
                 <select value={newCatDietary} onChange={(e) => setNewCatDietary(e.target.value)} className={inputCls}>
                   {VEGETARIAN_DIETARY_TAGS.map((tag) => (
                     <option key={tag.code} value={tag.code}>{tag.label}</option>

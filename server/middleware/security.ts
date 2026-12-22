@@ -35,7 +35,9 @@ export function requestId(req: Request, res: Response, next: NextFunction): void
 }
 
 export function developmentRequestTiming(req: Request, res: Response, next: NextFunction): void {
-  if ((process.env.NODE_ENV !== 'development' && process.env.ED_TIMINGS !== '1') || !req.path.startsWith('/api/')) {
+  const timingEnabled = process.env.NODE_ENV === 'development' ||
+    process.env.ED_TIMINGS === '1' || process.env.API_TIMING_ENABLED === 'true';
+  if (!timingEnabled || !req.path.startsWith('/api/')) {
     next();
     return;
   }
@@ -53,7 +55,7 @@ export function developmentRequestTiming(req: Request, res: Response, next: Next
     try { return json(body); } finally { addTime('json',t); }
   };
   res.once('finish', () => {
-    console.info('api.timing', { method:req.method, route:req.route?.path ?? 'middleware',
+    console.info('api.timing', { requestId: String(res.locals.requestId || ''), method:req.method, route:req.route?.path ?? 'middleware',
       status:res.statusCode, elapsedMs:performance.now()-start, stagesMs:metrics,
       databaseQueries: metrics.databaseQueries ?? 0,
       databaseRoundTrips: metrics.databaseRoundTrips ?? 0,

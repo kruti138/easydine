@@ -9,11 +9,13 @@ import { emailRecipient } from '../services/email-template.ts';
 import crypto from 'crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { containsPattern, directoryQuery, suggestionQuery } from '../lib/public-directory.ts';
 import { getDb, withTransaction } from '../db/database.ts';
 import {
-  ELIGIBLE_RESTAURANT_TYPE_CODES,
-  isEligibleVegetarianRestaurantType,
-  isMenuItemVegetarianEligible,
+  SUPPORTED_RESTAURANT_TYPE_CODES,
+  isMenuItemAllowedForRestaurant,
+  isSupportedRestaurantType,
+  isVegetarianOnlyRestaurant,
   normalizeVegetarianTags,
 } from '../lib/vegetarian.ts';
 import { getSecurityConfig } from '../config/security.ts';
@@ -77,16 +79,10 @@ function getPublicRestaurant(res: Response): Record<string, any> | undefined {
 
 function isRestaurantPubliclyEligible(rest?: Record<string, any> | null): boolean {
   if (!rest || rest.is_active !== 1) return false;
-  const typeUpper = String(rest.restaurant_type || '').trim().toUpperCase();
-  if (typeUpper === 'BOTH' || typeUpper === 'NON_VEG' || typeUpper === 'PURE_NON_VEG') return false;
-  return rest.vegetarian_confirmed === 1 || isEligibleVegetarianRestaurantType(typeUpper);
+  return isSupportedRestaurantType(rest.restaurant_type) || rest.vegetarian_confirmed === 1;
 }
 
-const ELIGIBLE_TYPES_SQL = Array.from(ELIGIBLE_RESTAURANT_TYPE_CODES)
-  .map((c) => `'${c}'`)
-  .join(', ');
-
-function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string) {
+function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string, vegetarianOnly: boolean) {
   return publicMenuCache.getOrLoad(publicMenuCacheKey(restaurantId), 180, async () => {
     // Separate aggregates preserve empty categories and avoid multiplying menu rows.
     const menu = await db.prepare(`
@@ -94,7 +90,7 @@ function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string) {
         SELECT json_agg(c ORDER BY c.sort_order)
         FROM categories c
         WHERE c.restaurant_id = ? AND c.is_active = 1
-          AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'
+          AND (? = false OR upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG')
       ), '[]') AS categories,
       COALESCE((
         SELECT json_agg(items) FROM (
@@ -102,13 +98,15 @@ function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string) {
           FROM menu_items m
           LEFT JOIN categories c ON c.id = m.category_id AND c.restaurant_id = m.restaurant_id
           LEFT JOIN kitchen_stations ks ON ks.id = m.kitchen_station_id AND ks.restaurant_id = m.restaurant_id
-          WHERE m.restaurant_id = ? AND m.is_veg = 1 AND m.is_available = 1
-            AND (m.category_id IS NULL OR (c.is_active = 1 AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'))
-            AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'
+          WHERE m.restaurant_id = ? AND (? = false OR m.is_veg = 1) AND m.is_available = 1
+            AND (m.category_id IS NULL OR (c.is_active = 1 AND (? = false OR upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG')))
+            AND (? = false OR upper(COALESCE(m.dietary_type, 'VEGETARIAN')) <> 'NON_VEG')
           ORDER BY c.sort_order ASC, m.is_bestseller DESC, m.name ASC
         ) items
       ), '[]') AS items
-    `).get<{ categories: Record<string, unknown>[]; items: Record<string, unknown>[] }>(restaurantId, restaurantId);
+    `).get<{ categories: Record<string, unknown>[]; items: Record<string, unknown>[] }>(
+      restaurantId, vegetarianOnly, restaurantId, vegetarianOnly, vegetarianOnly, vegetarianOnly
+    );
     if (!menu) throw new Error('Menu aggregation returned no row');
     return {
       categories: menu.categories,
@@ -117,8 +115,7 @@ function getPublicMenuData(db: ReturnType<typeof getDb>, restaurantId: string) {
           variants: JSON.parse(item.variants_json || '[]'),
           addons: JSON.parse(item.addons_json || '[]'),
           customizations: JSON.parse(item.customizations_json || '[]'),
-          dietaryTags:
-            normalizeVegetarianTags({
+          dietaryTags: item.is_veg === 0 ? ['NON_VEG'] : normalizeVegetarianTags({
               dietaryTags: item.dietary_tags_json ? JSON.parse(item.dietary_tags_json) : undefined,
               dietaryType: item.dietary_type,
             }) ?? ['VEGETARIAN'],
@@ -172,8 +169,26 @@ async function ensureActiveTableSession(restaurantId: string, tableId: string, r
   return visit;
 }
 
-// List public restaurants for pure-vegetarian discovery directory
-router.get('/restaurants', async (_req, res) => {
+router.get('/restaurants/search', async (req, res) => {
+  const parsed = suggestionQuery.safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: 'Enter 2 to 100 characters.' }); return; }
+  setDatabasePublicLookup(true);
+  const restaurants = await getDb().prepare(`
+    SELECT slug, name, logo_url, cover_image_url, address
+    FROM restaurants
+    WHERE is_active = 1 AND onboarding_completed = 1 AND name ILIKE ?
+      AND (upper(trim(restaurant_type)) = ANY(?::text[]) OR vegetarian_confirmed = 1)
+    ORDER BY CASE WHEN lower(name) = lower(?) THEN 0
+                  WHEN lower(name) LIKE lower(?) THEN 1 ELSE 2 END, name, slug
+    LIMIT 8
+  `).all(containsPattern(parsed.data.q), [...SUPPORTED_RESTAURANT_TYPE_CODES], parsed.data.q, containsPattern(parsed.data.q).slice(1));
+  res.json({ restaurants });
+});
+
+router.get('/restaurants', async (req, res) => {
+  const parsed = directoryQuery.safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: 'Invalid directory filters.' }); return; }
+  const { q, type, cuisine, offset } = parsed.data;
   setDatabasePublicLookup(true);
   const db = getDb();
   const rows = await db
@@ -181,12 +196,18 @@ router.get('/restaurants', async (_req, res) => {
       `SELECT r.id, r.slug, r.name, r.tagline, r.logo_url, r.cover_image_url, r.rating, r.opening_hours, r.currency_symbol,
               r.address, r.restaurant_type, r.food_category, r.is_active
        FROM restaurants r
-       WHERE r.is_active = 1
-         AND upper(COALESCE(r.restaurant_type, '')) NOT IN ('BOTH', 'NON_VEG', 'PURE_NON_VEG')
-         AND (r.vegetarian_confirmed = 1 OR upper(COALESCE(r.restaurant_type, '')) IN (${ELIGIBLE_TYPES_SQL}))
-       ORDER BY r.rating DESC, r.created_at ASC`
+       WHERE r.is_active = 1 AND r.onboarding_completed = 1
+         AND (upper(trim(r.restaurant_type)) = ANY(?::text[]) OR r.vegetarian_confirmed = 1)
+         AND (? = '' OR r.name ILIKE ? OR r.food_category ILIKE ? OR r.address ILIKE ? OR r.tagline ILIKE ?)
+         AND (? = '' OR r.restaurant_type = ?)
+         AND (? = '' OR r.food_category ILIKE ?)
+       ORDER BY r.rating DESC, r.created_at ASC, r.id
+       LIMIT 25 OFFSET ?`
     )
-    .all();
+    .all([...SUPPORTED_RESTAURANT_TYPE_CODES], q, containsPattern(q), containsPattern(q), containsPattern(q), containsPattern(q),
+      type, type, cuisine, containsPattern(cuisine), offset);
+  const hasMore = rows.length > 24;
+  if (hasMore) rows.pop();
   const restaurants = [];
   // Bound concurrent tenant contexts so discovery cannot claim the whole pool.
   for (let offset = 0; offset < rows.length; offset += 3) {
@@ -194,8 +215,7 @@ router.get('/restaurants', async (_req, res) => {
       const publicData = await withDatabaseTenant(restaurant.id, async () => {
         const details = await db.prepare(`
           SELECT
-            (SELECT COUNT(*) FROM menu_items m WHERE m.restaurant_id = ? AND m.is_veg = 1
-              AND upper(COALESCE(m.dietary_type, 'VEGETARIAN')) != 'NON_VEG' AND m.is_available = 1) AS veg_item_count,
+            (SELECT COUNT(*) FROM menu_items m WHERE m.restaurant_id = ? AND m.is_available = 1) AS menu_item_count,
             (SELECT table_number FROM tables t WHERE t.restaurant_id = ? ORDER BY t.table_number ASC LIMIT 1) AS first_table
         `).get(restaurant.id, restaurant.id);
         return details;
@@ -204,7 +224,14 @@ router.get('/restaurants', async (_req, res) => {
     }));
     restaurants.push(...batch);
   }
-  res.json({ restaurants });
+  const cuisines = !q && !type && !cuisine && offset === 0
+    ? (await db.prepare(`SELECT DISTINCT food_category FROM restaurants
+         WHERE is_active = 1 AND onboarding_completed = 1 AND food_category <> ''
+           AND (upper(trim(restaurant_type)) = ANY(?::text[]) OR vegetarian_confirmed = 1)`)
+        .all<{ food_category: string }>([...SUPPORTED_RESTAURANT_TYPE_CODES]))
+        .map(row => row.food_category)
+    : undefined;
+  res.json({ restaurants, hasMore, nextOffset: offset + restaurants.length, cuisines });
 });
 
 // Read-only public menu preview (does NOT create an authorized table session)
@@ -234,7 +261,9 @@ router.get('/r/:slug/menu', async (req, res) => {
   }
 
   const restaurantId = restaurant.id as string;
-  const { categories, menuItems } = await getPublicMenuData(db, restaurantId);
+  const { categories, menuItems } = await getPublicMenuData(
+    db, restaurantId, isVegetarianOnlyRestaurant(restaurant.restaurant_type, restaurant.vegetarian_confirmed)
+  );
   const { reviews, seating: tablesList } = restaurant;
 
   res.json({
@@ -416,7 +445,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
     db
       .prepare('SELECT enabled_languages_json, payment_methods_json, notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?')
       .get<{ enabled_languages_json: string; payment_methods_json: string; notification_prefs_json: string }>(restaurantId),
-    getPublicMenuData(db, restaurantId),
+    getPublicMenuData(db, restaurantId, isVegetarianOnlyRestaurant(restaurant.restaurant_type, restaurant.vegetarian_confirmed)),
     db
       .prepare('SELECT * FROM game_campaigns WHERE restaurant_id = ? AND is_active = 1')
       .all(restaurantId),
@@ -630,7 +659,8 @@ router.post('/r/:slug/orders', async (req, res) => {
 
       await lockTableSession(txDb, rest.id, session.table_id);
       const operating = await txDb.prepare(`
-        SELECT is_active, onboarding_completed, operational_status, operational_timezone, operational_hours
+        SELECT is_active, onboarding_completed, operational_status, operational_timezone, operational_hours,
+               restaurant_type, vegetarian_confirmed
         FROM restaurants WHERE id = ? FOR SHARE
       `).get(rest.id);
       if (!operating || operating.is_active !== 1 || operating.onboarding_completed !== 1 ||
@@ -672,9 +702,9 @@ router.post('/r/:slug/orders', async (req, res) => {
           AND (category_id IS NULL OR EXISTS (
             SELECT 1 FROM categories c WHERE c.id = menu_items.category_id
               AND c.restaurant_id = menu_items.restaurant_id AND c.is_active = 1
-              AND upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG'
+              AND (? = false OR upper(COALESCE(c.dietary_type, 'VEGETARIAN')) <> 'NON_VEG')
           ))
-      `).all(rest.id, requestedItemIds);
+      `).all(rest.id, requestedItemIds, isVegetarianOnlyRestaurant(rest.restaurant_type, rest.vegetarian_confirmed));
       const menuById = new Map(menuRows.map((item) => [item.id, item]));
 
       for (const reqItem of parsed.data.items) {
@@ -683,8 +713,8 @@ router.post('/r/:slug/orders', async (req, res) => {
         if (!menuRow) {
           throw new OrderUnavailableError('Menu item is unavailable', 400);
         }
-        if (!isMenuItemVegetarianEligible(menuRow)) {
-          throw new OrderUnavailableError('Menu item is not permitted on this vegetarian platform', 400);
+        if (!isMenuItemAllowedForRestaurant(operating, menuRow)) {
+          throw new OrderUnavailableError('This restaurant does not permit the selected dietary item', 400);
         }
         if (menuRow.is_available !== 1) {
           throw new OrderUnavailableError(`${menuRow.name} is currently unavailable`);

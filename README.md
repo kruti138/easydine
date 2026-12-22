@@ -61,7 +61,7 @@ Demo fixtures are opt-in (`SEED_DEMO_DATA=true`) and are refused in production. 
 ## Setup & Commands
 
 ### Prerequisites
-- Node.js `v20+` (tested on `v22`)
+- Node.js `v22.12+` (required by the Vite 8 toolchain; Node 24 is also supported)
 - npm `v10+`
 
 ### 1. Install Dependencies
@@ -81,14 +81,16 @@ Important environment variables:
 - `TEST_DATABASE_URL` (separate disposable PostgreSQL database for workflow tests; must not match `DATABASE_URL`)
 - `TEST_APP_DATABASE_URL` (restricted `NOBYPASSRLS` role used by tests to exercise RLS)
 - `DB_POOL_MAX=10` (optional PostgreSQL connection-pool size)
-- `REDIS_ENABLED=false` by default; enable Redis with a TLS-only `REDIS_URL=rediss://...` endpoint. Public menu data is cached for up to 180 seconds, Redis-backed rate limits are shared across app instances, and read caching falls back to PostgreSQL if Redis is unavailable. Plaintext `redis://` URLs are refused.
+- `REDIS_ENABLED=false` by default for local single-instance development. Production requires `REDIS_ENABLED=true` and an authenticated TLS-only `REDIS_URL=rediss://...`; startup fails if Redis/Pub/Sub readiness fails because shared rate limits and cross-instance Socket.IO delivery depend on it. Public menu reads still fall back to PostgreSQL after a later cache-command failure.
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` are required together in production for managed image uploads.
 - `SQLITE_IMPORT_PATH=data/restaurantos.db` (optional SQLite import source path)
 - `JWT_SECRET`, `RLS_CONTEXT_SECRET`, `TABLE_PIN_PEPPER`, `TOTP_ENCRYPTION_KEY` (independent cryptographically random secrets; see `.env.example`)
 - `RESEND_API_KEY`, `EMAIL_FROM` (required for production verification, recovery, and invitation email)
 - `CORS_ALLOWED_ORIGINS` (exact HTTPS browser origins in production)
 - `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_SESSION_TTL_DAYS`, `CUSTOMER_SESSION_TTL_HOURS`, `TRUST_PROXY_HOPS`
 - `SEED_DEMO_DATA=true` only for local fixtures; production refuses it
-- `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; set `PAYMENT_MODE=test` for Razorpay Test Mode checkout, verification, webhooks and refunds
+- `PAYMENT_MODE=disabled` in production. Razorpay is currently test-mode-only; configure `PAYMENT_MODE=test` and sandbox credentials only in a non-production environment. Production checkout and subscription payments are intentionally unavailable until live provider behavior and recovery are implemented and verified.
+- `API_TIMING_ENABLED=true` opts production into structured API stage timing logs; request IDs are returned in `X-Request-ID` and safe error responses.
 - `WHATSAPP_API_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` (optional WhatsApp Business Cloud API credentials)
 
 ### 3. Migrate and import the database
@@ -130,7 +132,7 @@ The workflow tests require `TEST_DATABASE_URL` and create/drop an isolated schem
 
 Migrations `005_security_foundations.sql`, `006_row_level_security.sql`, and `007_signed_rls_context.sql` add authentication foundations, PostgreSQL row-level policies, and signed transaction-local tenant context. The API connection must use a non-superuser role with `NOBYPASSRLS`; a separate privileged migration role must apply schema changes. The context-signing key is stored in a restricted schema and must match `RLS_CONTEXT_SECRET` for both the application and migration connection. Do not use the migration/owner role as the production API role. Before applying migrations to a primary database, verify a restorable backup, exercise them on an isolated branch, and obtain explicit approval.
 
-Owners and Super Admins must enroll in MFA. Managers and other staff may enable MFA but are not forced to enroll. This hardening is not a production-security certification; audit all route and socket authorization paths, keep Live Razorpay credentials disabled and use `PAYMENT_MODE=test`, and retain an operational rollback plan.
+Owners and Super Admins must enroll in MFA. Managers and other staff may enable MFA but are not forced to enroll. This hardening is not a production-security certification; audit route and socket authorization, keep payments disabled in production, and retain an operational rollback plan.
 
 Customer checkout uses Razorpay Test orders, verifies checkout signatures and captured payment state, reconciles signed webhooks, and supports refunds. Live keys are rejected by the integration.
 

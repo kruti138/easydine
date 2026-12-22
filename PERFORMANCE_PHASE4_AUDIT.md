@@ -69,3 +69,7 @@ The production build contains 32 JavaScript chunks. The largest deferred chunks 
 ## Remaining blockers
 
 Phase 4 is not production-ready based on this source/build pass. Browser Core Web Vitals and representative mobile route/request profiles remain unmeasured. Socket refresh coalescing needs browser workflow verification. Run the documented Phase 3 live Neon/Redis, RLS/MFA, payment/order, and tenant-isolation checks before deployment; Phase 4 does not change or clear those blockers.
+
+## Phase 6 verification addendum
+
+The local Phase 6 process has no Neon or Redis URL variables configured, so no browser-to-live-API, real-time, cache, or backend timing verification was possible. Phase 6 source work adjusts vegetarian/non-vegetarian labels and item presentation without stylesheet or layout changes. `npm run build` succeeded, but no browser/mobile metric is claimed. See `PERFORMANCE_PHASE6_AUDIT.md`; API and visual behavior remain pending live/browser verification.

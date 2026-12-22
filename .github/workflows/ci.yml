@@ -1,0 +1,29 @@
+name: EasyDine CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: >-
+          npx vitest run
+          --exclude tests/workflows.test.ts
+          --exclude tests/task10-api-security.test.ts
+          --exclude tests/task10-lifecycle-billing.test.ts
+          --exclude tests/redis-live.test.ts
+      - run: npm audit --omit=dev
+      - run: npm run build

@@ -312,7 +312,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return menuItems.filter((m) => {
-      if (m.is_veg !== 1) return false;
       if (activeCategory !== 'ALL' && m.category_id !== activeCategory) return false;
       if (dietaryFilter !== 'ALL') {
         const itemTags = extractItemDietaryTags(m);
@@ -332,7 +331,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of menuItems) {
-      if (item.is_veg !== 1) continue;
       counts.set(item.category_id, (counts.get(item.category_id) || 0) + 1);
     }
     return counts;
@@ -648,7 +646,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           <div className="relative h-32 bg-[#FFF3E8] overflow-hidden">
             <img
               src="/src/assets/images/customer-cover-640.webp"
-              alt="EasyDine Pure Veg Dining"
+              alt="EasyDine Restaurant Dining"
               width={640}
               height={360}
               className="w-full h-full object-cover"
@@ -656,7 +654,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             <div className="absolute inset-0 bg-gradient-to-t from-[#202124]/80 via-[#202124]/30 to-transparent" />
             <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white text-[#16803C] text-[11px] font-bold shadow-xs">
-                <VegIndicator size="sm" /> Pure Veg Dine-In
+                <UtensilsCrossed className="w-3.5 h-3.5" /> Restaurant Dine-In
               </div>
               <span className="px-2.5 py-1 rounded-full bg-[#FC8019] text-white font-mono text-xs font-bold shadow-xs">
                 Table {tableNumber}
@@ -666,7 +664,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
           <div className="p-6 space-y-5">
             <div className="flex items-center justify-between gap-2">
-              <BrandLogo size="sm" subtitle={slug.replace(/-/g, ' ')} showPureVeg={false} />
+              <BrandLogo size="sm" subtitle={slug.replace(/-/g, ' ')} language={lang} />
               <div className="flex items-center gap-1 bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl p-1">
                 {(['en', 'gu', 'hi'] as const).map((code) => (
                   <button
@@ -733,7 +731,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               href="/"
               className="block text-center text-xs font-semibold text-[#C45100] hover:underline pt-1"
             >
-              ← Back to Pure Veg Restaurants
+              ← Back to Restaurants
             </a>
           </div>
         </div>
@@ -1043,7 +1041,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       : 'bg-white text-[#686B78] border-[#E5E7EB] hover:border-[#202124]/40'
                   }`}
                 >
-                  All Pure Veg
+                  All dishes
                 </button>
                 {VEGETARIAN_DIETARY_TAGS.map((tag) => {
                   const active = dietaryFilter === tag.code;
@@ -1159,7 +1157,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       {/* Left: Food Info */}
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <VegIndicator size="sm" />
+                          <VegIndicator size="sm" isVeg={item.is_veg === 1} />
                           <DietaryBadges tags={extractItemDietaryTags(item)} />
                           {item.is_todays_special === 1 && (
                             <EdBadge tone="orange">{t(lang, 'todaysSpecial')}</EdBadge>
@@ -1287,7 +1285,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               <EdEmptyState
                 icon={<ChefHat className="w-6 h-6" />}
                 title={`No orders placed at Table ${table.tableNumber} yet`}
-                description="Explore our pure-vegetarian menu and add your favorite dishes to start your table order."
+                description="Explore the menu and add your favorite dishes to start your table order."
                 action={<EdButton onClick={() => setTab('MENU')}>Explore Menu</EdButton>}
               />
             ) : (
@@ -1637,7 +1635,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         open={Boolean(customizingItem)}
         onClose={() => setCustomizingItem(null)}
         title={customizingItem?.name || 'Customize Dish'}
-        subtitle={customizingItem ? `Base price ${sym}${customizingItem.price} · Pure Veg` : undefined}
+        subtitle={customizingItem ? `Base price ${sym}${customizingItem.price} · ${customizingItem.is_veg === 1 ? 'Vegetarian' : 'Non-vegetarian'}` : undefined}
         maxWidth="max-w-lg"
       >
         {customizingItem && (
@@ -1651,7 +1649,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               />
               <div className="min-w-0 space-y-1">
                 <div className="flex items-center gap-1.5">
-                  <VegIndicator size="sm" />
+                  <VegIndicator size="sm" isVeg={customizingItem.is_veg === 1} />
                   <span className="font-bold text-sm text-[#202124]">{customizingItem.name}</span>
                 </div>
                 <p className="text-xs text-[#686B78] leading-relaxed">{customizingItem.description}</p>
@@ -1820,7 +1818,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           <EdEmptyState
             icon={<ShoppingBag className="w-6 h-6" />}
             title={t(lang, 'emptyCart')}
-            description="Add pure-vegetarian dishes from the menu to place your table order."
+            description="Add dishes from the menu to place your table order."
           />
         ) : (
           <div className="space-y-4">
@@ -1836,7 +1834,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <VegIndicator size="sm" />
+                        <VegIndicator size="sm" isVeg={c.menuItem.is_veg === 1} />
                         <span className="text-sm font-bold text-[#202124] truncate">{c.menuItem.name}</span>
                       </div>
                       <div className="text-[11px] text-[#686B78] mt-0.5">

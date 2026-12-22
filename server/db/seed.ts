@@ -19,7 +19,9 @@ export async function seedDatabase(db: Database): Promise<void> {
     return;
   }
 
-  const tx = db.transaction(async () => {
+  const tx = db.transaction(async transactionDb => {
+    // Keep fixture writes on the checked-out transaction client.
+    const db = transactionDb;
     // 1. Plans
     const planStarterId = 'plan_starter';
     const planProId = 'plan_pro';

@@ -13,6 +13,14 @@ export const VEGETARIAN_RESTAURANT_TYPES = [
   { code: 'OTHER_VEG', label: 'Other Vegetarian Food Business', desc: 'Other 100% vegetarian hospitality venue' },
 ] as const;
 
+export const RESTAURANT_TYPE_OPTIONS = [
+  ...VEGETARIAN_RESTAURANT_TYPES,
+  { code: 'MIXED', label: 'Mixed Menu Restaurant', desc: 'Vegetarian and non-vegetarian menu items' },
+  { code: 'NON_VEG', label: 'Non-Vegetarian Restaurant', desc: 'Restaurant with non-vegetarian menu items' },
+  { code: 'BOTH', label: 'Mixed Menu Restaurant', desc: 'Vegetarian and non-vegetarian menu items' },
+  { code: 'PURE_NON_VEG', label: 'Non-Vegetarian Restaurant', desc: 'Restaurant with non-vegetarian menu items' },
+] as const;
+
 export const VEGETARIAN_CUISINES = [
   'Multi-Cuisine',
   'Gujarati',
@@ -29,6 +37,7 @@ export const VEGETARIAN_CUISINES = [
 
 export const VEGETARIAN_DIETARY_TAGS = [
   { code: 'VEGETARIAN', label: 'Vegetarian', shortLabel: 'Veg' },
+  { code: 'NON_VEG', label: 'Non-vegetarian', shortLabel: 'Non-veg' },
   { code: 'JAIN', label: 'Jain', shortLabel: 'Jain' },
   { code: 'VEGAN', label: 'Vegan', shortLabel: 'Vegan' },
   { code: 'SWAMINARAYAN', label: 'Swaminarayan', shortLabel: 'Swaminarayan' },
@@ -37,14 +46,24 @@ export const VEGETARIAN_DIETARY_TAGS = [
 
 export type VegetarianDietaryTag = (typeof VEGETARIAN_DIETARY_TAGS)[number]['code'];
 
+export function isVegetarianOnlyRestaurant(type?: string | null, vegetarianConfirmed?: boolean | number | null): boolean {
+  const normalized = String(type || '').trim().toUpperCase();
+  if (['MIXED', 'BOTH', 'NON_VEG', 'PURE_NON_VEG'].includes(normalized)) return false;
+  return vegetarianConfirmed === true || vegetarianConfirmed === 1 ||
+    VEGETARIAN_RESTAURANT_TYPES.some((restaurantType) => restaurantType.code === normalized) ||
+    ['CAFE', 'BAKERY', 'FAST_FOOD'].includes(normalized);
+}
+
 export function formatRestaurantTypeLabel(code?: string | null): string {
-  const upper = String(code || 'PURE_VEG').toUpperCase();
+  const upper = String(code || '').toUpperCase();
   const matched = VEGETARIAN_RESTAURANT_TYPES.find((t) => t.code === upper);
   if (matched) return matched.label;
   if (upper === 'CAFE') return 'Vegetarian Cafe';
   if (upper === 'BAKERY') return 'Vegetarian Bakery';
   if (upper === 'FAST_FOOD') return 'Vegetarian Fast Food';
-  return 'Pure Veg Restaurant';
+  if (upper === 'MIXED' || upper === 'BOTH') return 'Mixed Menu Restaurant';
+  if (upper === 'NON_VEG' || upper === 'PURE_NON_VEG') return 'Non-Vegetarian Restaurant';
+  return 'Restaurant';
 }
 
 export function formatDietaryTagLabel(code: string): string {
@@ -59,19 +78,20 @@ export function extractItemDietaryTags(item: {
   dietary_type?: string;
 }): string[] {
   if (Array.isArray(item.dietaryTags) && item.dietaryTags.length > 0) {
-    return item.dietaryTags.map((t) => String(t).toUpperCase()).filter((t) => t !== 'NON_VEG');
+    return item.dietaryTags.map((t) => String(t).toUpperCase());
   }
   if (item.dietary_tags_json) {
     try {
       const parsed = JSON.parse(item.dietary_tags_json);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((t) => String(t).toUpperCase()).filter((t) => t !== 'NON_VEG');
+        return parsed.map((t) => String(t).toUpperCase());
       }
     } catch {
       // ignore
     }
   }
   const dt = String(item.dietary_type || 'VEGETARIAN').toUpperCase();
+  if (dt === 'NON_VEG') return ['NON_VEG'];
   if (dt === 'VEGAN') return ['VEGAN'];
   if (dt === 'JAIN') return ['JAIN'];
   if (dt === 'SWAMINARAYAN') return ['SWAMINARAYAN'];

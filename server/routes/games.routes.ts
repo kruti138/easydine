@@ -16,8 +16,15 @@ function getGameRestaurant(res: { locals: Record<string, any> }, activeOnly = fa
 
 router.use('/:slug', async (req, res, next) => {
   setDatabasePublicLookup(true);
-  const restaurant = await getDb().prepare('SELECT id, name, slug, is_active FROM restaurants WHERE slug = ?')
+  const restaurant = await getDb().prepare(`
+    SELECT r.id, r.name, r.slug, r.is_active, p.games_enabled
+    FROM restaurants r LEFT JOIN plans p ON p.id = r.subscription_plan_id WHERE r.slug = ?
+  `)
     .get(req.params.slug) as GameRestaurant | undefined;
+  if (restaurant && (restaurant as GameRestaurant & { games_enabled?: number }).games_enabled !== 1) {
+    res.status(403).json({ error: 'This restaurant plan does not include games.' });
+    return;
+  }
   res.locals.gameRestaurant = restaurant;
   if (restaurant) {
     setDatabaseTenantId(restaurant.id);

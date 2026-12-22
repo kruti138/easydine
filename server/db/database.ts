@@ -100,6 +100,14 @@ export class Database {
     private readonly client?: PoolClient
   ) {}
 
+  getPoolState(): { total: number; idle: number; waiting: number } {
+    return {
+      total: this.pool.totalCount,
+      idle: this.pool.idleCount,
+      waiting: this.pool.waitingCount,
+    };
+  }
+
   prepare(sql: string): PgStatement {
     const text = postgresPlaceholders(sql);
     return {
@@ -246,17 +254,37 @@ export function getDatabaseQueryCount(): number {
   return databaseQueryCount;
 }
 
+export function getDatabasePoolState(): { total: number; idle: number; waiting: number } {
+  return dbInstance?.getPoolState() ?? { total: 0, idle: 0, waiting: 0 };
+}
+
+function verifiedTlsConnectionString(connectionString: string): string {
+  if (process.env.NODE_ENV !== 'production') return connectionString;
+  const parsed = new URL(connectionString);
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+    throw new Error('DATABASE_URL must use a PostgreSQL URL');
+  }
+  const mode = parsed.searchParams.get('sslmode');
+  if (mode === 'disable' || mode === 'no-verify') {
+    throw new Error('Production PostgreSQL connections must verify the server certificate');
+  }
+  // pg-connection-string warns that `require` is ambiguous/deprecated. Explicitly
+  // request hostname and certificate verification for Neon and migration URLs.
+  parsed.searchParams.set('sslmode', 'verify-full');
+  return parsed.toString();
+}
+
 export function getDatabaseUrl(): string {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) {
     throw new Error('DATABASE_URL must be configured for PostgreSQL access');
   }
-  return url;
+  return verifiedTlsConnectionString(url);
 }
 
 export function getMigrationDatabaseUrl(): string {
   const url = process.env.MIGRATION_DATABASE_URL?.trim();
-  if (url) return url;
+  if (url) return verifiedTlsConnectionString(url);
   if (process.env.NODE_ENV === 'production') {
     throw new Error('MIGRATION_DATABASE_URL must be configured separately from the application connection');
   }
@@ -290,7 +318,12 @@ export function createDatabase(connectionString: string): Database {
   });
 
   pool.on('error', (error) => {
-    console.error('Unexpected idle PostgreSQL client error:', error.message);
+    console.error('Unexpected idle PostgreSQL client error', {
+      errorType: error instanceof Error ? error.name : 'UnknownError',
+      code: typeof (error as unknown as { code?: unknown }).code === 'string'
+        ? (error as unknown as { code: string }).code
+        : undefined,
+    });
   });
 
   return new Database(pool);
@@ -364,7 +397,9 @@ export async function runMigrations(db: Database = getDb()): Promise<void> {
     try {
       await client.query('ROLLBACK');
     } catch (rollbackError) {
-      console.error('Database migration rollback failed:', rollbackError);
+      console.error('Database migration rollback failed', {
+        errorType: rollbackError instanceof Error ? rollbackError.name : 'UnknownError',
+      });
     }
     throw error;
   } finally {

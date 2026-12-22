@@ -1,15 +1,20 @@
+import { UtensilsCrossed } from 'lucide-react';
+import { t, type LanguageCode } from '../../lib/i18n';
+
 interface BrandLogoProps {
   subtitle?: string;
-  showPureVeg?: boolean;
+  showTagline?: boolean;
   size?: 'sm' | 'md';
   variant?: 'full' | 'mark';
+  language?: LanguageCode;
 }
 
 export function BrandLogo({
   subtitle = 'by Nirvaan Tech',
-  showPureVeg = true,
+  showTagline = true,
   size = 'md',
   variant = 'full',
+  language = 'en',
 }: BrandLogoProps) {
   const logoHeight = size === 'sm' ? 'h-8' : 'h-9 sm:h-10';
   const markSize = size === 'sm' ? 'w-8 h-8' : 'w-10 h-10';
@@ -25,12 +30,12 @@ export function BrandLogo({
           decoding="async"
           className={`${markSize} object-contain select-none shrink-0 bg-transparent`}
         />
-        {(showPureVeg || subtitle) && (
+        {(showTagline || subtitle) && (
           <div className="min-w-0 flex flex-col justify-center">
-            {showPureVeg && (
+            {showTagline && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] text-[10px] font-bold w-fit">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#16803C]" aria-hidden="true" />
-                Pure Veg
+                <UtensilsCrossed className="w-3 h-3 shrink-0" aria-hidden="true" />
+                {t(language, 'diningTagline')}
               </span>
             )}
             {subtitle && (
@@ -56,10 +61,10 @@ export function BrandLogo({
             decoding="async"
             className={`${logoHeight} w-auto object-contain select-none shrink-0 bg-transparent`}
           />
-          {showPureVeg && (
-            <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] text-[10px] font-bold shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#16803C]" aria-hidden="true" />
-              Pure Veg
+          {showTagline && (
+            <span className="hidden md:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] text-[10px] font-bold shrink-0">
+              <UtensilsCrossed className="w-3 h-3 shrink-0" aria-hidden="true" />
+              {t(language, 'diningTagline')}
             </span>
           )}
         </div>

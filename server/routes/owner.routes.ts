@@ -5,7 +5,13 @@ import { Router, type NextFunction, type Response } from 'express';
 import QRCode from 'qrcode';
 import { getDb, withTransaction } from '../db/database.ts';
 import { getSecurityConfig } from '../config/security.ts';
-import { generateTablePin, isEligibleVegetarianRestaurantType, normalizeVegetarianTags } from '../lib/vegetarian.ts';
+import {
+  generateTablePin,
+  isEligibleVegetarianRestaurantType,
+  isSupportedRestaurantType,
+  isVegetarianOnlyRestaurant,
+  normalizeVegetarianTags,
+} from '../lib/vegetarian.ts';
 import { authenticate, recordAuditLog, recordSecurityEvent, requireRole, resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
 import { dispatchNotification } from '../services/notification.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
@@ -17,6 +23,7 @@ import sharp from 'sharp';
 import rateLimit from 'express-rate-limit';
 import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
 import { createRazorpayOrder, verifyRazorpayCheckoutSignature } from '../services/razorpay.ts';
+import { lockPlanCapacity, requirePlanFeature } from '../services/plan-entitlements.ts';
 import {
   createDistributedRateLimitStore,
   publicMenuCache,
@@ -25,6 +32,10 @@ import {
 
 const router = Router();
 router.use(authenticate, requireRole('OWNER', 'MANAGER', 'SUPER_ADMIN'));
+router.use('/inventory', requirePlanFeature('inventory_enabled'));
+router.use('/ingredients', requirePlanFeature('inventory_enabled'));
+router.use('/games', requirePlanFeature('games_enabled'));
+router.use('/reports', requirePlanFeature('analytics_enabled'));
 const ownerOnly = requireRole('OWNER', 'SUPER_ADMIN');
 let imageUploadLimiter: ReturnType<typeof rateLimit> | null = null;
 function limitImageUploads(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -606,12 +617,18 @@ router.post('/categories', async (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Category name required' });
     return;
   }
-  const normalizedTags = normalizeVegetarianTags({ dietaryType: dietaryType ?? 'VEGETARIAN' });
-  if (!normalizedTags) {
-    res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu categories only.' });
+  const db = getDb();
+  const restaurant = await db.prepare('SELECT restaurant_type, vegetarian_confirmed FROM restaurants WHERE id = ?').get(restaurantId);
+  const requestedCategoryType = String(dietaryType ?? 'VEGETARIAN').toUpperCase();
+  const normalizedTags = requestedCategoryType === 'NON_VEG' || requestedCategoryType === 'BOTH'
+    ? [requestedCategoryType]
+    : normalizeVegetarianTags({ dietaryType: requestedCategoryType });
+  if (!normalizedTags || (requestedCategoryType !== 'VEGETARIAN' &&
+      isVegetarianOnlyRestaurant(restaurant?.restaurant_type, restaurant?.vegetarian_confirmed) &&
+      (requestedCategoryType === 'NON_VEG' || requestedCategoryType === 'BOTH'))) {
+    res.status(400).json({ error: 'This restaurant dietary configuration does not allow that category.' });
     return;
   }
-  const db = getDb();
   const maxRow = await db.prepare('SELECT COALESCE(MAX(sort_order), 0) as max_ord FROM categories WHERE restaurant_id = ?').get(restaurantId) as {
     max_ord: number;
   };
@@ -639,12 +656,17 @@ router.patch('/categories/:categoryId', async (req: AuthedRequest, res) => {
   const b = req.body as Record<string, any>;
   let nextCategoryDietary = existing.dietary_type === 'VEGAN' || existing.dietary_type === 'JAIN' ? existing.dietary_type : 'VEGETARIAN';
   if (b.dietaryType !== undefined) {
-    const normalized = normalizeVegetarianTags({ dietaryType: b.dietaryType });
-    if (!normalized) {
-      res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu categories only.' });
+    const requestedType = String(b.dietaryType).toUpperCase();
+    const normalized = requestedType === 'NON_VEG' || requestedType === 'BOTH'
+      ? [requestedType]
+      : normalizeVegetarianTags({ dietaryType: requestedType });
+    const restaurant = await db.prepare('SELECT restaurant_type, vegetarian_confirmed FROM restaurants WHERE id = ?').get(restaurantId);
+    if (!normalized || (isVegetarianOnlyRestaurant(restaurant?.restaurant_type, restaurant?.vegetarian_confirmed) &&
+        (requestedType === 'NON_VEG' || requestedType === 'BOTH'))) {
+      res.status(400).json({ error: 'This restaurant dietary configuration does not allow that category.' });
       return;
     }
-    nextCategoryDietary = normalized[0];
+    nextCategoryDietary = requestedType === 'NON_VEG' || requestedType === 'BOTH' ? requestedType : normalized[0];
   }
   const category = await db.prepare('UPDATE categories SET name = ?, description = ?, sort_order = ?, is_active = ?, dietary_type = ? WHERE id = ? AND restaurant_id = ? RETURNING *').get(
     b.name ?? existing.name,
@@ -772,12 +794,27 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     return;
   }
 
-  if (isVeg === false || isVeg === 0) {
-    res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu items only. Non-vegetarian items are not permitted.' });
+  const vegetarianItem = isVeg !== false && isVeg !== 0;
+  const category = await getDb().prepare(`
+    SELECT c.id, c.dietary_type, r.restaurant_type, r.vegetarian_confirmed
+    FROM categories c JOIN restaurants r ON r.id = c.restaurant_id
+    WHERE c.id = ? AND c.restaurant_id = ?
+  `).get(categoryId, restaurantId);
+  if (!category) {
+    res.status(400).json({ error: 'Category not found for this restaurant' });
+    return;
+  }
+  if (!vegetarianItem && isVegetarianOnlyRestaurant(category.restaurant_type, category.vegetarian_confirmed)) {
+    res.status(400).json({ error: 'This vegetarian restaurant does not permit non-vegetarian menu items.' });
     return;
   }
 
-  const normalizedTags = normalizeVegetarianTags({ dietaryTags, dietaryType });
+  const normalizedTags = vegetarianItem
+    ? normalizeVegetarianTags({ dietaryTags, dietaryType })
+    : (dietaryType && String(dietaryType).toUpperCase() !== 'NON_VEG') ||
+        (Array.isArray(dietaryTags) && dietaryTags.some((tag: unknown) => String(tag).toUpperCase() !== 'NON_VEG'))
+      ? null
+      : ['NON_VEG'];
   if (!normalizedTags) {
     res.status(400).json({
       error: 'Invalid dietary classification. Only Vegetarian, Jain, Vegan, Swaminarayan, and No Onion No Garlic items are allowed.',
@@ -787,11 +824,6 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
   const normalizedDietary = normalizedTags.includes('VEGAN') && normalizedTags.length === 1 ? 'VEGAN' : normalizedTags[0];
 
   const db = getDb();
-  const category = await db.prepare('SELECT id FROM categories WHERE id = ? AND restaurant_id = ?').get(categoryId, restaurantId);
-  if (!category) {
-    res.status(400).json({ error: 'Category not found for this restaurant' });
-    return;
-  }
   if (kitchenStationId) {
     const station = await db.prepare('SELECT id FROM kitchen_stations WHERE id = ? AND restaurant_id = ?').get(kitchenStationId, restaurantId);
     if (!station) {
@@ -800,44 +832,62 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
     }
   }
   const mid = `item_${crypto.randomBytes(6).toString('hex')}`;
-  const saved = await db.prepare(
-    `INSERT INTO menu_items (
-       id, restaurant_id, category_id, kitchen_station_id, name, description, price, discount_percent,
-       image_url, is_veg, dietary_type, dietary_tags_json, is_available, prep_time_mins, spice_level, allergens,
-       is_bestseller, is_todays_special, variants_json, addons_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     RETURNING *`
-  ).get(
-    mid,
-    restaurantId,
-    categoryId,
-    kitchenStationId ?? null,
-    name,
-    description ?? '',
-    numPrice,
-    numDiscount,
-    imageUrl ?? '',
-    1,
-    normalizedDietary,
-    JSON.stringify(normalizedTags),
-    isAvailable !== undefined ? (isAvailable ? 1 : 0) : 1,
-    numPrep,
-    spiceLevel ?? 'MEDIUM',
-    allergens ?? '',
-    isBestseller ? 1 : 0,
-    isTodaysSpecial ? 1 : 0,
-    JSON.stringify(variants ?? [{ name: 'Regular', priceDelta: 0 }]),
-    JSON.stringify(addons ?? [])
-  );
+  const created = await withTransaction(async (txDb) => {
+    const plan = await lockPlanCapacity(txDb, restaurantId, 'menuItems');
+    if (!plan.configured) return { kind: 'plan' as const };
+    if (!plan.available) return { kind: 'limit' as const };
+    const saved = await txDb.prepare(
+      `INSERT INTO menu_items (
+         id, restaurant_id, category_id, kitchen_station_id, name, description, price, discount_percent,
+         image_url, is_veg, dietary_type, dietary_tags_json, is_available, prep_time_mins, spice_level, allergens,
+         is_bestseller, is_todays_special, variants_json, addons_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       RETURNING *`
+    ).get(
+      mid,
+      restaurantId,
+      categoryId,
+      kitchenStationId ?? null,
+      name,
+      description ?? '',
+      numPrice,
+      numDiscount,
+      imageUrl ?? '',
+      vegetarianItem ? 1 : 0,
+      normalizedDietary,
+      JSON.stringify(normalizedTags),
+      isAvailable !== undefined ? (isAvailable ? 1 : 0) : 1,
+      numPrep,
+      spiceLevel ?? 'MEDIUM',
+      allergens ?? '',
+      isBestseller ? 1 : 0,
+      isTodaysSpecial ? 1 : 0,
+      JSON.stringify(variants ?? [{ name: 'Regular', priceDelta: 0 }]),
+      JSON.stringify(addons ?? [])
+    );
+    return { kind: 'created' as const, saved };
+  });
+  if (created.kind === 'plan') {
+    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding menu items.' });
+    return;
+  }
+  if (created.kind === 'limit') {
+    res.status(403).json({ error: 'Menu item limit reached for the current plan.' });
+    return;
+  }
 
-  res.status(201).json({ item: { ...saved, dietaryTags: normalizedTags } });
+  res.status(201).json({ item: { ...created.saved, dietaryTags: normalizedTags } });
 });
 
 router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
-  const existing = await db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(req.params.itemId, restaurantId) as
+  const existing = await db.prepare(`
+    SELECT m.*, r.restaurant_type, r.vegetarian_confirmed
+    FROM menu_items m JOIN restaurants r ON r.id = m.restaurant_id
+    WHERE m.id = ? AND m.restaurant_id = ?
+  `).get(req.params.itemId, restaurantId) as
     | Record<string, any>
     | undefined;
   if (!existing) {
@@ -879,18 +929,23 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
       return;
     }
   }
-  if (b.isVeg === false || b.isVeg === 0) {
-    res.status(400).json({ error: 'RestaurantOS supports exclusively vegetarian menu items only. Non-vegetarian items are not permitted.' });
+  const vegetarianItem = b.isVeg === undefined ? existing.is_veg === 1 : b.isVeg !== false && b.isVeg !== 0;
+  if (!vegetarianItem && isVegetarianOnlyRestaurant(existing.restaurant_type, existing.vegetarian_confirmed)) {
+    res.status(400).json({ error: 'This vegetarian restaurant does not permit non-vegetarian menu items.' });
     return;
   }
 
-  const nextTags =
-    b.dietaryTags !== undefined || b.dietaryType !== undefined
+  const nextTags = vegetarianItem
+    ? b.dietaryTags !== undefined || b.dietaryType !== undefined
       ? normalizeVegetarianTags({ dietaryTags: b.dietaryTags, dietaryType: b.dietaryType })
       : normalizeVegetarianTags({
           dietaryTags: existing.dietary_tags_json ? JSON.parse(existing.dietary_tags_json) : undefined,
           dietaryType: existing.is_veg === 1 ? existing.dietary_type : 'VEGETARIAN',
-        });
+        })
+    : b.dietaryType && String(b.dietaryType).toUpperCase() !== 'NON_VEG' ||
+        (Array.isArray(b.dietaryTags) && b.dietaryTags.some((tag: unknown) => String(tag).toUpperCase() !== 'NON_VEG'))
+      ? null
+      : ['NON_VEG'];
   if (!nextTags) {
     res.status(400).json({
       error: 'Invalid dietary classification. Only Vegetarian, Jain, Vegan, Swaminarayan, and No Onion No Garlic items are allowed.',
@@ -902,7 +957,7 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
   const updated = await db.prepare(
     `UPDATE menu_items SET
        category_id = ?, name = ?, description = ?, price = ?, discount_percent = ?, image_url = ?,
-       is_veg = 1, dietary_type = ?, dietary_tags_json = ?, is_available = ?, is_bestseller = ?, is_todays_special = ?,
+       is_veg = ?, dietary_type = ?, dietary_tags_json = ?, is_available = ?, is_bestseller = ?, is_todays_special = ?,
        spice_level = ?, prep_time_mins = ?, variants_json = ?, addons_json = ?
      WHERE id = ? AND restaurant_id = ?
      RETURNING *`
@@ -913,6 +968,7 @@ router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
     b.price !== undefined ? Number(b.price) : existing.price,
     b.discountPercent !== undefined ? Number(b.discountPercent) : existing.discount_percent,
     b.imageUrl !== undefined ? b.imageUrl : existing.image_url,
+    vegetarianItem ? 1 : 0,
     nextDietary,
     JSON.stringify(nextTags),
     b.isAvailable !== undefined ? (b.isAvailable ? 1 : 0) : existing.is_available,
@@ -990,33 +1046,50 @@ router.post('/tables', async (req: AuthedRequest, res) => {
   const tid = `tbl_${crypto.randomBytes(6).toString('hex')}`;
   const qrToken = `qr_${randomToken()}`;
   const diningPin = generateTablePin();
-  const assignments = await db.prepare(`
-    SELECT EXISTS (SELECT 1 FROM floors WHERE id = ? AND restaurant_id = ?) AS floor_valid,
-           EXISTS (SELECT 1 FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1) AS waiter_valid
-  `).get(floorId ?? null, restaurantId, assignedWaiterId ?? null, restaurantId) as { floor_valid: boolean; waiter_valid: boolean };
-  if (floorId && !assignments.floor_valid) {
+  const created = await withTransaction(async (txDb) => {
+    const plan = await lockPlanCapacity(txDb, restaurantId, 'tables');
+    if (!plan.configured) return { kind: 'plan' as const };
+    if (!plan.available) return { kind: 'limit' as const };
+    const assignments = await txDb.prepare(`
+      SELECT EXISTS (SELECT 1 FROM floors WHERE id = ? AND restaurant_id = ?) AS floor_valid,
+             EXISTS (SELECT 1 FROM users WHERE id = ? AND restaurant_id = ? AND role IN ('WAITER','MANAGER') AND is_active = 1) AS waiter_valid
+    `).get(floorId ?? null, restaurantId, assignedWaiterId ?? null, restaurantId) as { floor_valid: boolean; waiter_valid: boolean };
+    if (floorId && !assignments.floor_valid) return { kind: 'floor' as const };
+    if (assignedWaiterId && !assignments.waiter_valid) return { kind: 'waiter' as const };
+    const table = await txDb.prepare(
+      `INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, assigned_waiter_id, qr_token, dining_pin, dining_pin_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)
+       RETURNING *`
+    ).get(
+      tid,
+      restaurantId,
+      floorId ?? null,
+      tableNumber.toUpperCase(),
+      label ?? `Table ${tableNumber}`,
+      Number(capacity ?? 4),
+      assignedWaiterId ?? null,
+      qrToken,
+      hashTablePin(diningPin)
+    );
+    return { kind: 'created' as const, table };
+  });
+  if (created.kind === 'plan') {
+    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding tables.' });
+    return;
+  }
+  if (created.kind === 'limit') {
+    res.status(403).json({ error: 'Restaurant table limit reached for the current plan.' });
+    return;
+  }
+  if (created.kind === 'floor') {
     res.status(400).json({ error: 'Floor does not belong to this restaurant' });
     return;
   }
-  if (assignedWaiterId && !assignments.waiter_valid) {
+  if (created.kind === 'waiter') {
     res.status(400).json({ error: 'Assigned staff member does not belong to this restaurant' });
     return;
   }
-  const table = await db.prepare(
-    `INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, assigned_waiter_id, qr_token, dining_pin, dining_pin_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)
-     RETURNING *`
-  ).get(
-    tid,
-    restaurantId,
-    floorId ?? null,
-    tableNumber.toUpperCase(),
-    label ?? `Table ${tableNumber}`,
-    Number(capacity ?? 4),
-    assignedWaiterId ?? null,
-    qrToken,
-    hashTablePin(diningPin)
-  ) as any;
+  const table = created.table as any;
 
   const { dining_pin_hash: _pinHash, ...safeTable } = table;
   res.status(201).json({ table: { ...safeTable, dining_pin: diningPin } });
@@ -1287,22 +1360,38 @@ router.post('/staff', ownerOnly, async (req: AuthedRequest, res) => {
     return;
   }
   const uid = `usr_${crypto.randomBytes(6).toString('hex')}`;
-  const staffMember = await db.prepare(
-    `INSERT INTO users (id, restaurant_id, name, email, phone, password_hash, role, section_id, department_name, permissions_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     RETURNING id, name, email, phone, role, section_id, department_name, permissions_json, is_active`
-  ).get(
-    uid,
-    restaurantId,
-    name,
-    email,
-    phone ?? '',
-    await hashPassword(password),
-    role,
-    sectionId ?? null,
-    departmentName ?? '',
-    JSON.stringify(Array.isArray(permissions) ? permissions : [])
-  );
+  const passwordHash = await hashPassword(password);
+  const created = await withTransaction(async (txDb) => {
+    const plan = await lockPlanCapacity(txDb, restaurantId, 'staff');
+    if (!plan.configured) return { kind: 'plan' as const };
+    if (!plan.available) return { kind: 'limit' as const };
+    const staffMember = await txDb.prepare(
+      `INSERT INTO users (id, restaurant_id, name, email, phone, password_hash, role, section_id, department_name, permissions_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       RETURNING id, name, email, phone, role, section_id, department_name, permissions_json, is_active`
+    ).get(
+      uid,
+      restaurantId,
+      name,
+      email,
+      phone ?? '',
+      passwordHash,
+      role,
+      sectionId ?? null,
+      departmentName ?? '',
+      JSON.stringify(Array.isArray(permissions) ? permissions : [])
+    );
+    return { kind: 'created' as const, staffMember };
+  });
+  if (created.kind === 'plan') {
+    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding staff.' });
+    return;
+  }
+  if (created.kind === 'limit') {
+    res.status(403).json({ error: 'Staff limit reached for the current plan.' });
+    return;
+  }
+  const staffMember = created.staffMember;
   await recordSecurityEvent({
     restaurantId,
     userId: req.user?.userId,
@@ -1338,7 +1427,12 @@ router.patch('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Staff section does not belong to this restaurant' });
     return;
   }
-  const staffMember = await db.prepare(
+  const updated = await withTransaction(async (txDb) => {
+    if (b.isActive === true && existing.is_active !== 1) {
+      const plan = await lockPlanCapacity(txDb, restaurantId, 'staff');
+      if (!plan.configured || !plan.available) return undefined;
+    }
+    return await txDb.prepare(
     `UPDATE users SET name = ?, phone = ?, role = ?, section_id = ?, department_name = ?, permissions_json = ?, is_active = ?
      WHERE id = ? AND restaurant_id = ?
      RETURNING id, name, email, phone, role, section_id, department_name, permissions_json, is_active`
@@ -1352,7 +1446,13 @@ router.patch('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     b.isActive !== undefined ? (b.isActive ? 1 : 0) : existing.is_active,
     req.params.staffId,
     restaurantId
-  );
+    );
+  });
+  if (!updated) {
+    res.status(403).json({ error: 'Staff limit reached or restaurant plan is not configured.' });
+    return;
+  }
+  const staffMember = updated;
   if (nextRole !== existing.role || Boolean(b.isActive !== undefined && (b.isActive ? 1 : 0) !== existing.is_active)) {
     await recordSecurityEvent({
       restaurantId,
@@ -1448,7 +1548,10 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
       SELECT id FROM staff_invitations WHERE restaurant_id = ? AND lower(email) = lower(?)
         AND status = 'PENDING' AND expires_at::timestamptz > CURRENT_TIMESTAMP
     `).get(restaurantId, email.trim());
-    if (pending) return false;
+    if (pending) return { kind: 'duplicate' as const };
+    const plan = await lockPlanCapacity(txDb, restaurantId, 'staff');
+    if (!plan.configured) return { kind: 'plan' as const };
+    if (!plan.available) return { kind: 'limit' as const };
     const invitation = await txDb.prepare(
       `INSERT INTO staff_invitations
         (id, restaurant_id, section_id, department_name, full_name, email, phone, role,
@@ -1480,12 +1583,22 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
       subject: `Your EasyDine staff invitation for ${restaurant.name}`,
       text: `Hello ${fullName.trim()},\n\nYou have been invited to join ${restaurant.name} as ${role}. Accept your invitation within 7 days: ${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
     }, txDb);
-    return invitation;
+    if (!invitation) throw new Error('Invitation was not created');
+    return { kind: 'created' as const, invitation };
   });
-  if (!created) {
+  if (created.kind === 'duplicate') {
     res.status(409).json({ error: 'An active invitation already exists for this address' });
     return;
   }
+  if (created.kind === 'plan') {
+    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before inviting staff.' });
+    return;
+  }
+  if (created.kind === 'limit') {
+    res.status(403).json({ error: 'Staff limit reached for the current plan.' });
+    return;
+  }
+  const invitation = created.invitation;
   await recordSecurityEvent({
     restaurantId,
     userId: req.user?.userId,
@@ -1516,7 +1629,7 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
   });
 
   res.status(201).json({
-    invitation: { ...created, permissions: JSON.parse(created.permissions_json || '[]') },
+    invitation: { ...invitation, permissions: JSON.parse(invitation.permissions_json || '[]') },
     inviteUrl,
   });
 });
@@ -1882,16 +1995,22 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
   const existing = loaded;
   const existingSet = loaded?.settings_row;
 
-  if (b.restaurantType !== undefined && !isEligibleVegetarianRestaurantType(b.restaurantType)) {
-    res.status(400).json({ error: 'RestaurantOS accepts exclusively vegetarian restaurant types only.' });
+  const nextRestaurantType = b.restaurantType !== undefined
+    ? String(b.restaurantType).toUpperCase()
+    : String(existing.restaurant_type || 'PURE_VEG').toUpperCase();
+  if (b.restaurantType !== undefined && !isSupportedRestaurantType(nextRestaurantType)) {
+    res.status(400).json({ error: 'Choose a supported vegetarian, non-vegetarian, or mixed restaurant type.' });
     return;
   }
-  if (b.vegetarianConfirmed === false) {
-    res.status(400).json({ error: 'Vegetarian-only compliance confirmation is required on RestaurantOS.' });
+  const nextVegetarianOnly = b.restaurantType !== undefined
+    ? isEligibleVegetarianRestaurantType(nextRestaurantType)
+    : isVegetarianOnlyRestaurant(nextRestaurantType, existing.vegetarian_confirmed);
+  if (nextVegetarianOnly && b.vegetarianConfirmed === false) {
+    res.status(400).json({ error: 'Vegetarian-only restaurants must keep the compliance confirmation enabled.' });
     return;
   }
-  const nextConfirmed = b.vegetarianConfirmed === true ? 1 : existing.vegetarian_confirmed ? 1 : 0;
-  if (b.onboardingCompleted && nextConfirmed !== 1) {
+  const nextConfirmed = nextVegetarianOnly ? (b.vegetarianConfirmed === true || existing.vegetarian_confirmed === 1 ? 1 : 0) : 0;
+  if (b.onboardingCompleted && nextVegetarianOnly && nextConfirmed !== 1) {
     res.status(400).json({ error: 'You must confirm that your restaurant serves exclusively vegetarian food before completing setup.' });
     return;
   }
@@ -1934,7 +2053,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         b.openingHours ?? existing.opening_hours,
         b.currency ?? existing.currency,
         b.currencySymbol ?? existing.currency_symbol,
-        b.restaurantType ? String(b.restaurantType).toUpperCase() : existing.restaurant_type,
+        nextRestaurantType,
         b.foodCategory ?? existing.food_category,
         nextConfirmed,
         b.gstRegistered !== undefined ? (b.gstRegistered ? 1 : 0) : existing.gst_registered,

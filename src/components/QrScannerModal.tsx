@@ -169,7 +169,7 @@ export function QrScannerModal({ open, onClose, onDetected, onFallbackManual }: 
             </div>
             <div>
               <h3 className="text-sm font-bold text-[#202124]">Scan Table QR Code</h3>
-              <p className="text-[11px] text-[#686B78]">Instant contactless pure-veg dine-in ordering</p>
+              <p className="text-[11px] text-[#686B78]">Instant contactless dine-in ordering</p>
             </div>
           </div>
           <button

@@ -263,7 +263,7 @@ async function advanceMultiplayerQuestion(
   const countdownEndsAt = Date.now() + 15000;
   const timer = setTimeout(() => {
     void advanceMultiplayerQuestion(io, roomId, room.restaurant_id, room.table_session_id).catch((error) => {
-      console.error('Failed to advance multiplayer question:', error);
+      console.error('Failed to advance multiplayer question', { errorType: error instanceof Error ? error.name : 'UnknownError' });
     });
   }, 15000);
 
@@ -382,7 +382,19 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       | { userId: string; restaurantId: string | null; role: string; sessionId: string }
       | undefined;
     const runWithContext = (event: string, work: () => Promise<void>): void => {
-      void withSocketDatabaseContext(socket, work).catch((error) => {
+      void withSocketDatabaseContext(socket, async () => {
+        if (event.startsWith('gameroom:')) {
+          const enabled = await getDb().prepare(`
+            SELECT p.games_enabled FROM restaurants r JOIN plans p ON p.id = r.subscription_plan_id
+            WHERE r.id = ? AND r.is_active = 1
+          `).get(socket.data.restaurantId ?? null);
+          if (enabled?.games_enabled !== 1) {
+            socket.emit('gameroom:error', { error: 'Games are unavailable for this restaurant plan' });
+            return;
+          }
+        }
+        await work();
+      }).catch((error) => {
         logSocketFailure(event, error);
         socket.emit('socket:error', { error: 'Unable to process request' });
       });
@@ -563,7 +575,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       const countdownEndsAt = Date.now() + 15000;
       const timer = setTimeout(() => {
         void advanceMultiplayerQuestion(io, room.id, room.restaurant_id, room.table_session_id).catch((error) => {
-          console.error('Failed to advance multiplayer question:', error);
+          console.error('Failed to advance multiplayer question', { errorType: error instanceof Error ? error.name : 'UnknownError' });
         });
       }, 15000);
       roomTimers.set(room.id, { timer, countdownEndsAt });
@@ -625,7 +637,7 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       if (pending.cnt === 0) {
         setTimeout(() => {
           void advanceMultiplayerQuestion(io, room.id, room.restaurant_id, room.table_session_id).catch((error) => {
-            console.error('Failed to advance multiplayer question:', error);
+            console.error('Failed to advance multiplayer question', { errorType: error instanceof Error ? error.name : 'UnknownError' });
           });
         }, 1200);
       }
@@ -693,9 +705,14 @@ export async function initializeSocketRedisAdapter(io: SocketIOServer): Promise<
   } catch (error) {
     pubClient.disconnect();
     subClient.disconnect();
-    console.error('Socket.IO Redis adapter unavailable; using single-instance sockets', {
+    console.error(process.env.NODE_ENV === 'production'
+      ? 'Socket.IO Redis adapter unavailable; production startup will stop'
+      : 'Socket.IO Redis adapter unavailable; using single-instance sockets', {
       errorType: error instanceof Error ? error.name : 'UnknownError',
     });
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Socket.IO Redis adapter failed its production startup check');
+    }
   }
 }
 

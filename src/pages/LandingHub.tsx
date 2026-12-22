@@ -11,24 +11,26 @@ import {
   ExternalLink,
   Gamepad2,
   HandPlatter,
-  Leaf,
   Lock,
   LogOut,
-  Mail,
   MapPin,
   Menu,
   Package,
   QrCode,
   Receipt,
-  Search,
   ShieldCheck,
   Sparkles,
   Store,
   Users,
+  UserPlus,
+  ClipboardList,
+  TrendingUp,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { RestaurantSearch, type RestaurantSuggestion } from '../components/RestaurantSearch';
+import { EmailOtpForm, type EmailOtpFlow } from '../components/EmailOtpForm';
 import { DishVisual } from '../components/DishVisual';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
@@ -36,10 +38,11 @@ import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
 import { roleDefaultPath, type AuthUser } from '../lib/auth-user';
 import { apiFetch } from '../lib/api';
 import {
+  RESTAURANT_TYPE_OPTIONS,
   VEGETARIAN_CUISINES,
-  VEGETARIAN_RESTAURANT_TYPES,
   extractItemDietaryTags,
   formatRestaurantTypeLabel,
+  isVegetarianOnlyRestaurant,
 } from '../lib/vegetarian';
 
 export type { AuthUser } from '../lib/auth-user';
@@ -59,7 +62,7 @@ interface PublicRestaurant {
   address?: string;
   restaurant_type?: string;
   food_category?: string;
-  veg_item_count?: number;
+  menu_item_count?: number;
   first_table?: string;
   operational_status?: string;
   accepting_orders?: boolean;
@@ -97,8 +100,9 @@ export function LandingHub({
   const [inviteCodeInput, setInviteCodeInput] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  // Public Pure Veg Restaurants Directory
+  // Public restaurant directory
   const [restaurants, setRestaurants] = useState<PublicRestaurant[]>([]);
+  const [directoryCuisines, setDirectoryCuisines] = useState<string[]>([]);
   const [loadingRestaurants, setLoadingRestaurants] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
@@ -133,6 +137,13 @@ export function LandingHub({
   const [mfaCode, setMfaCode] = useState('');
   const [mfaError, setMfaError] = useState('');
   const [mfaResult, setMfaResult] = useState<any>(null);
+  const [emailOtpFlow, setEmailOtpFlow] = useState<EmailOtpFlow | null>(null);
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regConsent, setRegConsent] = useState(false);
+  const beginEmailOtp = (flow: EmailOtpFlow) => {
+    setEmailOtpFlow(flow);
+    setAuthModal(null);
+  };
   const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<'request' | 'reset' | null>(null);
   const [passwordRecoveryToken, setPasswordRecoveryToken] = useState('');
   const [recoveryPassword, setRecoveryPassword] = useState('');
@@ -201,6 +212,11 @@ export function LandingHub({
       body: JSON.stringify({ token }),
     })
       .then(async (result) => {
+        if (result.loginRequired) {
+          setAuthModal('LOGIN');
+          setRecoveryNotice('Email verified. Sign in to continue.');
+          return;
+        }
         if (result.mfaSetupRequired) {
           await beginMfaSetup(result.challengeToken);
           return;
@@ -215,38 +231,72 @@ export function LandingHub({
       });
   }, []);
 
-  const [contactForm, setContactForm] = useState({ name: '', email: '', restaurant: '', message: '' });
-  const [draftRequested, setDraftRequested] = useState(false);
+  const [contactForm, setContactForm] = useState({ name: '', email: '', restaurant: '', mobile: '', subject: '', message: '', website: '' });
+  const [contactState, setContactState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const contactAttempt = useRef<{ payload: string; id: string } | null>(null);
+  const contactSending = useRef(false);
+  const [directoryMore, setDirectoryMore] = useState(false);
+  const [directoryLoadingMore, setDirectoryLoadingMore] = useState(false);
+  const directoryRequest = useRef<AbortController | null>(null);
+  const [menuPreviewError, setMenuPreviewError] = useState('');
 
   useEffect(() => {
     if (initialAuthMode) setAuthModal(initialAuthMode);
   }, [initialAuthMode]);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    directoryRequest.current?.abort();
+    directoryRequest.current = controller;
     setLoadingRestaurants(true);
-    apiFetch<{ restaurants: PublicRestaurant[] }>('/api/public/restaurants')
+    setDirectoryLoadingMore(false);
+    const params = new URLSearchParams({ q: searchQuery, type: typeFilter === 'ALL' ? '' : typeFilter, cuisine: cuisineFilter === 'ALL' ? '' : cuisineFilter });
+    const timer = window.setTimeout(() => {
+    apiFetch<{ restaurants: PublicRestaurant[]; hasMore: boolean; cuisines?: string[] }>('/api/public/restaurants?' + params, { signal: controller.signal })
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setRestaurants(Array.isArray(res?.restaurants) ? res.restaurants : []);
+        setDirectoryMore(Boolean(res.hasMore));
+        if (res.cuisines) setDirectoryCuisines(res.cuisines);
       })
       .catch(() => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         setRestaurants([]);
+        setDirectoryMore(false);
       })
       .finally(() => {
-        if (active) setLoadingRestaurants(false);
+        if (!controller.signal.aborted) setLoadingRestaurants(false);
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+    }, searchQuery ? 275 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [searchQuery, typeFilter, cuisineFilter]);
+
+  useEffect(() => () => directoryRequest.current?.abort(), []);
+
+  const loadMoreRestaurants = async () => {
+    if (directoryLoadingMore) return;
+    const controller = new AbortController();
+    directoryRequest.current = controller;
+    setDirectoryLoadingMore(true);
+    const params = new URLSearchParams({ q: searchQuery, type: typeFilter === 'ALL' ? '' : typeFilter,
+      cuisine: cuisineFilter === 'ALL' ? '' : cuisineFilter, offset: String(restaurants.length) });
+    try {
+      const result = await apiFetch<{ restaurants: PublicRestaurant[]; hasMore: boolean }>('/api/public/restaurants?' + params, { signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setRestaurants(previous => [...previous, ...result.restaurants]);
+        setDirectoryMore(result.hasMore);
+      }
+    } catch {
+      if (!controller.signal.aborted) setDirectoryMore(false);
+    } finally {
+      if (!controller.signal.aborted) setDirectoryLoadingMore(false);
+    }
+  };
 
   const supportedCuisineCards = useMemo(() => {
-    if (restaurants.length === 0) return [];
-    const textPool = restaurants.map((r) => String(r.food_category || '').toLowerCase()).join(' ');
+    const textPool = directoryCuisines.join(' ').toLowerCase();
     return CUISINE_VISUALS.filter((c) => textPool.includes(c.name.toLowerCase()));
-  }, [restaurants]);
+  }, [directoryCuisines]);
 
   const filteredRestaurants = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -267,13 +317,67 @@ export function LandingHub({
     });
   }, [restaurants, searchQuery, typeFilter, cuisineFilter]);
 
-  const openMenuPreview = async (rest: PublicRestaurant) => {
+  const openMenuPreview = async (rest: Pick<PublicRestaurant, 'slug'>) => {
     setMenuPreviewLoading(true);
+    setMenuPreviewError('');
     try {
       const data = await apiFetch<any>(`/api/public/r/${encodeURIComponent(rest.slug)}/menu`);
       setMenuPreviewModal(data);
+    } catch {
+      setMenuPreviewError('Unable to open this restaurant menu. Please try again.');
     } finally {
       setMenuPreviewLoading(false);
+    }
+  };
+
+  const selectRestaurant = (rest: RestaurantSuggestion) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('menu', rest.slug);
+    window.history.pushState({}, '', url);
+    void openMenuPreview(rest);
+  };
+
+  useEffect(() => {
+    const openFromUrl = () => {
+      const slug = new URLSearchParams(window.location.search).get('menu');
+      if (slug) void openMenuPreview({ slug });
+      else setMenuPreviewModal(null);
+    };
+    openFromUrl();
+    window.addEventListener('popstate', openFromUrl);
+    return () => window.removeEventListener('popstate', openFromUrl);
+  }, []);
+
+  const closeMenuPreview = () => {
+    setMenuPreviewModal(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('menu')) {
+      url.searchParams.delete('menu');
+      window.history.replaceState({}, '', url);
+    }
+  };
+
+  const sendContact = async (event: FormEvent) => {
+    event.preventDefault();
+    if (contactSending.current) return;
+    const payload = JSON.stringify(contactForm);
+    if (contactAttempt.current?.payload !== payload) {
+      contactAttempt.current = { payload, id: crypto.randomUUID() };
+    }
+    contactSending.current = true;
+    setContactState('sending');
+    try {
+      const result = await apiFetch<{ sent: boolean }>('/api/contact', {
+        method: 'POST', body: JSON.stringify({ ...contactForm, submissionId: contactAttempt.current.id }),
+      });
+      if (!result.sent) throw new Error('Message not accepted');
+      setContactForm({ name: '', email: '', restaurant: '', mobile: '', subject: '', message: '', website: '' });
+      contactAttempt.current = null;
+      setContactState('sent');
+    } catch {
+      setContactState('error');
+    } finally {
+      contactSending.current = false;
     }
   };
 
@@ -328,6 +432,11 @@ export function LandingHub({
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
+      if ((res as any).emailOtpRequired) {
+        beginEmailOtp(res as any);
+        setPassword('');
+        return;
+      }
       if ((res as any).mfaRequired) {
         setMfaFlow({ challengeToken: (res as any).challengeToken, setup: false });
         setMfaCode('');
@@ -354,11 +463,12 @@ export function LandingHub({
     setRecoveryLoading(true);
     try {
       if (passwordRecoveryMode === 'request') {
-        await apiFetch('/api/auth/password/forgot', {
+        const result = await apiFetch<{ challengeToken: string; resendAfter: number }>('/api/auth/password/forgot', {
           method: 'POST',
           body: JSON.stringify({ email }),
         });
-        setRecoveryNotice('If the account exists, password recovery instructions will be sent.');
+        setPasswordRecoveryMode(null);
+        beginEmailOtp({ ...result, purpose: 'RESET', maskedEmail: email.replace(/^(.).*@/, '$1***@') });
       } else if (passwordRecoveryMode === 'reset') {
         if (recoveryPassword !== recoveryPasswordConfirm) {
           setRecoveryError('Passwords do not match.');
@@ -385,20 +495,23 @@ export function LandingHub({
     e.preventDefault();
     if (regLoading || regNotice) return;
     setRegError('');
-    if (!regForm.vegetarianConfirmed) {
+    if (regForm.password !== regConfirmPassword || !regConsent) {
+      setRegError('Confirm your password and accept the terms and privacy notice.');
+      return;
+    }
+    if (isVegetarianOnlyRestaurant(regForm.restaurantType) && !regForm.vegetarianConfirmed) {
       setRegError('You must confirm that your restaurant serves exclusively vegetarian food.');
       return;
     }
     setRegLoading(true);
     try {
-      const res = await apiFetch<{ verificationRequired: boolean }>('/api/auth/register-restaurant', {
+      const res = await apiFetch<EmailOtpFlow>('/api/auth/register-restaurant', {
         method: 'POST',
-        body: JSON.stringify(regForm),
+        body: JSON.stringify({ ...regForm, confirmPassword: regConfirmPassword, consent: regConsent }),
       });
-      if (res.verificationRequired) {
-        setRegNotice('Check your inbox and spam folder for a verification link. If this email already has an account, sign in or use Forgot password.');
-        setResendWait(60);
-      }
+      beginEmailOtp(res);
+      setRegForm(p => ({ ...p, password: '' }));
+      setRegConfirmPassword('');
     } catch (err: any) {
       setRegError(err.status === 409
         ? 'This restaurant URL is taken. Choose a different slug or sign in to your existing restaurant.'
@@ -420,6 +533,11 @@ export function LandingHub({
           body: JSON.stringify({ challengeToken: mfaFlow.challengeToken, code: mfaCode.trim() }),
         }
       );
+      if (result.emailOtpRequired) {
+        setMfaFlow(null);
+        beginEmailOtp(result);
+        return;
+      }
       if (mfaFlow.setup) {
         setMfaResult(result);
         setMfaFlow(null);
@@ -589,8 +707,8 @@ export function LandingHub({
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-16 lg:py-20 grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             <div className="lg:col-span-6 space-y-5">
               <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#ECFDF5] border border-[#16803C]/25 text-[#16803C] text-xs font-bold">
-                <VegIndicator size="sm" />
-                <span>100% Pure Vegetarian · Dine-In Discovery &amp; Ordering</span>
+                <Store className="w-3.5 h-3.5" />
+                <span>Restaurant Discovery · Dine-In Ordering</span>
               </div>
 
               <h1 className="text-3xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight text-[#202124] leading-[1.08]">
@@ -600,32 +718,15 @@ export function LandingHub({
               </h1>
 
               <p className="text-sm sm:text-base text-[#686B78] max-w-xl leading-relaxed">
-                Discover pure vegetarian restaurants, explore delicious menus, scan your table QR code and enjoy a smarter dining experience.
+                Discover restaurants, cafés and dining spaces, explore menus and scan your table QR code for a simpler dining experience.
               </p>
 
               {/* Prominent Restaurant Search */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  scrollToExplore();
-                }}
-                className="bg-white p-2 rounded-2xl border border-[#E5E7EB] shadow-[0_8px_24px_rgba(32,33,36,0.08)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-              >
-                <div className="relative flex-1 flex items-center">
-                  <Search className="w-4 h-4 text-[#686B78] absolute left-3.5 pointer-events-none" aria-hidden="true" />
-                  <input
-                    type="text"
-                    aria-label="Search vegetarian restaurants"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search restaurant, cuisine, city, or Jain / Vegan..."
-                    className="w-full pl-10 pr-3 py-2.5 rounded-xl bg-transparent text-sm text-[#202124] placeholder:text-[#8A8D98] focus:outline-none"
-                  />
-                </div>
-                <EdButton type="submit" size="md" className="shrink-0">
-                  Find Restaurants
-                </EdButton>
-              </form>
+              <RestaurantSearch
+                onSearch={query => { setSearchQuery(query); scrollToExplore(); }}
+                onSelect={selectRestaurant}
+              />
+              {menuPreviewError && <p role="alert" className="text-sm text-[#B42318]">{menuPreviewError}</p>}
 
               {/* Primary Hero Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -652,7 +753,7 @@ export function LandingHub({
 
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs font-medium text-[#686B78]">
                 <span className="inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#16803C]" /> Verified Pure Veg Kitchens
+                    <ShieldCheck className="w-4 h-4 text-[#16803C]" /> Restaurant Dietary Labels
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <QrCode className="w-4 h-4 text-[#FC8019]" /> Instant Table QR + PIN Security
@@ -669,7 +770,7 @@ export function LandingHub({
                 <div className="col-span-2 sm:col-span-7 relative rounded-3xl overflow-hidden border border-[#E5E7EB] shadow-[0_16px_36px_rgba(32,33,36,0.12)] bg-white">
                   <img
                     src="/src/assets/images/hero_saffron_bistro_1796100277404.webp"
-                    alt="Warm pure vegetarian Indian dining table with curries, naan, and rice"
+                    alt="Warm Indian dining table with curries, naan, and rice"
                     width={1280}
                     height={853}
                     fetchPriority="high"
@@ -677,7 +778,7 @@ export function LandingHub({
                   />
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#202124]/85 via-[#202124]/30 to-transparent p-4">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold mb-1.5">
-                      <VegIndicator size="sm" /> Fresh Dine-In Table Experience
+                      <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" /> Fresh Dine-In Table Experience
                     </div>
                     <div className="text-white font-bold text-sm sm:text-base">
                       Browse Menus · Customize · Track Live
@@ -689,7 +790,7 @@ export function LandingHub({
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
                     <img
                       src="/src/assets/images/dish_paneer_tikka_1796100277273.webp"
-                      alt="Char-grilled pure veg paneer tikka skewers with mint chutney"
+                      alt="Char-grilled paneer tikka skewers with mint chutney"
                       width={800}
                       height={600}
                       className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
@@ -702,7 +803,7 @@ export function LandingHub({
                   <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
                     <img
                       src="/src/assets/images/dish_biryani_pot_1796100277940.webp"
-                      alt="Clay pot pure vegetarian saffron dum biryani with raita"
+                      alt="Clay pot saffron dum biryani with raita"
                       width={800}
                       height={600}
                       className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
@@ -714,6 +815,8 @@ export function LandingHub({
                   </div>
                 </div>
               </div>
+
+
             </div>
           </div>
         </section>
@@ -725,10 +828,10 @@ export function LandingHub({
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <h2 className="text-xl sm:text-2xl font-bold text-[#202124] tracking-tight">
-                    Explore by Vegetarian Cuisine
+                    Explore by Cuisine
                   </h2>
                   <p className="text-xs sm:text-sm text-[#686B78] mt-0.5">
-                    Tap a cuisine available on EasyDine to filter nearby pure-veg kitchens.
+                    Tap a cuisine to filter restaurants on EasyDine.
                   </p>
                 </div>
                 {cuisineFilter !== 'ALL' && (
@@ -778,37 +881,37 @@ export function LandingHub({
           </section>
         )}
 
-        {/* Explore Pure Veg Restaurants Discovery Directory */}
+        {/* Restaurant Discovery Directory */}
         <section id="explore" className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-6">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.14em] text-[#16803C] font-bold">
-                <Leaf className="w-3.5 h-3.5" /> Pure Vegetarian Restaurant Directory
+                <Store className="w-3.5 h-3.5" /> Restaurant Directory
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-[#202124] tracking-tight">
                 Discover Dine-In Restaurants
               </h2>
               <p className="text-sm text-[#686B78]">
-                Preview full vegetarian menus anytime. To place a dine-in order, scan your table QR or enter your 4-digit Table PIN.
+                Preview menus and dietary labels anytime. To place a dine-in order, scan your table QR or enter your 4-digit Table PIN.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
               <EdSearchBar
                 value={searchQuery}
-                onChange={setSearchQuery}
+                onChange={value => setSearchQuery(value.slice(0, 100))}
                 placeholder="Filter by name, cuisine, city..."
                 ariaLabel="Filter restaurants"
                 className="w-full sm:w-72"
               />
               <select
-                aria-label="Filter by vegetarian restaurant type"
+                aria-label="Filter by restaurant type"
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
                 className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
               >
-                <option value="ALL">All Veg Types</option>
-                {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
+                <option value="ALL">All Restaurant Types</option>
+                {RESTAURANT_TYPE_OPTIONS.map((rt) => (
                   <option key={rt.code} value={rt.code}>
                     {rt.label}
                   </option>
@@ -854,8 +957,8 @@ export function LandingHub({
           ) : filteredRestaurants.length === 0 ? (
             <EdEmptyState
               icon={<UtensilsCrossed className="w-6 h-6" />}
-              title="No matching pure-vegetarian restaurants found"
-              description="Try clearing your search or dietary filters to explore all registered pure-vegetarian restaurants."
+              title="No matching restaurants found"
+              description="Try clearing your search or filters to explore all registered restaurants."
               action={
                 (searchQuery || typeFilter !== 'ALL' || cuisineFilter !== 'ALL') ? (
                   <EdButton
@@ -891,8 +994,8 @@ export function LandingHub({
                           className="w-full h-full object-cover"
                         />
                         <div className="absolute top-3 left-3 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold shadow-xs">
-                          <VegIndicator size="sm" />
-                          <span>Pure Veg</span>
+                          <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{formatRestaurantTypeLabel(rest.restaurant_type)}</span>
                         </div>
                         <div
                           className={`absolute top-3 right-3 px-2.5 py-1 rounded-full text-[11px] font-bold shadow-xs ${isClosed
@@ -939,7 +1042,7 @@ export function LandingHub({
                               <Clock className="w-3.5 h-3.5 text-[#686B78] shrink-0" aria-hidden="true" />
                               <span className="truncate">{rest.opening_hours || '11:00 AM – 11:00 PM'}</span>
                             </span>
-                            <EdBadge tone="green">{rest.veg_item_count ?? 0} Dishes</EdBadge>
+                            <EdBadge tone="green">{rest.menu_item_count ?? 0} Dishes</EdBadge>
                           </div>
                         </div>
                       </div>
@@ -971,29 +1074,36 @@ export function LandingHub({
               })}
             </div>
           )}
+          {directoryMore && !loadingRestaurants && (
+            <div className="flex justify-center">
+              <EdButton variant="outline" onClick={loadMoreRestaurants} disabled={directoryLoadingMore}>
+                {directoryLoadingMore ? 'Loading…' : 'Load more restaurants'}
+              </EdButton>
+            </div>
+          )}
         </section>
 
-        {/* How EasyDine Works — 6 Clear Steps */}
+        {/* How EasyDine Works */}
         <section id="how-it-works" className="bg-white border-y border-[#E5E7EB]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 space-y-12">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
-              <EdBadge tone="orange">How EasyDine Works</EdBadge>
+              <EdBadge tone="orange">For Restaurant Owners</EdBadge>
               <h2 className="text-2xl sm:text-4xl font-extrabold text-[#202124] tracking-tight">
-                A smarter pure-veg dine-in flow from seat to bill
+                How EasyDine Works
               </h2>
               <p className="text-sm text-[#686B78]">
-                No app download required. Simply sit at your table, scan the QR, and enjoy fresh food.
+                Everything you need to manage your restaurant, from setup to everyday operations, in one powerful platform.
               </p>
             </div>
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {[
-                { step: '01', title: 'Visit a vegetarian restaurant', desc: 'Discover 100% pure-vegetarian restaurants on EasyDine and take a seat at your dining table.', icon: Store },
-                { step: '02', title: 'Scan the table QR code', desc: 'Scan your table stand QR or enter the 4-digit Table PIN to securely unlock your table session.', icon: QrCode },
-                { step: '03', title: 'Explore the digital menu', desc: 'Browse dishes with photos, Jain/Vegan/Swaminarayan filters, variants, and add-ons in EN, ગુજરાતી, or हिन्दी.', icon: UtensilsCrossed },
-                { step: '04', title: 'Order your favorite food', desc: 'Send customized orders directly to the kitchen with instant duplicate-order protection.', icon: ChefHat },
-                { step: '05', title: 'Track food preparation', desc: 'Watch real-time kitchen updates from Accepted to Ready while playing Wait & Play table games.', icon: Clock },
-                { step: '06', title: 'Enjoy your meal & settle bill', desc: 'Review itemized GST bills, pay via Cash or Razorpay, and download or email your receipt.', icon: Receipt },
+                { step: '01', title: 'Create Your Account', desc: 'Sign up on EasyDine and register your restaurant to get started.', icon: UserPlus },
+                { step: '02', title: 'Set Up Your Restaurant', desc: 'Add your restaurant details, branding, digital menu, pricing, taxes, and dining preferences.', icon: Store },
+                { step: '03', title: 'Configure Tables & Team', desc: 'Set up restaurant tables, generate unique QR codes, and assign roles to your managers, waiters, kitchen staff, and cashiers.', icon: QrCode },
+                { step: '04', title: 'Start Accepting Orders', desc: 'Receive digital orders, manage kitchen operations, track order progress, and coordinate your restaurant staff in real time.', icon: ClipboardList },
+                { step: '05', title: 'Manage Billing & Payments', desc: 'Manage customer bills, payments, table availability, and daily restaurant operations from a connected system.', icon: Receipt },
+                { step: '06', title: 'Monitor & Grow Your Business', desc: 'Track sales, restaurant performance, and operational insights through your restaurant management dashboard, using the features currently available.', icon: TrendingUp },
               ].map((item) => {
                 const Icon = item.icon;
                 return (
@@ -1011,32 +1121,13 @@ export function LandingHub({
               })}
             </div>
 
-            {/* Wait & Play Highlight */}
-            <div className="rounded-3xl bg-gradient-to-br from-[#FFF3E8] via-white to-[#ECFDF5] border border-[#FC8019]/25 p-6 sm:p-10 grid lg:grid-cols-12 gap-8 items-center shadow-sm">
-              <div className="lg:col-span-7 space-y-3.5">
-                <EdBadge tone="orange">
-                  <Gamepad2 className="w-3.5 h-3.5" /> Wait &amp; Play Table Arcade
-                </EdBadge>
-                <h3 className="text-2xl sm:text-3xl font-extrabold text-[#202124] tracking-tight">
-                  Enjoy interactive games while your food is cooked fresh.
-                </h3>
-                <p className="text-sm text-[#686B78] leading-relaxed">
-                  Guests at the table can play existing built-in culinary games — Spice Quiz, Guess the Dish, Spin &amp; Win, Memory Match, Food Puzzle, Word Scramble, and Table Challenge — while tracking kitchen progress live.
-                </p>
-              </div>
-              <div className="lg:col-span-5 grid grid-cols-2 gap-3">
-                {[
-                  { title: '100% Pure Veg', sub: 'Exclusively vegetarian', tone: 'text-[#16803C]' },
-                  { title: '10 Games', sub: 'Wait & Play arcade', tone: 'text-[#FC8019]' },
-                  { title: 'Live Sync', sub: 'Socket.IO KDS updates', tone: 'text-[#C45100]' },
-                  { title: '3 Languages', sub: 'EN · ગુજરાતી · हिन्दी', tone: 'text-[#202124]' },
-                ].map((stat) => (
-                  <div key={stat.title} className="p-4 rounded-2xl bg-white border border-[#E5E7EB] text-center space-y-1 shadow-xs">
-                    <div className={`text-lg sm:text-xl font-extrabold font-display ${stat.tone}`}>{stat.title}</div>
-                    <div className="text-xs text-[#686B78]">{stat.sub}</div>
-                  </div>
-                ))}
-              </div>
+            <div className="flex flex-wrap justify-center gap-3">
+              <EdButton size="lg" onClick={() => onNavigate('/register')}>
+                Get Started <ArrowRight className="w-4 h-4" />
+              </EdButton>
+              <EdButton variant="outline" size="lg" onClick={() => onNavigate('/login')}>
+                Restaurant Login
+              </EdButton>
             </div>
           </div>
         </section>
@@ -1045,13 +1136,13 @@ export function LandingHub({
         <section id="owners" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 sm:py-20 grid lg:grid-cols-12 gap-10 items-start">
           <div className="lg:col-span-6 space-y-5">
             <EdBadge tone="orange">
-              <Store className="w-3.5 h-3.5" /> For Pure Vegetarian Restaurants
+              <Store className="w-3.5 h-3.5" /> For Restaurants
             </EdBadge>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-[#202124] tracking-tight">
               Transform Your Restaurant with EasyDine.
             </h2>
             <p className="text-sm sm:text-base text-[#686B78] leading-relaxed">
-              Run your pure-veg restaurant, Gujarati thali hall, Jain kitchen, cafe, or sweet shop with dedicated role-isolated terminals — zero clutter, clear operational accountability.
+              Run your restaurant with dedicated role-isolated terminals — zero clutter, clear operational accountability.
             </p>
 
             <div className="grid sm:grid-cols-2 gap-3 pt-1">
@@ -1104,88 +1195,92 @@ export function LandingHub({
 
           <EdCard className="lg:col-span-6 p-6 sm:p-8 space-y-5">
             <div id="contact">
-              <div className="text-xs uppercase tracking-wider text-[#C45100] font-bold">Partner With Nirvaan Tech</div>
-              <h3 className="text-xl font-bold text-[#202124] mt-1">Request a Demo or Onboarding Call</h3>
+              <div className="text-xs uppercase tracking-wider text-[#C45100] font-bold">Nirvaan Tech</div>
+              <h3 className="text-xl font-bold text-[#202124] mt-1">Let's Connect</h3>
               <p className="text-xs text-[#686B78] mt-1">
-                Questions about setting up your pure-veg kitchen, staff roles, or QR table stands?
+                Have questions about EasyDine? Our team is here to help you get started.
               </p>
             </div>
 
-            {draftRequested ? (
+            {contactState === 'sent' ? (
               <div className="p-5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 text-[#15803D] text-sm space-y-2">
                 <div className="font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4" /> Send your inquiry from your email app
+                  <CheckCircle2 className="w-4 h-4" /> Message sent
                 </div>
                 <p className="text-xs text-[#15803D]/90">
-                  If your email app did not open, email support@nirvaantech.com directly. Your inquiry is only sent when you send the email.
+                  Thank you for reaching out! Your message has been sent successfully. Our team will get back to you soon.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
-                    setDraftRequested(false);
+                    setContactState('idle');
 
                   }}
                   className="text-xs font-semibold underline underline-offset-4 text-[#202124]"
                 >
-                  Return to draft
+                  Send another message
                 </button>
               </div>
             ) : (
               <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const {name,email,restaurant,message}=contactForm;
-                  const body=[name,email,restaurant,'',message].join('\r\n');
-                  window.location.href='mailto:support@nirvaantech.com?subject=EasyDine%20inquiry&body='+encodeURIComponent(body);
-                  setDraftRequested(true);
-                }}
+                onSubmit={sendContact}
                 className="space-y-3"
               >
                 <div className="grid sm:grid-cols-2 gap-3">
                   <input
                     required
-                    aria-label="Your Name"
+                    aria-label="Full Name"
+                    maxLength={100}
                     value={contactForm.name}
                     onChange={(e) => setContactForm((p) => ({ ...p, name: e.target.value }))}
-                    placeholder="Your Name"
+                    placeholder="Full Name"
                     className={inputCls}
                   />
                   <input
                     type="email"
                     required
-                    aria-label="Work Email"
+                    aria-label="Email Address"
+                    maxLength={254}
                     value={contactForm.email}
                     onChange={(e) => setContactForm((p) => ({ ...p, email: e.target.value }))}
-                    placeholder="Work Email"
+                    placeholder="Email Address"
                     className={inputCls}
                   />
                 </div>
                 <input
-                  aria-label="Pure Veg Restaurant Name"
+                  required
+                  maxLength={160}
+                  aria-label="Restaurant / Business Name"
                   value={contactForm.restaurant}
                   onChange={(e) => setContactForm((p) => ({ ...p, restaurant: e.target.value }))}
-                  placeholder="Pure Veg Restaurant Name"
+                  placeholder="Restaurant / Business Name"
                   className={inputCls}
                 />
+                <input type="tel" required aria-label="Mobile Number" placeholder="Mobile Number"
+                  value={contactForm.mobile} minLength={7} maxLength={26}
+                  onChange={e => setContactForm(p => ({ ...p, mobile: e.target.value }))} className={inputCls} />
+                <input required aria-label="Subject" placeholder="Subject" maxLength={150}
+                  value={contactForm.subject} onChange={e => setContactForm(p => ({ ...p, subject: e.target.value }))} className={inputCls} />
+                <input tabIndex={-1} aria-hidden="true" autoComplete="off" className="hidden"
+                  value={contactForm.website} onChange={e => setContactForm(p => ({ ...p, website: e.target.value }))} />
                 <textarea
                   rows={3}
                   required
-                  aria-label="Inquiry message"
+                  maxLength={5000}
+                  aria-label="Message"
                   value={contactForm.message}
                   onChange={(e) => setContactForm((p) => ({ ...p, message: e.target.value }))}
-                  placeholder="Tell us about your tables, kitchen stations, or requirements..."
+                  placeholder="Message"
                   className={inputCls}
                 />
-                <EdButton type="submit" className="w-full">
-                  Open email draft
+                {contactState === 'error' && <p role="alert" className="text-sm text-[#B42318]">Your message could not be sent. Please try again.</p>}
+                <EdButton type="submit" className="w-full" disabled={contactState === 'sending'}>
+                  {contactState === 'sending' ? 'Sending…' : 'Send Message'}
                 </EdButton>
               </form>
             )}
 
             <div className="pt-4 border-t border-[#E5E7EB] flex flex-wrap gap-4 text-xs text-[#686B78]">
-              <span className="flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-[#FC8019]" /> support@nirvaantech.com
-              </span>
               <span className="flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-[#FC8019]" /> Ahmedabad, India
               </span>
@@ -1216,7 +1311,7 @@ export function LandingHub({
                 decoding="async"
                 className="h-9 w-auto object-contain bg-transparent shrink-0"
               />
-              <span>· Pure Vegetarian Dine-In &amp; Restaurant Management Platform</span>
+              <span>· Digital Dining &amp; Restaurant Management Platform</span>
             </div>
             <div>
               Built by{' '}
@@ -1237,7 +1332,7 @@ export function LandingHub({
             <a href="#owners" className="hover:text-[#202124]">For Owners</a>
             <a href="#contact" className="hover:text-[#202124]">Contact</a>
             <EdBadge tone="green">
-              <ShieldCheck className="w-3 h-3" /> 100% Pure Veg
+              <ShieldCheck className="w-3 h-3" /> Restaurant Dining Platform
             </EdBadge>
           </div>
         </div>
@@ -1264,9 +1359,9 @@ export function LandingHub({
       {/* Read-Only Menu Preview Dialog */}
       <EdDialog
         open={Boolean(menuPreviewModal)}
-        onClose={() => setMenuPreviewModal(null)}
+        onClose={closeMenuPreview}
         title={menuPreviewModal?.restaurant?.name || 'Menu Preview'}
-        subtitle={`100% Pure Veg Menu Preview · ${formatRestaurantTypeLabel(menuPreviewModal?.restaurant?.restaurantType)}`}
+        subtitle={`Restaurant Menu Preview · ${formatRestaurantTypeLabel(menuPreviewModal?.restaurant?.restaurantType)}`}
         maxWidth="max-w-3xl"
       >
         {menuPreviewModal && (
@@ -1278,9 +1373,12 @@ export function LandingHub({
               <EdButton
                 size="sm"
                 onClick={() => {
-                  const matched = restaurants.find((r) => r.slug === menuPreviewModal.restaurant?.slug);
-                  setMenuPreviewModal(null);
-                  if (matched) openDineInVerifyModal(matched);
+                  const restaurant = menuPreviewModal.restaurant;
+                  closeMenuPreview();
+                  if (restaurant?.slug) openDineInVerifyModal({
+                    id: restaurant.id, slug: restaurant.slug, name: restaurant.name,
+                    tagline: restaurant.tagline, rating: restaurant.rating, logo_url: restaurant.logoUrl,
+                  });
                 }}
               >
                 Order From Table
@@ -1300,7 +1398,7 @@ export function LandingHub({
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <VegIndicator size="sm" />
+                        <VegIndicator size="sm" isVeg={item.is_veg === 1 || item.is_veg === true} />
                         <h4 className="text-sm font-bold text-[#202124] truncate">{item.name}</h4>
                       </div>
                       <span className="font-mono text-xs font-bold text-[#C45100] shrink-0">
@@ -1587,7 +1685,7 @@ export function LandingHub({
               </form>
 
               <div className="text-center text-xs text-[#686B78]">
-                Own a vegetarian restaurant?{' '}
+                Own a restaurant?{' '}
                 <button
                   type="button"
                   onClick={() => setAuthModal('REGISTER')}
@@ -1605,7 +1703,7 @@ export function LandingHub({
       <EdDialog
         open={authModal === 'REGISTER'}
         onClose={() => setAuthModal(null)}
-        title="Register Your Pure Veg Restaurant"
+        title="Register Your Restaurant"
         subtitle="Create your restaurant workspace and launch the guided setup wizard"
         maxWidth="max-w-lg"
       >
@@ -1656,7 +1754,7 @@ export function LandingHub({
                       const slug = val.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
                       setRegForm((p) => ({ ...p, restaurantName: val, slug }));
                     }}
-                    placeholder="Spice Garden Pure Veg"
+                    placeholder="Spice Garden"
                     className={inputCls}
                   />
                 </div>
@@ -1678,13 +1776,13 @@ export function LandingHub({
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#202124] mb-1">Vegetarian Business Type</label>
+                  <label className="block text-xs font-semibold text-[#202124] mb-1">Restaurant Type</label>
                   <select
                     value={regForm.restaurantType}
                     onChange={(e) => setRegForm((p) => ({ ...p, restaurantType: e.target.value }))}
                     className={inputCls}
                   >
-                    {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
+                    {RESTAURANT_TYPE_OPTIONS.map((rt) => (
                       <option key={rt.code} value={rt.code}>{rt.label}</option>
                     ))}
                   </select>
@@ -1761,6 +1859,12 @@ export function LandingHub({
                 </div>
               </div>
 
+              <label className="block text-xs font-semibold text-[#202124]">
+                Confirm Password
+                <input type="password" autoComplete="new-password" required minLength={12} maxLength={1024}
+                  value={regConfirmPassword} onChange={e => setRegConfirmPassword(e.target.value)} className={inputCls} />
+              </label>
+
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Initial Workspace Tier</label>
                 <select
@@ -1774,7 +1878,7 @@ export function LandingHub({
                 </select>
               </div>
 
-              <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
+              {isVegetarianOnlyRestaurant(regForm.restaurantType) && <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={regForm.vegetarianConfirmed}
@@ -1784,6 +1888,11 @@ export function LandingHub({
                 <span className="text-xs text-[#202124] leading-relaxed font-medium">
                   I confirm that my restaurant serves exclusively vegetarian food, including no meat, fish, seafood, or eggs.
                 </span>
+              </label>}
+
+              <label className="flex items-start gap-2 text-xs text-[#686B78]">
+                <input type="checkbox" required checked={regConsent} onChange={e => setRegConsent(e.target.checked)} />
+                I agree to the EasyDine terms and privacy policy.
               </label>
 
               <EdButton type="submit" disabled={regLoading || Boolean(regNotice)} className="w-full" size="lg">
@@ -1804,6 +1913,24 @@ export function LandingHub({
             </button>
           </div>
         </div>
+      </EdDialog>
+      <EdDialog open={Boolean(emailOtpFlow)} onClose={() => setEmailOtpFlow(null)}
+        title="Verify your email" subtitle="EasyDine security verification" maxWidth="max-w-md">
+        {emailOtpFlow && <EmailOtpForm key={emailOtpFlow.challengeToken} flow={emailOtpFlow}
+          onChange={setEmailOtpFlow}
+          onBack={() => { setEmailOtpFlow(null); setAuthModal('LOGIN'); }}
+          onVerified={result => {
+            const purpose = emailOtpFlow.purpose;
+            setEmailOtpFlow(null);
+            if (purpose === 'RESET' && result.resetToken) {
+              setPasswordRecoveryToken(result.resetToken);
+              setPasswordRecoveryMode('reset');
+              setAuthModal('LOGIN');
+            } else if (result.token && result.user) {
+              setAuthModal(null);
+              onAuthSuccess(result, roleDefaultPath(result.user.role, result.restaurant));
+            }
+          }} />}
       </EdDialog>
     </div>
   );

@@ -1,0 +1,73 @@
+import type { RequestHandler } from 'express';
+import { getDb, type Database } from '../db/database.ts';
+import { resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
+
+export type PlanCapacity = 'tables' | 'menuItems' | 'staff';
+export type PlanFeature = 'games_enabled' | 'analytics_enabled' | 'inventory_enabled';
+
+const capacitySql: Record<PlanCapacity, { maximum: string; count: string }> = {
+  tables: {
+    maximum: 'max_tables',
+    count: '(SELECT COUNT(*)::int FROM tables t WHERE t.restaurant_id = r.id)',
+  },
+  menuItems: {
+    maximum: 'max_menu_items',
+    count: '(SELECT COUNT(*)::int FROM menu_items m WHERE m.restaurant_id = r.id)',
+  },
+  staff: {
+    maximum: 'max_staff',
+    count: `((SELECT COUNT(*)::int FROM users u
+              WHERE u.restaurant_id = r.id AND u.role IN ('MANAGER','WAITER','CASHIER','KITCHEN_STAFF') AND u.is_active = 1)
+             + (SELECT COUNT(*)::int FROM staff_invitations i
+                WHERE i.restaurant_id = r.id AND i.status = 'PENDING' AND i.expires_at::timestamptz > CURRENT_TIMESTAMP
+                  AND (?::text IS NULL OR i.id <> ?::text)))`,
+  },
+};
+
+const featureColumn: Record<PlanFeature, string> = {
+  games_enabled: 'games_enabled',
+  analytics_enabled: 'analytics_enabled',
+  inventory_enabled: 'inventory_enabled',
+};
+
+export function hasPlanCapacity(current: number, maximum: number): boolean {
+  return Number.isSafeInteger(current) && current >= 0 &&
+    Number.isSafeInteger(maximum) && maximum >= 0 && current < maximum;
+}
+
+export async function lockPlanCapacity(
+  txDb: Database,
+  restaurantId: string,
+  capacity: PlanCapacity,
+  acceptingInvitationId: string | null = null
+): Promise<{ configured: boolean; available: boolean }> {
+  const selected = capacitySql[capacity];
+  // Count after acquiring the lock so concurrent creators see committed changes.
+  const locked = await txDb.prepare('SELECT id FROM restaurants WHERE id = ? FOR UPDATE').get(restaurantId);
+  if (!locked) return { configured: false, available: false };
+  const row = await txDb.prepare(`
+    SELECT p.${selected.maximum} AS maximum, ${selected.count} AS current
+    FROM restaurants r JOIN plans p ON p.id = r.subscription_plan_id
+    WHERE r.id = ?
+  `).get(...(capacity === 'staff' ? [acceptingInvitationId, acceptingInvitationId, restaurantId] : [restaurantId])) as { maximum: number; current: number } | undefined;
+  if (!row) return { configured: false, available: false };
+  return { configured: true, available: hasPlanCapacity(Number(row.current), Number(row.maximum)) };
+}
+
+export function requirePlanFeature(feature: PlanFeature): RequestHandler {
+  return async (req, res, next) => {
+    const restaurantId = resolveTenantRestaurantId(req as AuthedRequest, res);
+    if (!restaurantId) return;
+    const column = featureColumn[feature];
+    const row = await getDb().prepare(`
+      SELECT p.${column} AS enabled
+      FROM restaurants r LEFT JOIN plans p ON p.id = r.subscription_plan_id
+      WHERE r.id = ?
+    `).get(restaurantId) as { enabled: number | null } | undefined;
+    if (row?.enabled !== 1) {
+      res.status(403).json({ error: 'This restaurant plan does not include the requested feature.' });
+      return;
+    }
+    next();
+  };
+}

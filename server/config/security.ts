@@ -40,6 +40,9 @@ export function getSecurityConfig(): SecurityConfig {
   if (appUrl.protocol !== 'https:' && production) {
     throw new Error('APP_URL must use HTTPS in production');
   }
+  if (production && ['localhost', '127.0.0.1', '[::1]'].includes(appUrl.hostname)) {
+    throw new Error('APP_URL must use the public production hostname');
+  }
 
   const configuredOrigins = process.env.CORS_ALLOWED_ORIGINS
     ?.split(',')
@@ -53,9 +56,14 @@ export function getSecurityConfig(): SecurityConfig {
     } catch {
       throw new Error('CORS_ALLOWED_ORIGINS must contain absolute origins');
     }
-    if (parsed.origin !== origin || (production && parsed.protocol !== 'https:')) {
+    if (parsed.origin !== origin || (production && (
+      parsed.protocol !== 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
+    ))) {
       throw new Error('CORS_ALLOWED_ORIGINS must contain origin-only HTTPS URLs in production');
     }
+  }
+  if (production && !allowedOrigins.includes(appUrl.origin)) {
+    throw new Error('CORS_ALLOWED_ORIGINS must include APP_URL origin');
   }
 
   const trustProxyHops = process.env.TRUST_PROXY_HOPS === undefined
@@ -85,9 +93,16 @@ export function validateEnvironment(): void {
   if (!process.env.RLS_CONTEXT_SECRET || Buffer.byteLength(process.env.RLS_CONTEXT_SECRET, 'utf8') < 32) {
     throw new Error('RLS_CONTEXT_SECRET must contain at least 32 bytes');
   }
+  if (process.env.RLS_CONTEXT_SECRET === process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET and RLS_CONTEXT_SECRET must be different secrets');
+  }
   const config = getSecurityConfig();
   decodeKey('TABLE_PIN_PEPPER', process.env.TABLE_PIN_PEPPER);
   decodeKey('TOTP_ENCRYPTION_KEY', process.env.TOTP_ENCRYPTION_KEY);
+  if (config.production && (!process.env.EMAIL_OTP_SECRET || Buffer.byteLength(process.env.EMAIL_OTP_SECRET) < 32 ||
+      process.env.EMAIL_OTP_SECRET === process.env.JWT_SECRET || process.env.EMAIL_OTP_SECRET === process.env.RLS_CONTEXT_SECRET)) {
+    throw new Error('EMAIL_OTP_SECRET must be a separate secret containing at least 32 bytes');
+  }
 
   if (config.production) {
     const migrationUrl = process.env.MIGRATION_DATABASE_URL?.trim();
@@ -103,6 +118,16 @@ export function validateEnvironment(): void {
     if (!appUsername || !migrationUsername || appUsername === migrationUsername) {
       throw new Error('Application and migration connections must use separate database roles');
     }
+    if (process.env.REDIS_ENABLED !== 'true') throw new Error('REDIS_ENABLED=true is required in production');
+    let redisUrl: URL;
+    try {
+      redisUrl = new URL(process.env.REDIS_URL || '');
+    } catch {
+      throw new Error('REDIS_URL must be configured in production');
+    }
+    if (redisUrl.protocol !== 'rediss:' || !redisUrl.hostname || !redisUrl.password) {
+      throw new Error('REDIS_URL must be an authenticated TLS (rediss://) URL in production');
+    }
     if (!process.env.RESEND_API_KEY?.trim()) throw new Error('RESEND_API_KEY is required in production');
     if (!process.env.EMAIL_FROM?.trim()) throw new Error('EMAIL_FROM is required in production');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.EMAIL_FROM.trim())) {
@@ -110,6 +135,20 @@ export function validateEnvironment(): void {
     }
     if (!process.env.CORS_ALLOWED_ORIGINS?.trim()) throw new Error('CORS_ALLOWED_ORIGINS is required in production');
     if (process.env.SEED_DEMO_DATA === 'true') throw new Error('SEED_DEMO_DATA cannot be enabled in production');
+    const cloudinary = [
+      process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+      process.env.CLOUDINARY_API_KEY?.trim(),
+      process.env.CLOUDINARY_API_SECRET?.trim(),
+    ];
+    if (cloudinary.some((value) => !value || /^(your_|change[-_]?me|example)/i.test(value))) {
+      throw new Error('Valid Cloudinary credentials are required in production');
+    }
+    if (process.env.PAYMENT_MODE !== 'disabled') {
+      throw new Error('PAYMENT_MODE=disabled is required in production until live Razorpay is implemented and verified');
+    }
+    if (process.env.SUBSCRIPTION_PAYMENT_ENABLED === 'true') {
+      throw new Error('Subscription checkout cannot be enabled while production payments are disabled');
+    }
     if (
       process.env.RAZORPAY_WEBHOOK_SECRET &&
       Buffer.byteLength(process.env.RAZORPAY_WEBHOOK_SECRET, 'utf8') < 32

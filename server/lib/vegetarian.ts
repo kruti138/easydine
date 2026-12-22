@@ -20,6 +20,14 @@ export const ELIGIBLE_RESTAURANT_TYPE_CODES = new Set<string>([
   'FAST_FOOD',
 ]);
 
+export const SUPPORTED_RESTAURANT_TYPE_CODES = new Set<string>([
+  ...ELIGIBLE_RESTAURANT_TYPE_CODES,
+  'PURE_NON_VEG',
+  'NON_VEG',
+  'BOTH',
+  'MIXED',
+]);
+
 export const VEGETARIAN_CUISINES = [
   'Gujarati',
   'Punjabi',
@@ -36,6 +44,7 @@ export const VEGETARIAN_CUISINES = [
 
 export const VEGETARIAN_DIETARY_TAGS = [
   { code: 'VEGETARIAN', label: 'Vegetarian' },
+  { code: 'NON_VEG', label: 'Non-vegetarian' },
   { code: 'JAIN', label: 'Jain' },
   { code: 'VEGAN', label: 'Vegan' },
   { code: 'SWAMINARAYAN', label: 'Swaminarayan' },
@@ -49,6 +58,16 @@ export const ALLOWED_DIETARY_TAG_CODES = new Set<string>(VEGETARIAN_DIETARY_TAGS
 export function isEligibleVegetarianRestaurantType(type?: string | null): boolean {
   if (!type) return false;
   return ELIGIBLE_RESTAURANT_TYPE_CODES.has(String(type).trim().toUpperCase());
+}
+
+export function isSupportedRestaurantType(type?: string | null): boolean {
+  return Boolean(type && SUPPORTED_RESTAURANT_TYPE_CODES.has(String(type).trim().toUpperCase()));
+}
+
+export function isVegetarianOnlyRestaurant(type?: string | null, vegetarianConfirmed?: number | boolean | null): boolean {
+  const normalized = String(type || '').trim().toUpperCase();
+  if (['MIXED', 'BOTH', 'NON_VEG', 'PURE_NON_VEG'].includes(normalized)) return false;
+  return Boolean(vegetarianConfirmed === 1 || vegetarianConfirmed === true || isEligibleVegetarianRestaurantType(type));
 }
 
 export function normalizeVegetarianTags(input: {
@@ -74,6 +93,8 @@ export function normalizeVegetarianTags(input: {
     const dt = String(input.dietaryType).trim().toUpperCase();
     if (dt === 'VEG' || dt === 'VEGETARIAN') {
       tags.add('VEGETARIAN');
+    } else if (dt === 'NON_VEG') {
+      tags.add('NON_VEG');
     } else if (ALLOWED_DIETARY_TAG_CODES.has(dt)) {
       tags.add(dt as VegetarianDietaryTag);
     } else {
@@ -92,6 +113,14 @@ export function isMenuItemVegetarianEligible(item: { is_veg?: number; dietary_ty
   if (item.is_veg !== 1) return false;
   if (item.dietary_type && String(item.dietary_type).toUpperCase() === 'NON_VEG') return false;
   return true;
+}
+
+export function isMenuItemAllowedForRestaurant(
+  restaurant: { restaurant_type?: string | null; vegetarian_confirmed?: number | boolean | null },
+  item: { is_veg?: number; dietary_type?: string; dietary_tags_json?: string }
+): boolean {
+  return !isVegetarianOnlyRestaurant(restaurant.restaurant_type, restaurant.vegetarian_confirmed) ||
+    isMenuItemVegetarianEligible(item);
 }
 
 export function generateTablePin(): string {

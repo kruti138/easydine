@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { getSecurityConfig } from '../config/security.ts';
-import { getDb, withTransaction } from '../db/database.ts';
+import { getDb, withTransaction, type Database } from '../db/database.ts';
 import { randomToken, sha256 } from '../lib/secure-tokens.ts';
 import { getJwtSecret, signAuthToken, type AuthUser } from '../middleware/auth.ts';
+import { timed } from '../lib/timing.ts';
 
 const REFRESH_COOKIE = 'easydine_refresh';
 const CSRF_COOKIE = 'easydine_csrf';
@@ -110,20 +111,29 @@ export async function createAuthSession(
   req: Request,
   res: Response
 ): Promise<SessionTokens> {
+  const prepared = await prepareAuthSession(user, req, getDb());
+  return finishAuthSession(user, prepared, res);
+}
+
+export async function prepareAuthSession(user: AuthenticatedUser, req: Request, db: Database) {
   const sessionId = `ses_${randomToken(18)}`;
   const familyId = `fam_${randomToken(18)}`;
   const refreshToken = randomToken();
   const ttlDays = getSecurityConfig().refreshSessionTtlDays;
   const metadata = requestMetadata(req);
 
-  await getDb().prepare(`
+  await timed('otpSession', () => db.prepare(`
     INSERT INTO auth_sessions
       (id, user_id, family_id, refresh_token_hash, expires_at, ip_address, user_agent)
     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'), ?, ?)
-  `).run(sessionId, user.userId, familyId, sha256(refreshToken), ttlDays, metadata.ipAddress, metadata.userAgent);
+  `).run(sessionId, user.userId, familyId, sha256(refreshToken), ttlDays, metadata.ipAddress, metadata.userAgent));
 
-  const csrfToken = setRefreshCookies(res, refreshToken);
-  return { token: signAccessToken(user, sessionId), csrfToken };
+  return { sessionId, refreshToken };
+}
+
+export function finishAuthSession(user: AuthenticatedUser, prepared: { sessionId: string; refreshToken: string }, res: Response): SessionTokens {
+  const csrfToken = setRefreshCookies(res, prepared.refreshToken);
+  return { token: signAccessToken(user, prepared.sessionId), csrfToken };
 }
 
 export interface RefreshResult {

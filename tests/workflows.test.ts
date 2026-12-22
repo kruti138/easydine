@@ -1,4 +1,4 @@
-import { runWithDatabaseTenantContext, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
+import { runWithDatabaseTenantContext, setDatabaseAuthLookup, setDatabasePublicLookup, setDatabaseSystemAccess, setDatabaseTenantId, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import request from 'supertest';
@@ -9,14 +9,40 @@ import { createApp } from '../server.ts';
 import { assertRestrictedApplicationRole, closeDatabase, createDatabase, initDatabase, runMigrations, setDbForTest, type Database, withTransaction } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
 import { createTotpSecret, encryptTotpSecret, generateTotpCode, hashTablePin, sha256 } from '../server/lib/secure-tokens.ts';
-import { getTestEmailOutbox } from '../server/services/email.ts';
 import { initSocketIO } from '../server/services/socket.ts';
+import { provisionRestrictedTestRole } from './support/restricted-test-role.ts';
+import { advanceFixtureSendWindow, disableOwnerOtpFixtures, enableOwnerOtpFixtures, fixtureCode, verifyFixtureOtp } from './support/owner-otp-fixtures.ts';
 
 let app: ReturnType<typeof createApp>;
 let socketHttpServer: HttpServer;
 let socketServer: ReturnType<typeof initSocketIO>;
 let socketServerPort: number;
 let db: Database;
+// Fixture access uses explicit signed scopes. HTTP requests still use the
+// restricted application connection and establish their own contexts.
+function fixtureDatabase(scope: 'tenant' | 'auth' | 'system', tenant = 'rest_saffron_ember'): Database {
+  const inScope = <T>(work: () => Promise<T>) => runWithDatabaseTenantContext(() => {
+    if (scope === 'tenant') {
+      setDatabaseTenantId(tenant);
+      if (tenant === 'rest_saffron_ember') setDatabaseUserId('usr_owner_saffron');
+      if (tenant === 'rest_legacy_both') setDatabaseSystemAccess(true);
+    }
+    if (scope === 'auth') setDatabaseAuthLookup(true);
+    if (scope === 'system') setDatabaseSystemAccess(true);
+    return work();
+  });
+  return { prepare(sql: string) {
+    const statement = db.prepare(sql);
+    return {
+      get: (...args: unknown[]) => inScope(() => statement.get(...args)),
+      all: (...args: unknown[]) => inScope(() => statement.all(...args)),
+      run: (...args: unknown[]) => inScope(() => statement.run(...args)),
+    };
+  } } as unknown as Database;
+}
+const tenantFixture = fixtureDatabase('tenant');
+const authFixture = fixtureDatabase('auth');
+const systemFixture = fixtureDatabase('system');
 const testSchema = `easydine_test_${process.pid}_${Date.now()}`;
 let schemaCreated = false;
 const configuredDatabaseUrl = process.env.DATABASE_URL;
@@ -72,6 +98,7 @@ function sameDatabaseTarget(first: string, second: string): boolean {
 }
 
 async function loginAs(email: string, password: string): Promise<string> {
+  if (ownerTotpSecrets.has(email)) await advanceFixtureSendWindow(db);
   const res = await request(app).post('/api/auth/login').send({ email, password });
   expect(res.status).toBe(200);
   if (res.body.mfaRequired) {
@@ -82,21 +109,31 @@ async function loginAs(email: string, password: string): Promise<string> {
       code: generateTotpCode(secret),
     });
     expect(verified.status).toBe(200);
+    if (verified.body.emailOtpRequired) {
+      return (await verifyFixtureOtp(app, verified.body.challengeToken, email, 'MIGRATE')).body.token as string;
+    }
     return verified.body.token as string;
+  }
+  if (res.body.emailOtpRequired) {
+    return (await verifyFixtureOtp(app, res.body.challengeToken, email, 'LOGIN')).body.token as string;
   }
   expect(res.body.token).toBeTruthy();
   return res.body.token as string;
 }
 
 async function getTableQr(slug: string, tableNumber: string): Promise<string> {
-  const row = await db
-    .prepare(
-      `SELECT t.qr_token FROM tables t
-       JOIN restaurants r ON r.id = t.restaurant_id
-       WHERE r.slug = ? AND upper(t.table_number) = upper(?)`
-    )
-    .get(slug, tableNumber) as { qr_token: string } | undefined;
-  return row?.qr_token || '';
+  const restaurant = await runWithDatabaseTenantContext(() => {
+    setDatabasePublicLookup(true);
+    return db.prepare('SELECT id FROM restaurants WHERE slug = ?').get<{ id: string }>(slug);
+  });
+  if (!restaurant) throw new Error('Missing fixture restaurant');
+  const row = await runWithDatabaseTenantContext(() => {
+    setDatabaseTenantId(restaurant.id);
+    setDatabasePublicLookup(true);
+    return db.prepare('SELECT qr_token FROM tables WHERE upper(table_number) = upper(?)').get(tableNumber);
+  });
+  if (!row?.qr_token) throw new Error('Missing fixture table QR');
+  return row.qr_token as string;
 }
 
 async function openAuthorizedTable(slug: string, tableNumber: string) {
@@ -188,6 +225,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     process.env.TABLE_PIN_PEPPER = crypto.randomBytes(32).toString('base64');
     process.env.TOTP_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
     process.env.APP_URL = 'http://localhost:3000';
+    enableOwnerOtpFixtures();
 
     const connectionString = directTestConnectionString(configuredTestDatabaseUrl);
     const adminPool = new pg.Pool({ connectionString });
@@ -208,6 +246,8 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       if (!sameDatabaseTarget(configuredTestAppDatabaseUrl, configuredTestDatabaseUrl)) {
         throw new Error('TEST_APP_DATABASE_URL must target the same disposable PostgreSQL database as TEST_DATABASE_URL');
       }
+      await timedSetup('restricted-role-grants', () =>
+        provisionRestrictedTestRole(testSchema, connectionString, configuredTestAppDatabaseUrl, configuredDatabaseUrl));
       await timedSetup('close-migration-pool', () => closeDatabase());
       db = createDatabase(directTestConnectionString(configuredTestAppDatabaseUrl));
       setDbForTest(db);
@@ -224,6 +264,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
         return db.prepare(`
         INSERT INTO user_mfa (user_id, secret_encrypted, enabled_at)
         VALUES (?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT (user_id) DO UPDATE SET secret_encrypted = EXCLUDED.secret_encrypted, enabled_at = EXCLUDED.enabled_at
         `).run(userId, encryptTotpSecret(secret));
       });
     } });
@@ -245,6 +286,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
   }, 120_000);
 
   afterAll(async () => {
+    disableOwnerOtpFixtures();
     const cleanupStarted = performance.now();
     if (socketServer) {
       await new Promise<void>((resolve) => socketServer.close(() => resolve()));
@@ -392,43 +434,43 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const rest='rest_saffron_ember';
     const first=await openAuthorizedTable('saffron-ember','T91');
     const visit=first.body.tableSession.id;
-    await db.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount)
+    await tenantFixture.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount)
       VALUES ('life_order',?,?,?,'LIFE-1',100,0,100)`).run(rest,id,visit);
     expect((await release().expect(409)).body.details.activeOrders).toBe(1);
-    await db.prepare("UPDATE orders SET status='SERVED' WHERE id='life_order'").run();
+    await tenantFixture.prepare("UPDATE orders SET status='SERVED' WHERE id='life_order'").run();
     expect((await release().expect(409)).body.details.unbilledVisits).toBe(1);
-    await db.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
+    await tenantFixture.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
       VALUES('life_bill',?,?,?,'LIFE-1',100,0,100,'UNPAID')`).run(rest,id,visit);
     expect((await release().expect(409)).body.details.unpaidBills).toBe(1);
-    await db.prepare("UPDATE bills SET status='PARTIAL' WHERE id='life_bill'").run();
+    await tenantFixture.prepare("UPDATE bills SET status='PARTIAL' WHERE id='life_bill'").run();
     expect((await release().expect(409)).body.details.partialBills).toBe(1);
-    await db.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number)
+    await tenantFixture.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number)
       VALUES('life_p1',?,'life_bill',50,'CASH','PAID','life_rc1'),
             ('life_p2',?,'life_bill',50,'RAZORPAY','PENDING_ONLINE','life_rc2')`).run(rest,rest);
     expect((await release().expect(409)).body.details.pendingVerifications).toBe(1);
-    await db.prepare("UPDATE payments SET status='PAID',verified_at=CURRENT_TIMESTAMP WHERE id='life_p2'").run();
-    await db.prepare("UPDATE bills SET status='PAID' WHERE id='life_bill'").run();
-    await db.prepare("UPDATE orders SET status='COMPLETED' WHERE id='life_order'").run();
-    await db.prepare("UPDATE table_sessions SET status='EXPIRED' WHERE id=?").run(visit);
-    await db.prepare("ALTER TABLE audit_logs ADD CONSTRAINT reject_fixture CHECK (resource_id <> '"+id.replaceAll("'","''")+"')").run();
+    await tenantFixture.prepare("UPDATE payments SET status='PAID',verified_at=CURRENT_TIMESTAMP WHERE id='life_p2'").run();
+    await tenantFixture.prepare("UPDATE bills SET status='PAID' WHERE id='life_bill'").run();
+    await tenantFixture.prepare("UPDATE orders SET status='COMPLETED' WHERE id='life_order'").run();
+    await tenantFixture.prepare("UPDATE table_sessions SET status='EXPIRED' WHERE id=?").run(visit);
+    await tenantFixture.prepare("ALTER TABLE audit_logs ADD CONSTRAINT reject_fixture CHECK (resource_id <> '"+id.replaceAll("'","''")+"')").run();
     try { await release().expect(500); }
-    finally { await db.prepare('ALTER TABLE audit_logs DROP CONSTRAINT reject_fixture').run(); }
-    expect((await db.prepare('SELECT status FROM table_sessions WHERE id=?').get(visit))?.status).toBe('EXPIRED');
+    finally { await tenantFixture.prepare('ALTER TABLE audit_logs DROP CONSTRAINT reject_fixture').run(); }
+    expect((await tenantFixture.prepare('SELECT status FROM table_sessions WHERE id=?').get(visit))?.status).toBe('EXPIRED');
     await release().expect(200);
     const again=await openAuthorizedTable('saffron-ember','T91');
-    await db.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount,status)
+    await tenantFixture.prepare(`INSERT INTO orders(id,restaurant_id,table_id,table_session_id,order_number,subtotal,tax_amount,total_amount,status)
       VALUES ('life_void',?,?,?,'LIFE-2',100,0,100,'CANCELLED')`).run(rest,id,again.body.tableSession.id);
     await release().expect(200);
-    expect((await db.prepare("SELECT sum(amount) total FROM payments WHERE bill_id='life_bill'").get())?.total).toBe(100);
-    expect((await db.prepare("SELECT status FROM bills WHERE id='life_bill'").get())?.status).toBe('PAID');
+    expect((await tenantFixture.prepare("SELECT sum(amount) total FROM payments WHERE bill_id='life_bill'").get())?.total).toBe(100);
+    expect((await tenantFixture.prepare("SELECT status FROM bills WHERE id='life_bill'").get())?.status).toBe('PAID');
 
     const checkout=await openAuthorizedTable('saffron-ember','T91');
     const online=checkout.body.tableSession.id;
-    await db.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
+    await tenantFixture.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
       VALUES('web_bill',?,?,?,'LIFE-3',100,0,100,'UNPAID')`).run(rest,id,online);
-    await db.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number,razorpay_order_id)
+    await tenantFixture.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number,razorpay_order_id)
       VALUES('web_p',?,'web_bill',100,'RAZORPAY','PENDING_ONLINE','life_rc3','order_fixture')`).run(rest);
-    await db.prepare(`INSERT INTO service_requests(id,restaurant_id,table_id,table_session_id,type)
+    await tenantFixture.prepare(`INSERT INTO service_requests(id,restaurant_id,table_id,table_session_id,type)
       VALUES('web_sr',?,?,?,'REQUEST_BILL'),('water_sr',?,?,?,'WATER')`).run(rest,id,online,rest,id,online);
     const key=crypto.randomBytes(32).toString('hex');
     vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',key);
@@ -446,7 +488,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       expect(blocked.status).toBe(409);
       expect((await hook(10000)).body.duplicate).toBe(true);
       expect((await release()).body.details.pendingServiceRequests).toBe(1);
-      expect((await db.prepare("SELECT status FROM service_requests WHERE id='web_sr'").get())?.status).toBe('COMPLETED');
+      expect((await tenantFixture.prepare("SELECT status FROM service_requests WHERE id='web_sr'").get())?.status).toBe('COMPLETED');
       for(const action of ['accept','complete']) await request(app)
         .post('/api/waiter/requests/water_sr/'+action).set('Authorization','Bearer '+waiter).expect(200);
       await release().expect(200);
@@ -456,15 +498,18 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
   it('rolls back a PostgreSQL transaction when the callback fails', async () => {
     const slug = `rollback-${Date.now()}`;
     await expect(
-      withTransaction(async (txDb) => {
+      runWithDatabaseTenantContext(() => {
+        setDatabaseSystemAccess(true);
+        return withTransaction(async (txDb) => {
         await txDb
           .prepare('INSERT INTO restaurants (id, slug, name) VALUES (?, ?, ?)')
           .run(`rollback_${Date.now()}`, slug, 'Rollback Test');
-        throw new Error('force rollback');
+          throw new Error('force rollback');
+        });
       })
     ).rejects.toThrow('force rollback');
 
-    expect(await db.prepare('SELECT id FROM restaurants WHERE slug = ?').get(slug)).toBeUndefined();
+    expect(await systemFixture.prepare('SELECT id FROM restaurants WHERE slug = ?').get(slug)).toBeUndefined();
   });
 
   it('rejects forged PostgreSQL tenant and system context without a signed backend context', async () => {
@@ -510,16 +555,16 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     expect(firstSessionId).toBe(concurrentSessionId);
     const rotatedCookies = authCookie(first);
     expect(cookieValue(rotatedCookies, 'easydine_refresh')).not.toBe(oldRefreshToken);
-    const oldSession = await db.prepare(`
+    const oldSession = await authFixture.prepare(`
       SELECT id, family_id FROM auth_sessions WHERE refresh_token_hash = ?
     `).get(sha256(oldRefreshToken)) as { id: string; family_id: string };
-    const activeFamilySessions = await db.prepare(`
+    const activeFamilySessions = await authFixture.prepare(`
       SELECT COUNT(*) AS count FROM auth_sessions
       WHERE family_id = ? AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
     `).get(oldSession.family_id) as { count: number };
     expect(Number(activeFamilySessions.count)).toBe(1);
 
-    await db.prepare(`
+    await authFixture.prepare(`
       UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP - INTERVAL '30 seconds'
       WHERE id = ?
     `).run(oldSession.id);
@@ -528,7 +573,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .set('Cookie', oldCookies)
       .set('X-CSRF-Token', csrfToken);
     expect(reused.status).toBe(401);
-    const remainingSessions = await db.prepare(`
+    const remainingSessions = await authFixture.prepare(`
       SELECT COUNT(*) AS count FROM auth_sessions
       WHERE family_id = ? AND revoked_at IS NULL
     `).get(oldSession.family_id) as { count: number };
@@ -658,7 +703,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const entry = await openAuthorizedTable('saffron-ember', 'T07');
     const { id: tableSessionId } = entry.body.tableSession;
 
-    const paneerBefore = await db.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_paneer') as {
+    const paneerBefore = await tenantFixture.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_paneer') as {
       stock_qty: number;
     };
 
@@ -706,12 +751,12 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const pay = payments.find((response) => response.status === 200)!;
     expect(pay.body.bill.status).toBe('PAID');
     expect(pay.body.payment.verification_source).toBe('OFFLINE_STAFF');
-    const paidPaymentCount = await db
+    const paidPaymentCount = await tenantFixture
       .prepare("SELECT COUNT(*) AS count FROM payments WHERE bill_id = ? AND status = 'PAID'")
       .get(billId) as { count: number };
     expect(Number(paidPaymentCount.count)).toBe(1);
 
-    const paneerAfter = await db.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_paneer') as {
+    const paneerAfter = await tenantFixture.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_paneer') as {
       stock_qty: number;
     };
     expect(Math.round((paneerBefore.stock_qty - paneerAfter.stock_qty) * 100)).toBe(50);
@@ -771,8 +816,8 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
 
   it('6. Spin & Win authoritative spin generates coupon and applies to customer order', async () => {
     // Force deterministic winning coupon slice for test verification
-    await db.prepare("UPDATE spin_wheel_slices SET is_active = 0 WHERE restaurant_id = 'rest_saffron_ember'").run();
-    await db.prepare(
+    await tenantFixture.prepare("UPDATE spin_wheel_slices SET is_active = 0 WHERE restaurant_id = 'rest_saffron_ember'").run();
+    await tenantFixture.prepare(
       `INSERT INTO spin_wheel_slices (id, restaurant_id, label, reward_type, value, color, weight, is_active)
        VALUES ('sw_test_fixed', 'rest_saffron_ember', '₹100 Flat Off', 'FLAT_DISCOUNT', 100, '#f97316', 100, 1)`
     ).run();
@@ -873,6 +918,8 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       ownerName: 'Kiran Patel',
       email: 'kiran@royalthali.com',
       password: 'Password@123',
+      confirmPassword: 'Password@123',
+      consent: true,
       phone: '+91 98250 99887',
       planCode: 'PROFESSIONAL',
       restaurantType: 'GUJARATI_THALI',
@@ -881,25 +928,11 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     };
     const reg = await request(app).post('/api/auth/register-restaurant').send(registration);
     expect(reg.status).toBe(202);
-    await request(app).post('/api/auth/register-restaurant').send(registration).expect(202);
-    const verificationEmail = getTestEmailOutbox().find((email) => email.to === 'kiran@royalthali.com');
-    expect(verificationEmail).toBeTruthy();
-    const verificationToken = new URL(verificationEmail!.text.match(/https?:\/\/\S+/)![0]).searchParams.get('token');
-    expect(verificationToken).toBeTruthy();
-    const verified = await request(app).post('/api/auth/email/verify').send({ token: verificationToken });
-    expect(verified.status).toBe(200);
-    expect(verified.body.mfaSetupRequired).toBe(true);
-    const reusedVerification = await request(app).post('/api/auth/email/verify').send({ token: verificationToken });
-    expect(reusedVerification.status).toBe(400);
-    const mfaSetup = await request(app).post('/api/auth/mfa/setup').send({
-      challengeToken: verified.body.challengeToken,
-    });
-    expect(mfaSetup.status).toBe(200);
-    const mfaConfirmed = await request(app).post('/api/auth/mfa/confirm').send({
-      challengeToken: verified.body.challengeToken,
-      code: generateTotpCode(mfaSetup.body.secret),
-    });
-    expect(mfaConfirmed.status).toBe(200);
+    expect(reg.body.emailOtpRequired).toBe(true);
+    const mfaConfirmed = await verifyFixtureOtp(app, reg.body.challengeToken, registration.email, 'REGISTER');
+    await request(app).post('/api/auth/owner-otp/verify').send({
+      challengeToken: reg.body.challengeToken, purpose: 'REGISTER', code: fixtureCode(registration.email, 'REGISTER'),
+    }).expect(400);
     const ownerToken = mfaConfirmed.body.token as string;
 
     // 2. Save Steps 1-6 restaurant onboarding settings (Pure Veg, optional GST off, Gujarati+Hindi+English)
@@ -984,13 +1017,11 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .set('Authorization', `Bearer ${waiterTokenNew}`);
     expect(blockedOwner.status).toBe(403);
 
+    await advanceFixtureSendWindow(db);
     const resetRequest = await request(app).post('/api/auth/password/forgot').send({ email: 'kiran@royalthali.com' });
     expect(resetRequest.status).toBe(202);
-    const resetEmail = getTestEmailOutbox()
-      .filter((email) => email.to === 'kiran@royalthali.com' && email.subject.toLowerCase().includes('reset'))
-      .slice(-1)[0];
-    expect(resetEmail).toBeTruthy();
-    const resetToken = new URL(resetEmail!.text.match(/https?:\/\/\S+/)![0]).searchParams.get('token');
+    const resetVerified = await verifyFixtureOtp(app, resetRequest.body.challengeToken, registration.email, 'RESET');
+    const resetToken = resetVerified.body.resetToken as string;
     expect(resetToken).toBeTruthy();
     const changedPassword = 'NewOwnerPassword@123';
     const passwordReset = await request(app).post('/api/auth/password/reset').send({
@@ -1003,14 +1034,11 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       password: changedPassword,
     });
     expect(reusedReset.status).toBe(400);
-    await request(app).post('/api/auth/password/forgot').send({ email: 'kiran@royalthali.com' }).expect(202);
-    const nextReset = getTestEmailOutbox().filter((mail) =>
-      mail.to === 'kiran@royalthali.com' && mail.subject.toLowerCase().includes('reset')
-    ).at(-1);
-    expect(nextReset?.text).toContain('/reset-password?token=');
-    expect(nextReset?.text).not.toContain(resetToken!);
+    await advanceFixtureSendWindow(db);
+    await verifyFixtureOtp(app, (await request(app).post('/api/auth/password/forgot')
+      .send({ email: registration.email }).expect(202)).body.challengeToken, registration.email, 'RESET');
     const expiredResetToken = crypto.randomBytes(32).toString('base64url');
-    await db.prepare(`
+    await authFixture.prepare(`
       INSERT INTO auth_one_time_tokens (id, user_id, token_hash, purpose, expires_at)
       VALUES (?, ?, ?, 'PASSWORD_RESET', CURRENT_TIMESTAMP - INTERVAL '1 minute')
     `).run(`expired_${crypto.randomUUID()}`, mfaConfirmed.body.user.id, sha256(expiredResetToken));
@@ -1024,28 +1052,19 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .set('Authorization', `Bearer ${ownerToken}`);
     expect(invalidatedOwnerSession.status).toBe(401);
 
-    const recoveryCode = mfaConfirmed.body.recoveryCodes[0] as string;
+    await advanceFixtureSendWindow(db);
     const recoveryLogin = await request(app).post('/api/auth/login').send({
       email: 'kiran@royalthali.com',
       password: changedPassword,
     });
-    expect(recoveryLogin.body.mfaRequired).toBe(true);
-    const recoveryVerified = await request(app).post('/api/auth/mfa/verify').send({
-      challengeToken: recoveryLogin.body.challengeToken,
-      code: recoveryCode,
-    });
+    expect(recoveryLogin.body.emailOtpRequired).toBe(true);
+    const recoveryCode = fixtureCode(registration.email, 'LOGIN');
+    const recoveryVerified = await verifyFixtureOtp(app, recoveryLogin.body.challengeToken, registration.email, 'LOGIN');
     expect(recoveryVerified.status).toBe(200);
 
-    const recoveryReuseLogin = await request(app).post('/api/auth/login').send({
-      email: 'kiran@royalthali.com',
-      password: changedPassword,
-    });
-    expect(recoveryReuseLogin.body.mfaRequired).toBe(true);
-    const recoveryReuse = await request(app).post('/api/auth/mfa/verify').send({
-      challengeToken: recoveryReuseLogin.body.challengeToken,
-      code: recoveryCode,
-    });
-    expect(recoveryReuse.status).toBe(401);
+    await request(app).post('/api/auth/owner-otp/verify').send({
+      challengeToken: recoveryLogin.body.challengeToken, purpose: 'LOGIN', code: recoveryCode,
+    }).expect(400);
   });
 
   it('10. Customer order isolation, Help single-waiter assignment + 4-stage lifecycle, dynamic menu move/edit, and per-user theme preferences', async () => {
@@ -1198,7 +1217,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     expect(me2.body.user.preferences.themeColor).toBe('#f97316');
   });
 
-  it('11. Pure Vegetarian platform enforcement rejects non-veg entries and excludes legacy non-veg rows publicly', async () => {
+  it('11. Enforces restaurant-specific dietary policy while exposing mixed-menu restaurants', async () => {
     // Reject registration without vegetarianConfirmed: true
     const regNoConfirm = await request(app).post('/api/auth/register-restaurant').send({
       restaurantName: 'Green Leaf Cafe',
@@ -1206,28 +1225,31 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       ownerName: 'Rohan Desai',
       email: 'rohan@greenleaf.com',
       password: 'Password@123',
+      confirmPassword: 'Password@123',
+      consent: true,
       restaurantType: 'VEG_CAFE',
+      vegetarianConfirmed: false,
     });
     expect(regNoConfirm.status).toBe(400);
 
-    // Reject registration with mixed/non-veg restaurant type
-    const regNonVeg = await request(app).post('/api/auth/register-restaurant').send({
+    const regMixed = await request(app).post('/api/auth/register-restaurant').send({
       restaurantName: 'Mixed Grill Bistro',
       slug: 'mixed-grill',
       ownerName: 'Dev Mehta',
       email: 'dev@mixedgrill.com',
       password: 'Password@123',
-      restaurantType: 'BOTH',
-      vegetarianConfirmed: true,
+      confirmPassword: 'Password@123',
+      consent: true,
+      restaurantType: 'MIXED',
     });
-    expect(regNonVeg.status).toBe(400);
+    expect(regMixed.status).toBe(202);
 
-    // Owner cannot create NON_VEG item/category or switch restaurantType to BOTH
+    // Vegetarian-only owner operations continue rejecting NON_VEG content.
     const ownerToken = await loginAs('owner@saffronember.com', 'Owner@123');
     const badSettings = await request(app)
       .put('/api/owner/settings')
       .set('Authorization', `Bearer ${ownerToken}`)
-      .send({ restaurantType: 'BOTH' });
+      .send({ restaurantType: 'UNRECOGNIZED' });
     expect(badSettings.status).toBe(400);
 
     const badCat = await request(app)
@@ -1263,27 +1285,32 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       expect.arrayContaining(['VEGETARIAN', 'JAIN', 'SWAMINARAYAN', 'NO_ONION_NO_GARLIC'])
     );
 
-    // Legacy BOTH restaurant and NON_VEG menu item are strictly excluded from public discovery, menus, and ordering
-    await db.prepare(
-      `INSERT INTO restaurants (id, slug, name, restaurant_type, vegetarian_confirmed, is_active)
-       VALUES ('rest_legacy_both', 'legacy-grill', 'Legacy NonVeg Grill', 'BOTH', 0, 1)`
+    // A mixed-menu restaurant and its non-vegetarian dishes are publicly available.
+    await systemFixture.prepare(
+      `INSERT INTO restaurants (id, slug, name, restaurant_type, vegetarian_confirmed, is_active, onboarding_completed)
+       VALUES ('rest_legacy_both', 'legacy-grill', 'Legacy NonVeg Grill', 'BOTH', 0, 1, 1)`
     ).run();
-    await db.prepare(
+    await fixtureDatabase('tenant', 'rest_legacy_both').prepare(
+      `INSERT INTO categories (id, restaurant_id, name, dietary_type, is_active)
+       VALUES ('cat_legacy_grills', 'rest_legacy_both', 'Grills', 'NON_VEG', 1)`
+    ).run();
+    await fixtureDatabase('tenant', 'rest_legacy_both').prepare(
       `INSERT INTO tables (id, restaurant_id, table_number, qr_token, dining_pin, dining_pin_hash)
        VALUES ('tbl_legacy_1', 'rest_legacy_both', 'T01', 'qr_legacy_1', '', ?)`
     ).run(hashTablePin('9999'));
-    await db.prepare(
+    await fixtureDatabase('tenant', 'rest_legacy_both').prepare(
       `INSERT INTO menu_items (id, restaurant_id, category_id, name, price, is_veg, dietary_type, is_available)
-       VALUES ('item_legacy_nv', 'rest_saffron_ember', 'cat_s_mains', 'Legacy Non-Veg Curry', 490, 0, 'NON_VEG', 1)`
+       VALUES ('item_legacy_nv', 'rest_legacy_both', 'cat_legacy_grills', 'Non-Veg Curry', 490, 0, 'NON_VEG', 1)`
     ).run();
 
     const dirRes = await request(app).get('/api/public/restaurants');
     expect(dirRes.status).toBe(200);
     expect(dirRes.body.restaurants.some((r: any) => r.slug === 'saffron-ember')).toBe(true);
-    expect(dirRes.body.restaurants.some((r: any) => r.slug === 'legacy-grill')).toBe(false);
+    expect(dirRes.body.restaurants.some((r: any) => r.slug === 'legacy-grill')).toBe(true);
 
     const blockedLegacy = await request(app).get('/api/public/r/legacy-grill/menu');
-    expect(blockedLegacy.status).toBe(404);
+    expect(blockedLegacy.status).toBe(200);
+    expect(blockedLegacy.body.menuItems.some((m: any) => m.id === 'item_legacy_nv')).toBe(true);
 
     const previewSaffron = await request(app).get('/api/public/r/saffron-ember/menu');
     expect(previewSaffron.status).toBe(200);
@@ -1292,16 +1319,17 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     for (const table of previewSaffron.body.tablesList) {
       expect(Object.keys(table).sort()).toEqual(['capacity', 'label', 'status', 'table_number']);
     }
-    expect(previewSaffron.body.menuItems.some((m: any) => m.id === 'item_legacy_nv')).toBe(false);
+    expect(previewSaffron.body.menuItems.some((m: any) => m.is_veg === 0)).toBe(false);
 
     const t4 = await openAuthorizedTable('saffron-ember', 'T04');
-    const orderLegacyItem = await asCustomer(request(app).post('/api/public/r/saffron-ember/orders'), t4)
+    const mixedTable = await openAuthorizedTable('legacy-grill', 'T01');
+    const orderLegacyItem = await asCustomer(request(app).post('/api/public/r/legacy-grill/orders'), mixedTable)
       .send({
-        tableSessionId: t4.body.tableSession.id,
-        idempotencyKey: 'idem_reject_legacy_nv',
+        tableSessionId: mixedTable.body.tableSession.id,
+        idempotencyKey: 'idem_allow_mixed_nv',
         items: [{ menuItemId: 'item_legacy_nv', quantity: 1 }],
       });
-    expect(orderLegacyItem.status).toBe(400);
+    expect(orderLegacyItem.status).toBe(201);
   });
 
   it('12. Table ordering requires valid QR token or 4-digit Table PIN (table number alone is rejected)', async () => {
@@ -1381,7 +1409,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     customerSocket.emit('join:table', { tableSessionId: 'another-tenants-session' });
     expect(await rejectedRoom).toMatchObject({ error: 'Invalid table session' });
 
-    await db.prepare(`
+    await tenantFixture.prepare(`
       UPDATE customer_sessions SET revoked_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(entry.body.tableSession.customerSessionId);
@@ -1404,15 +1432,15 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .send({ tableNumber: 'T88', label: 'Operations Test', capacity: 4 }).expect(201);
     const tableId = table.body.table.id as string;
 
-    await db.prepare(`
+    await tenantFixture.prepare(`
       INSERT INTO menu_items (id, restaurant_id, category_id, name, price, is_veg, dietary_type, is_available)
       VALUES ('item_last_stock', 'rest_saffron_ember', 'cat_s_mains', 'Fixture Veg Plate', 101, 1, 'VEGETARIAN', 1)
     `).run();
-    await db.prepare(`
+    await tenantFixture.prepare(`
       INSERT INTO ingredients (id, restaurant_id, name, unit, stock_qty, min_threshold)
       VALUES ('ing_last_stock', 'rest_saffron_ember', 'Fixture Ingredient', 'unit', 1, 0)
     `).run();
-    await db.prepare(`
+    await tenantFixture.prepare(`
       INSERT INTO recipes (id, restaurant_id, menu_item_id, ingredient_id, qty_required)
       VALUES ('recipe_last_stock', 'rest_saffron_ember', 'item_last_stock', 'ing_last_stock', 1)
     `).run();
@@ -1488,7 +1516,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     await request(app).post(`/api/waiter/tables/${tableId}/status`).set('Authorization','Bearer '+waiter)
       .send({status:'AVAILABLE',visitId:sessionId}).expect(200);
     await asCustomer(request(app).post(ordersUrl), winner).send(orderBody('task8-reset')).expect(403);
-    const stock = await db.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_last_stock');
+    const stock = await tenantFixture.prepare('SELECT stock_qty FROM ingredients WHERE id = ?').get('ing_last_stock');
     expect(stock?.stock_qty).toBe(0);
 
     await request(app).put('/api/owner/operating-status').set(ownerHeader)
@@ -1649,7 +1677,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       await asCustomer(request(app).post(payUrl), entry).send({
         ...checkoutBody, razorpayOrderId: orderId, razorpayPaymentId: paymentId, razorpaySignature: sig,
       }).expect(200);
-      const current = await db.prepare('SELECT status FROM orders WHERE id = ?').get(placed.body.order.id);
+      const current = await tenantFixture.prepare('SELECT status FROM orders WHERE id = ?').get(placed.body.order.id);
       expect(current?.status).toBe('PENDING');
       expect(await floorReason('tables')).toBe('Finish and serve the active kitchen orders.');
 

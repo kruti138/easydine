@@ -12,6 +12,9 @@ async function migrate(): Promise<void> {
 }
 
 migrate().catch((error) => {
-  console.error('Failed to run PostgreSQL migrations:', error);
+  console.error('Failed to run PostgreSQL migrations', {
+    errorType: error instanceof Error ? error.name : 'UnknownError',
+    code: typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : undefined,
+  });
   process.exitCode = 1;
 });

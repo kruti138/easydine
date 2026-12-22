@@ -37,9 +37,9 @@ import {
 } from '../components/owner/StaffManagementPanel';
 import { apiFetch, uploadManagedImage, getSocket } from '../lib/api';
 import {
+  RESTAURANT_TYPE_OPTIONS,
   VEGETARIAN_CUISINES,
   VEGETARIAN_DIETARY_TAGS,
-  VEGETARIAN_RESTAURANT_TYPES,
   extractItemDietaryTags,
   formatDietaryTagLabel,
 } from '../lib/vegetarian';
@@ -98,6 +98,7 @@ export function OwnerDashboard({
     name: '',
     categoryId: '',
     price: 250,
+    isVeg: true,
     dietaryTags: ['VEGETARIAN'] as string[],
     description: '',
     imageUrl: '',
@@ -148,9 +149,7 @@ export function OwnerDashboard({
           wifiSsid: ov.restaurant.wifi_ssid,
           wifiPassword: ov.restaurant.wifi_password,
           restaurantType:
-            ov.restaurant.restaurant_type && ov.restaurant.restaurant_type !== 'BOTH' && ov.restaurant.restaurant_type !== 'PURE_NON_VEG'
-              ? ov.restaurant.restaurant_type
-              : 'PURE_VEG',
+            ov.restaurant.restaurant_type || 'PURE_VEG',
           receiptEmailEnabled: ov.receiptEmailEnabled !== false,
           foodCategory: ov.restaurant.food_category || 'Multi-Cuisine',
         });
@@ -315,7 +314,7 @@ export function OwnerDashboard({
       {/* Sidebar */}
       <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
         <div className="space-y-6">
-          <BrandLogo size="sm" subtitle={overview.restaurant.name} showPureVeg={false} />
+          <BrandLogo size="sm" subtitle={overview.restaurant.name} showTagline={false} />
 
           <nav className="space-y-1">
             {navItems.map((n) => {
@@ -845,7 +844,7 @@ export function OwnerDashboard({
                                 id: c.id,
                                 name: c.name,
                                 dietaryType:
-                                  c.dietary_type === 'BOTH' || c.dietary_type === 'NON_VEG' || c.dietary_type === 'VEG'
+                                  c.dietary_type === 'BOTH' || c.dietary_type === 'VEG'
                                     ? 'VEGETARIAN'
                                     : c.dietary_type || 'VEGETARIAN',
                               })
@@ -882,8 +881,10 @@ export function OwnerDashboard({
                     method: 'POST',
                     body: JSON.stringify({
                       ...newItemForm,
-                      isVeg: true,
-                      dietaryTags: newItemForm.dietaryTags.length > 0 ? newItemForm.dietaryTags : ['VEGETARIAN'],
+                      isVeg: newItemForm.isVeg,
+                      dietaryTags: newItemForm.isVeg
+                        ? newItemForm.dietaryTags.filter((tag) => tag !== 'NON_VEG')
+                        : ['NON_VEG'],
                       kitchenStationId: menuData.stations?.[0]?.id,
                     }),
                   });
@@ -903,6 +904,7 @@ export function OwnerDashboard({
                     name: '',
                     description: '',
                     imageUrl: '',
+                    isVeg: true,
                     dietaryTags: ['VEGETARIAN'],
                   });
                   notify(imageFailed ? 'Item saved. Check its image and retry the upload from Edit.' : 'Menu item added — live on customer QR menu');
@@ -937,9 +939,16 @@ export function OwnerDashboard({
                     </select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Pure Veg Dietary Tags</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dietary Type</label>
+                    <label className="mb-1 inline-flex items-center gap-1.5 text-[11px] text-[#686B78] ed-muted">
+                      <input type="checkbox" checked={newItemForm.isVeg} onChange={(e) => setNewItemForm({
+                        ...newItemForm,
+                        isVeg: e.target.checked,
+                        dietaryTags: e.target.checked ? ['VEGETARIAN'] : ['NON_VEG'],
+                      })} /> Vegetarian item
+                    </label>
                     <div className="flex flex-wrap gap-1.5">
-                      {VEGETARIAN_DIETARY_TAGS.map((tag) => {
+                      {VEGETARIAN_DIETARY_TAGS.filter((tag) => newItemForm.isVeg ? tag.code !== 'NON_VEG' : tag.code === 'NON_VEG').map((tag) => {
                         const checked = newItemForm.dietaryTags.includes(tag.code);
                         return (
                           <button
@@ -977,7 +986,7 @@ export function OwnerDashboard({
                 </div>
                 <div className="flex justify-end">
                   <button type="submit" className="py-2 px-4 rounded-xl bg-[#FC8019] text-white text-xs font-bold">
-                    + Add Pure Veg Dish
+                    + Add Dish
                   </button>
                 </div>
 
@@ -1110,6 +1119,7 @@ export function OwnerDashboard({
                                 imageUrl: item.image_url || '',
                                 dietaryTags: extractItemDietaryTags(item),
                                 isAvailable: item.is_available === 1,
+                                isVeg: item.is_veg === 1,
                                 spiceLevel: item.spice_level || 'MEDIUM',
                                 prepTimeMins: item.prep_time_mins || 15,
                               })
@@ -1640,13 +1650,13 @@ export function OwnerDashboard({
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Vegetarian Business Type</label>
+                    <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Restaurant Type</label>
                     <select
                       value={settingsForm.restaurantType || 'PURE_VEG'}
                       onChange={(e) => setSettingsForm({ ...settingsForm, restaurantType: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink"
                     >
-                      {VEGETARIAN_RESTAURANT_TYPES.map((rt) => (
+                      {RESTAURANT_TYPE_OPTIONS.map((rt) => (
                         <option key={rt.code} value={rt.code}>
                           {rt.label}
                         </option>
@@ -1858,9 +1868,16 @@ export function OwnerDashboard({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Pure Veg Tags</label>
+                <label className="mb-1 inline-flex items-center gap-1.5 text-[11px] text-[#686B78] ed-muted">
+                  <input type="checkbox" checked={editingItem.isVeg} onChange={(e) => setEditingItem({
+                    ...editingItem,
+                    isVeg: e.target.checked,
+                    dietaryTags: e.target.checked ? ['VEGETARIAN'] : ['NON_VEG'],
+                  })} /> Vegetarian item
+                </label>
+                <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dietary Tags</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {VEGETARIAN_DIETARY_TAGS.map((tag) => {
+                  {VEGETARIAN_DIETARY_TAGS.filter((tag) => editingItem.isVeg ? tag.code !== 'NON_VEG' : tag.code === 'NON_VEG').map((tag) => {
                     const currentTags: string[] = Array.isArray(editingItem.dietaryTags) ? editingItem.dietaryTags : ['VEGETARIAN'];
                     const checked = currentTags.includes(tag.code);
                     return (

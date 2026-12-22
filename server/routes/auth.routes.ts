@@ -3,7 +3,6 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getDb, withTransaction, type Database } from '../db/database.ts';
-import { generateTablePin, isEligibleVegetarianRestaurantType } from '../lib/vegetarian.ts';
 import {
   authenticate,
   authenticateWithProfile,
@@ -27,21 +26,23 @@ import {
   createTotpUri,
   decryptTotpSecret,
   encryptTotpSecret,
-  hashTablePin,
   randomToken,
   sha256,
   verifyTotp,
 } from '../lib/secure-tokens.ts';
 import { dispatchNotification } from '../services/notification.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
-import { setDatabaseAuthLookup, setDatabaseSystemAccess, withDatabaseTenant } from '../db/tenant-context.ts';
+import { lockPlanCapacity } from '../services/plan-entitlements.ts';
+import { setDatabaseAuthLookup, withDatabaseTenant } from '../db/tenant-context.ts';
 import { hashPassword, isAcceptablePasswordLength, needsPasswordRehash, verifyPassword } from '../services/password.ts';
+import ownerOtpRoutes, { registerOwner, requestPasswordOtp, sendOwnerChallenge } from './owner-otp.routes.ts';
 
 const router = Router();
 router.use((_req, _res, next) => {
   setDatabaseAuthLookup(true);
   next();
 });
+router.use('/owner-otp', ownerOtpRoutes);
 
 export interface UserPreferences {
   themeMode: 'dark' | 'light';
@@ -85,12 +86,12 @@ const passwordSchema = z.string().refine(isAcceptablePasswordLength, {
 const privilegedRoles: StaffRole[] = ['SUPER_ADMIN', 'OWNER'];
 const dummyPasswordHash = hashPassword('nonexistent-account-password');
 
-async function createMfaChallenge(userId: string, purpose: 'LOGIN' | 'ENROLL'): Promise<string> {
+async function createMfaChallenge(userId: string, purpose: 'LOGIN' | 'ENROLL', ownerCredentialHash?: string): Promise<string> {
   const token = randomToken();
   await getDb().prepare(`
-    INSERT INTO auth_mfa_challenges (id, user_id, token_hash, purpose, expires_at)
-    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '5 minutes')
-  `).run(`mfc_${crypto.randomBytes(12).toString('hex')}`, userId, sha256(token), purpose);
+    INSERT INTO auth_mfa_challenges (id, user_id, token_hash, purpose, expires_at, owner_credential_hash)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP + INTERVAL '5 minutes', ?)
+  `).run(`mfc_${crypto.randomBytes(12).toString('hex')}`, userId, sha256(token), purpose, ownerCredentialHash ?? null);
   return token;
 }
 
@@ -240,8 +241,11 @@ router.post('/login', async (req, res) => {
   }
 
   if (await needsPasswordRehash(user.password_hash)) {
-    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-      .run(await hashPassword(parsed.data.password), user.id);
+    const previousHash = user.password_hash;
+    user.password_hash = await hashPassword(parsed.data.password);
+    const updated = await db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ? RETURNING id')
+      .get(user.password_hash, user.id, previousHash);
+    if (!updated) { res.status(401).json({ error: 'Invalid email or password' }); return; }
   }
 
   // Use one post-password snapshot. Only the MFA flag is needed to choose the challenge.
@@ -254,11 +258,11 @@ router.post('/login', async (req, res) => {
       DELETE FROM auth_login_attempts WHERE identifier_hash = ? AND ip_hash = ?
     )
     UPDATE users u SET failed_login_attempts = 0, locked_until = NULL,
-      last_login_at = CASE WHEN EXISTS (SELECT 1 FROM restaurant WHERE is_active <> 1)
+      last_login_at = CASE WHEN u.role = 'OWNER' OR EXISTS (SELECT 1 FROM restaurant WHERE is_active <> 1)
                            THEN u.last_login_at ELSE CURRENT_TIMESTAMP::text END
     WHERE u.id = ? AND u.is_active = 1 AND u.email_verified = 1
       AND u.restaurant_id IS NOT DISTINCT FROM ? AND u.role = ?
-    RETURNING (SELECT row_to_json(r) FROM restaurant r) AS restaurant,
+    RETURNING (SELECT row_to_json(r) FROM restaurant r) AS restaurant, u.email_otp_enabled_at,
               EXISTS (SELECT 1 FROM user_mfa WHERE user_id = u.id AND enabled_at IS NOT NULL) AS mfa_enabled
   `).get(user.restaurant_id, identifierHash, ipHash, user.id, user.restaurant_id, user.role);
   if (!state) {
@@ -280,6 +284,10 @@ router.post('/login', async (req, res) => {
       return;
   }
 
+  if (user.role === 'OWNER') {
+    await sendOwnerChallenge(req, res, 'LOGIN', user.email, user.id, sha256(user.password_hash));
+    return;
+  }
   if (privilegedRoles.includes(user.role) && !state.mfa_enabled) {
     const challengeToken = await createMfaChallenge(user.id, 'ENROLL');
     res.json({
@@ -334,22 +342,7 @@ router.post('/login', async (req, res) => {
   });
 });
 
-const registerRestaurantSchema = z.object({
-  restaurantName: z.string().min(2).max(80),
-  slug: z
-    .string()
-    .min(2)
-    .max(50)
-    .regex(/^[a-z0-9-]+$/),
-  ownerName: z.string().min(2).max(80),
-  email: z.string().trim().email().transform((value) => value.toLowerCase()),
-  password: passwordSchema,
-  phone: z.string().optional().default(''),
-  planCode: z.enum(['STARTER', 'PROFESSIONAL', 'ENTERPRISE']).optional().default('PROFESSIONAL'),
-  restaurantType: z.string().optional().default('PURE_VEG'),
-  foodCategory: z.string().optional().default('Multi-Cuisine'),
-  vegetarianConfirmed: z.boolean().optional(),
-});
+
 
 router.post('/email/verify', async (req, res) => {
   const parsed = z.object({ token: z.string().min(20).max(200) }).safeParse(req.body);
@@ -362,7 +355,7 @@ router.post('/email/verify', async (req, res) => {
       UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP
       WHERE token_hash = ? AND purpose = 'EMAIL_VERIFICATION'
         AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-      RETURNING user_id
+      RETURNING id, user_id
     )
     UPDATE users u SET email_verified = 1
     FROM consumed c WHERE u.id = c.user_id
@@ -398,6 +391,10 @@ router.post('/email/verify', async (req, res) => {
       text: 'Your restaurant registration and email verification are confirmed. Sign in to your owner dashboard to set up your restaurant, create your menu and table QR codes, invite staff, and manage kitchen, waiter, and billing operations.',
       actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
     }).catch(() => console.error('Unable to enqueue owner welcome email'));
+  }
+  if (user.role === 'OWNER') {
+    res.json({ loginRequired: true });
+    return;
   }
   if (privilegedRoles.includes(user.role)) {
     res.json({
@@ -436,31 +433,7 @@ router.post('/email/verification/resend', async (req, res) => {
   res.status(202).json({ message: 'If the account requires verification, a message will be sent.' });
 });
 
-router.post('/password/forgot', async (req, res) => {
-  const parsed = z.object({ email: z.string().trim().email().transform((value) => value.toLowerCase()) }).safeParse(req.body);
-  if (parsed.success) {
-    const user = await getDb().prepare('SELECT id, email, restaurant_id FROM users WHERE lower(email) = lower(?)')
-      .get(parsed.data.email) as { id: string; email: string; restaurant_id: string | null } | undefined;
-    if (user) {
-      let queued = true;
-      try {
-        await queueAccountLink(user.id, user.email, user.restaurant_id, 'PASSWORD_RESET');
-      } catch {
-        queued = false;
-        console.error('Unable to enqueue password reset');
-      }
-      await recordSecurityEvent({
-        restaurantId: user.restaurant_id ?? null,
-        userId: user.id,
-        eventType: 'PASSWORD_RESET_REQUESTED',
-        outcome: queued ? 'SUCCESS' : 'FAILURE',
-        requestId: String(res.locals.requestId || ''),
-        ipAddress: req.ip,
-      });
-    }
-  }
-  res.status(202).json({ message: 'If the account exists, password recovery instructions will be sent.' });
-});
+router.post('/password/forgot', requestPasswordOtp);
 
 router.post('/password/reset', async (req, res) => {
   const parsed = z.object({ token: z.string().min(20).max(200), password: passwordSchema }).safeParse(req.body);
@@ -472,14 +445,25 @@ router.post('/password/reset', async (req, res) => {
   const user = await getDb().prepare(`
     WITH consumed AS (
       UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP
-      WHERE token_hash = ? AND purpose = 'PASSWORD_RESET'
+      WHERE token_hash = ? AND (purpose = 'OTP_PASSWORD_RESET' OR
+        (purpose = 'PASSWORD_RESET' AND EXISTS (SELECT 1 FROM users u WHERE u.id = auth_one_time_tokens.user_id AND u.role <> 'OWNER')))
         AND consumed_at IS NULL AND expires_at > CURRENT_TIMESTAMP
-      RETURNING user_id
+      RETURNING id, user_id
     ), updated_user AS (
       UPDATE users u SET password_hash = ?, password_changed_at = CURRENT_TIMESTAMP::text,
         failed_login_attempts = 0, locked_until = NULL
-      FROM consumed c WHERE u.id = c.user_id
+      FROM consumed c WHERE u.id = c.user_id AND u.is_active = 1
       RETURNING u.id, u.restaurant_id, u.email
+    ), invalidated_challenges AS (
+      UPDATE owner_email_otp_challenges c SET consumed_at = CURRENT_TIMESTAMP, payload = NULL
+      FROM updated_user u WHERE c.user_id = u.id AND c.consumed_at IS NULL
+    ), invalidated_legacy AS (
+      UPDATE auth_mfa_challenges c SET consumed_at = CURRENT_TIMESTAMP
+      FROM updated_user u WHERE c.user_id = u.id AND c.consumed_at IS NULL
+    ), invalidated_tokens AS (
+      UPDATE auth_one_time_tokens t SET consumed_at = CURRENT_TIMESTAMP
+      FROM updated_user u WHERE t.user_id = u.id AND t.consumed_at IS NULL
+        AND t.id NOT IN (SELECT id FROM consumed)
     ), revoked_sessions AS (
       UPDATE auth_sessions s SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'PASSWORD_RESET'
       FROM updated_user u WHERE s.user_id = u.id AND s.revoked_at IS NULL
@@ -524,7 +508,7 @@ router.post('/mfa/setup', async (req, res) => {
   `).get(sha256(parsed.data.challengeToken)) as
     | { id: string; email: string; role: StaffRole; challenge_id: string }
     | undefined;
-  if (!user || !privilegedRoles.includes(user.role)) {
+  if (!user || user.role !== 'SUPER_ADMIN') {
     res.status(400).json({ error: 'Invalid or expired MFA challenge' });
     return;
   }
@@ -558,7 +542,7 @@ router.post('/mfa/confirm', async (req, res) => {
         AND c.expires_at > CURRENT_TIMESTAMP AND m.enabled_at IS NULL AND u.is_active = 1
       FOR UPDATE OF c, m
     `).get(sha256(parsed.data.challengeToken)) as any;
-    if (!challenge || !verifyTotp(decryptTotpSecret(challenge.secret_encrypted), parsed.data.code)) return undefined;
+    if (!challenge || challenge.role !== 'SUPER_ADMIN' || !verifyTotp(decryptTotpSecret(challenge.secret_encrypted), parsed.data.code)) return undefined;
     await txDb.prepare('UPDATE user_mfa SET enabled_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?')
       .run(challenge.id);
     await txDb.prepare('UPDATE auth_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?')
@@ -633,18 +617,20 @@ router.post('/mfa/verify', async (req, res) => {
   }
   const result = await withTransaction(async (txDb) => {
     const challenge = await txDb.prepare(`
-      SELECT c.id AS challenge_id, u.id, u.email, u.name, u.role, u.restaurant_id,
-             u.kitchen_station_id, u.is_active, r.is_active AS restaurant_active,
+      SELECT c.id AS challenge_id, c.owner_credential_hash, u.password_hash, u.id, u.email, u.name, u.role, u.restaurant_id,
+             u.kitchen_station_id, u.is_active, u.email_verified, r.is_active AS restaurant_active,
              m.secret_encrypted, m.enabled_at
       FROM auth_mfa_challenges c
       JOIN users u ON u.id = c.user_id
       LEFT JOIN restaurants r ON r.id = u.restaurant_id
       JOIN user_mfa m ON m.user_id = u.id
-      WHERE c.token_hash = ? AND c.purpose = 'LOGIN' AND c.consumed_at IS NULL
+      WHERE c.token_hash = ? AND c.purpose = 'LOGIN' AND c.consumed_at IS NULL AND c.verification_attempts < 5
         AND c.expires_at > CURRENT_TIMESTAMP AND m.enabled_at IS NOT NULL
       FOR UPDATE OF c
     `).get(sha256(parsed.data.challengeToken)) as any;
-    if (!challenge || challenge.is_active !== 1 || (challenge.restaurant_id && challenge.restaurant_active !== 1)) {
+    if (!challenge || challenge.is_active !== 1 || challenge.email_verified !== 1 ||
+      (challenge.restaurant_id && challenge.restaurant_active !== 1) ||
+      challenge.role === 'OWNER') {
       return undefined;
     }
     let usedRecovery = false;
@@ -664,10 +650,16 @@ router.post('/mfa/verify', async (req, res) => {
         usedRecovery = verified;
       }
     }
-    if (!verified) return undefined;
+    if (!verified) {
+      await txDb.prepare('UPDATE auth_mfa_challenges SET verification_attempts = verification_attempts + 1 WHERE id = ?')
+        .run(challenge.challenge_id);
+      return undefined;
+    }
     await txDb.prepare('UPDATE auth_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = ?')
       .run(challenge.challenge_id);
-    await txDb.prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP::text WHERE id = ?').run(challenge.id);
+    if (challenge.role !== 'OWNER') {
+      await txDb.prepare('UPDATE users SET last_login_at = CURRENT_TIMESTAMP::text WHERE id = ?').run(challenge.id);
+    }
     return { ...challenge, usedRecovery } as Record<string, any>;
   });
   if (!result) {
@@ -678,6 +670,10 @@ router.post('/mfa/verify', async (req, res) => {
       ipAddress: req.ip,
     });
     res.status(401).json({ error: 'Invalid authentication challenge' });
+    return;
+  }
+  if (result.role === 'OWNER') {
+    await sendOwnerChallenge(req, res, 'MIGRATE', result.email, result.id, result.owner_credential_hash);
     return;
   }
   const user = toAuthenticatedUser({
@@ -720,174 +716,7 @@ router.post('/mfa/verify', async (req, res) => {
   });
 });
 
-router.post('/register-restaurant', async (req, res) => {
-  const parsed = registerRestaurantSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid registration details', issues: parsed.error.issues });
-    return;
-  }
-  if (!isEligibleVegetarianRestaurantType(parsed.data.restaurantType)) {
-    res.status(400).json({
-      error: 'RestaurantOS accepts exclusively vegetarian restaurants. Non-vegetarian or mixed establishments are not permitted.',
-    });
-    return;
-  }
-  if (parsed.data.vegetarianConfirmed !== true) {
-    res.status(400).json({
-      error: 'You must confirm that your restaurant serves exclusively vegetarian food (no meat, fish, seafood, or eggs).',
-    });
-    return;
-  }
-
-  const db = getDb();
-  const preflight = await db.prepare(`
-    SELECT r.id AS slug_restaurant_id,
-           pending.id AS pending_owner_id,
-           pending.email AS pending_owner_email,
-           EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(?)) AS email_exists,
-           p.id AS plan_id, p.monthly_price, p.trial_days
-    FROM (SELECT 1) request
-    LEFT JOIN restaurants r ON r.slug = ?
-    LEFT JOIN users pending ON pending.restaurant_id = r.id
-      AND pending.role = 'OWNER' AND lower(pending.email) = lower(?) AND pending.email_verified = 0
-    LEFT JOIN plans p ON p.code = ?
-  `).get(parsed.data.email, parsed.data.slug, parsed.data.email, parsed.data.planCode) as {
-    slug_restaurant_id?: string;
-    pending_owner_id?: string;
-    pending_owner_email?: string;
-    email_exists: boolean;
-    plan_id?: string;
-    monthly_price?: number;
-    trial_days?: number;
-  };
-  if (preflight.slug_restaurant_id) {
-    if (preflight.pending_owner_id && preflight.pending_owner_email) {
-      await createVerificationToken(preflight.pending_owner_id, preflight.pending_owner_email, preflight.slug_restaurant_id);
-      res.status(202).json({ verificationRequired: true });
-      return;
-    }
-    res.status(409).json({ error: 'Restaurant URL slug is already taken' });
-    return;
-  }
-  if (preflight.email_exists) {
-    res.status(202).json({ verificationRequired: true });
-    return;
-  }
-
-  if (!preflight.plan_id || preflight.trial_days === undefined) {
-    res.status(400).json({ error: 'Selected plan not found' });
-    return;
-  }
-
-  const restId = `rest_${crypto.randomBytes(6).toString('hex')}`;
-  const ownerId = `usr_${crypto.randomBytes(6).toString('hex')}`;
-  const floorId = `flr_${crypto.randomBytes(6).toString('hex')}`;
-  const stationId = `st_${crypto.randomBytes(6).toString('hex')}`;
-  const catId = `cat_${crypto.randomBytes(6).toString('hex')}`;
-  const hashedPassword = await hashPassword(parsed.data.password);
-
-  await withDatabaseTenant(restId, async () => {
-    setDatabaseSystemAccess(true);
-    try {
-      await withTransaction(async (txDb) => {
-    await txDb
-      .prepare(
-        `INSERT INTO restaurants (id, slug, name, email, phone, restaurant_type, food_category, vegetarian_confirmed, subscription_plan_id, subscription_status, trial_ends_at, subscription_ends_at, onboarding_completed, onboarding_step)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'TRIAL', (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, 0, 1)`
-      )
-      .run(
-        restId,
-        parsed.data.slug,
-        parsed.data.restaurantName,
-        parsed.data.email,
-        parsed.data.phone,
-        parsed.data.restaurantType.toUpperCase(),
-        parsed.data.foodCategory || 'Multi-Cuisine',
-        preflight.plan_id,
-        preflight.trial_days,
-        preflight.trial_days
-      );
-
-    await txDb
-      .prepare('INSERT INTO restaurant_settings (id, restaurant_id) VALUES (?, ?)')
-      .run(`set_${crypto.randomBytes(6).toString('hex')}`, restId);
-
-    await txDb
-      .prepare(
-        `INSERT INTO subscriptions (id, restaurant_id, plan_id, billing_cycle, status, amount, expires_at)
-         VALUES (?, ?, ?, 'MONTHLY', 'TRIAL', 0, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text)`
-      )
-      .run(`sub_${crypto.randomBytes(6).toString('hex')}`, restId, preflight.plan_id, preflight.trial_days);
-
-    await txDb
-      .prepare(
-        `INSERT INTO users (id, restaurant_id, name, email, phone, password_hash, role, email_verified)
-         VALUES (?, ?, ?, ?, ?, ?, 'OWNER', 0)`
-      )
-      .run(ownerId, restId, parsed.data.ownerName, parsed.data.email, parsed.data.phone, hashedPassword);
-
-    // Seed default 4 staff sections
-    const defaultSections: Array<[string, string, string, number]> = [
-      ['Manager', 'MANAGER', 'Operations & shift supervisors', 1],
-      ['Cashier', 'CASHIER', 'Billing, receipts & payment desk', 2],
-      ['Waiter', 'WAITER', 'Floor service & table requests', 3],
-      ['Kitchen', 'KITCHEN_STAFF', 'Chefs & kitchen prep stations', 4],
-    ];
-    await txDb.prepare(`
-      INSERT INTO staff_sections (id, restaurant_id, name, mapped_role, description, is_default, sort_order)
-      VALUES ${defaultSections.map(() => '(?,?,?,?,?,1,?)').join(',')}
-    `).run(...defaultSections.flatMap(([name, role, description, sort]) =>
-      ['sec_' + crypto.randomBytes(5).toString('hex'), restId, name, role, description, sort]));
-
-    await txDb.prepare('INSERT INTO floors (id, restaurant_id, name, sort_order) VALUES (?, ?, ?, 1)').run(floorId, restId, 'Main Dining');
-    await txDb.prepare("INSERT INTO kitchen_stations (id, restaurant_id, name, code, sort_order) VALUES (?, ?, 'Main Kitchen', 'MAIN', 1)").run(stationId, restId);
-    await txDb.prepare("INSERT INTO categories (id, restaurant_id, name, sort_order, dietary_type) VALUES (?, ?, 'Popular Plates', 1, 'VEGETARIAN')").run(catId, restId);
-
-    const numbers = [1,2,3,4];
-    await txDb.prepare(`
-      INSERT INTO tables (id, restaurant_id, floor_id, table_number, label, capacity, qr_token, dining_pin, dining_pin_hash)
-      VALUES ${numbers.map(() => "(?,?,?,?,?,4,?,'',?)").join(',')}
-    `).run(...numbers.flatMap(i => [
-      'tbl_' + crypto.randomBytes(5).toString('hex'), restId, floorId, 'T0' + i, 'Table ' + i,
-      'qr_' + randomToken(), hashTablePin(generateTablePin()),
-    ]));
-
-    // Seed default 10 game entries disabled/enabled for new tenant
-    const gameCodes = [
-      ['SPICE_QUIZ', 'Spice Quiz', 'QUIZ'],
-      ['GUESS_THE_DISH', 'Guess the Dish', 'VISUAL'],
-      ['FOOD_TRIVIA', 'Food Trivia', 'QUIZ'],
-      ['SPIN_WIN', 'Spin & Win', 'REWARD'],
-      ['MEMORY_MATCH', 'Memory Match', 'PUZZLE'],
-      ['FOOD_PUZZLE', 'Food Puzzle', 'PUZZLE'],
-      ['TABLE_CHALLENGE', 'Table Challenge', 'MULTIPLAYER'],
-      ['QUICK_TAP', 'Quick Tap Challenge', 'ARCADE'],
-      ['CATCH_FOOD', 'Catch the Food', 'ARCADE'],
-      ['WORD_SCRAMBLE', 'Word Scramble', 'WORD'],
-    ];
-    await txDb.prepare(`
-      INSERT INTO games (id, restaurant_id, code, title, category)
-      VALUES ${gameCodes.map(() => '(?,?,?,?,?)').join(',')}
-    `).run(...gameCodes.flatMap(game => ['gm_' + crypto.randomBytes(5).toString('hex'), restId, ...game]));
-    await queueAccountLink(ownerId, parsed.data.email, restId, 'EMAIL_VERIFICATION', txDb);
-      });
-      await recordSecurityEvent({
-        restaurantId: restId,
-        userId: ownerId,
-        eventType: 'REGISTRATION',
-        outcome: 'SUCCESS',
-        requestId: String(res.locals.requestId || ''),
-        ipAddress: req.ip,
-      });
-    } finally {
-      setDatabaseSystemAccess(false);
-    }
-  });
-
-  res.status(202).json({
-    verificationRequired: true,
-  });
-});
+router.post('/register-restaurant', registerOwner);
 
 router.get('/me', authenticateWithProfile, async (req: AuthedRequest, res) => {
   res.json({
@@ -1063,11 +892,27 @@ router.put('/password', authenticate, async (req: AuthedRequest, res) => {
     res.status(401).json({ error: 'Current password is incorrect' });
     return;
   }
-  await db.prepare(`
-    UPDATE users SET password_hash = ?, password_changed_at = CURRENT_TIMESTAMP::text
-    WHERE id = ?
-  `).run(await hashPassword(parsed.data.newPassword), req.user!.userId);
-  await revokeUserSessions(req.user!.userId, 'PASSWORD_CHANGED', req.user!.sessionId);
+  const passwordHash = await hashPassword(parsed.data.newPassword);
+  // Authentication middleware switches to tenant scope. OTP and session tables
+  // require the signed auth lookup context for this authorized account update.
+  setDatabaseAuthLookup(true);
+  const changed = await withTransaction(async tx => {
+    const updated = await tx.prepare(`
+      UPDATE users SET password_hash = ?, password_changed_at = CURRENT_TIMESTAMP::text
+      WHERE id = ? AND password_hash = ? RETURNING id
+    `).get(passwordHash, req.user!.userId, row.password_hash);
+    if (!updated) return false;
+    await tx.prepare(`UPDATE owner_email_otp_challenges SET consumed_at = CURRENT_TIMESTAMP, payload = NULL
+      WHERE user_id = ? AND consumed_at IS NULL`).run(req.user!.userId);
+    await tx.prepare(`UPDATE auth_mfa_challenges SET consumed_at = CURRENT_TIMESTAMP
+      WHERE user_id = ? AND consumed_at IS NULL`).run(req.user!.userId);
+    await tx.prepare(`UPDATE auth_one_time_tokens SET consumed_at = CURRENT_TIMESTAMP
+      WHERE user_id = ? AND consumed_at IS NULL`).run(req.user!.userId);
+    await tx.prepare(`UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP, revoke_reason = 'PASSWORD_CHANGED'
+      WHERE user_id = ? AND revoked_at IS NULL AND id <> ?`).run(req.user!.userId, req.user!.sessionId);
+    return true;
+  });
+  if (!changed) { res.status(409).json({ error: 'Account credentials changed. Please sign in again.' }); return; }
   await recordSecurityEvent({
     restaurantId: req.user!.restaurantId,
     userId: req.user!.userId,
@@ -1189,6 +1034,8 @@ router.post('/accept-invitation', async (req, res) => {
     if (!inv || inv.restaurant_active !== 1) return undefined;
     const allowedStaffRoles: StaffRole[] = ['MANAGER', 'WAITER', 'CASHIER', 'KITCHEN_STAFF'];
     if (!allowedStaffRoles.includes(inv.role)) return undefined;
+    const staffCapacity = await lockPlanCapacity(txDb, inv.restaurant_id, 'staff', inv.id);
+    if (!staffCapacity.configured || !staffCapacity.available) return undefined;
 
     const existingUser = await txDb
       .prepare('SELECT id, restaurant_id, password_hash, role FROM users WHERE lower(email) = lower(?) FOR UPDATE')

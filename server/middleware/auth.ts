@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { getDb } from '../db/database.ts';
+import { getDb, type Database } from '../db/database.ts';
 import { timed } from '../lib/timing.ts';
 import {
   getDatabaseTenantContext,
@@ -117,10 +117,10 @@ async function authenticateRequest(
     r.restaurant_type AS r_restaurant_type, r.currency_symbol AS r_currency_symbol,
     r.primary_color AS r_primary_color, r.subscription_status AS r_subscription_status,
     r.onboarding_completed AS r_onboarding_completed, r.onboarding_step AS r_onboarding_step` : '';
-  const restaurantJoin = includeProfile ? 'LEFT JOIN restaurants r ON r.id = u.restaurant_id' : '';
+  const restaurantJoin = 'LEFT JOIN restaurants r ON r.id = u.restaurant_id';
   const dbUser = await db
     .prepare(`SELECT u.id, u.restaurant_id, u.name, u.email, u.role, u.kitchen_station_id, u.is_active,
-                     m.enabled_at AS mfa_enabled_at${profileColumns}
+                     m.enabled_at AS mfa_enabled_at, u.email_otp_enabled_at, u.email_verified, r.is_active AS restaurant_active${profileColumns}
               FROM users u JOIN auth_sessions s ON s.user_id = u.id
               LEFT JOIN user_mfa m ON m.user_id = u.id
               ${restaurantJoin}
@@ -134,7 +134,10 @@ async function authenticateRequest(
         role: StaffRole;
         kitchen_station_id: string | null;
         is_active: number;
+        restaurant_active: number | null;
         mfa_enabled_at: string | null;
+        email_otp_enabled_at: string | null;
+        email_verified: number;
         phone?: string | null;
         preferences_json?: string | null;
         r_id?: string | null;
@@ -150,13 +153,16 @@ async function authenticateRequest(
       }
     | undefined;
 
-  if (!dbUser || dbUser.is_active !== 1) {
+  if (!dbUser || dbUser.is_active !== 1 || (dbUser.restaurant_id && dbUser.restaurant_active !== 1)) {
     logDeniedAccess(req, undefined, 'REVOKED_OR_INACTIVE_SESSION');
     res.status(401).json({ error: 'Account inactive or not found' });
     return;
   }
   if (dbUser.role === 'OWNER' || dbUser.role === 'SUPER_ADMIN') {
-    if (!dbUser.mfa_enabled_at) {
+    const verifiedMethod = dbUser.role === 'OWNER'
+      ? dbUser.email_verified === 1 && Boolean(dbUser.email_otp_enabled_at || dbUser.mfa_enabled_at)
+      : Boolean(dbUser.mfa_enabled_at);
+    if (!verifiedMethod) {
       logDeniedAccess(req, {
         userId: dbUser.id,
         email: dbUser.email,
@@ -213,8 +219,8 @@ export async function recordSecurityEvent(params: {
   requestId?: string;
   ipAddress?: string;
   details?: Record<string, unknown>;
-}): Promise<void> {
-  await getDb().prepare(`
+}, db: Database = getDb()): Promise<void> {
+  await db.prepare(`
     INSERT INTO security_events
       (id, restaurant_id, user_id, event_type, outcome, request_id, ip_address, details_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)

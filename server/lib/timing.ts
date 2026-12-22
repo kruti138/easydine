@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-type Stage = 'pool' | 'transaction' | 'context' | 'sql' | 'redis' | 'auth' | 'password' | 'gateway' | 'json';
+type Stage = 'pool' | 'transaction' | 'context' | 'sql' | 'redis' | 'auth' | 'password' | 'gateway' | 'json' |
+  'otpGenerate' | 'otpVerify' | 'otpSession' | 'otpRegistration';
 export interface RequestTimingMetrics extends Partial<Record<Stage, number>> {
   databaseQueries?: number;
   databaseRoundTrips?: number;

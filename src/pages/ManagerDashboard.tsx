@@ -160,7 +160,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
       <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
         <div className="space-y-6">
           <div className="space-y-2">
-            <BrandLogo size="sm" subtitle="Manager Desk" showPureVeg={false} />
+            <BrandLogo size="sm" subtitle="Manager Desk" showTagline={false} />
             <div className="px-2.5 py-1.5 rounded-xl bg-[#FFF3E8] text-xs font-bold text-[#C45100] truncate">
               {overview.restaurant.name}
             </div>

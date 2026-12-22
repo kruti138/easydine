@@ -6,9 +6,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../server.ts';
 import { closeDatabase, createDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
-import { runWithDatabaseTenantContext, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
+import { runWithDatabaseTenantContext, setDatabasePublicLookup, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import { createTotpSecret, encryptTotpSecret, generateTotpCode } from '../server/lib/secure-tokens.ts';
 import { initSocketIO } from '../server/services/socket.ts';
+import { advanceFixtureSendWindow, disableOwnerOtpFixtures, enableOwnerOtpFixtures, verifyFixtureOtp } from './support/owner-otp-fixtures.ts';
+import { provisionRestrictedTestRole } from './support/restricted-test-role.ts';
 
 let app: ReturnType<typeof createApp>;
 let socketHttpServer: HttpServer;
@@ -66,6 +68,7 @@ function asCustomer(testRequest: any, response: any): any {
 }
 
 async function loginAs(email: string, password: string): Promise<{ token: string; cookies: string }> {
+  if (ownerTotpSecrets.has(email)) await advanceFixtureSendWindow(db);
   const res = await request(app).post('/api/auth/login').send({ email, password });
   expect(res.status).toBe(200);
   if (res.body.mfaRequired) {
@@ -76,7 +79,15 @@ async function loginAs(email: string, password: string): Promise<{ token: string
       code: generateTotpCode(secret),
     });
     expect(verified.status).toBe(200);
+    if (verified.body.emailOtpRequired) {
+      const session = await verifyFixtureOtp(app, verified.body.challengeToken, email, 'MIGRATE');
+      return { token: session.body.token as string, cookies: authCookie(session) };
+    }
     return { token: verified.body.token as string, cookies: authCookie(verified) };
+  }
+  if (res.body.emailOtpRequired) {
+    const session = await verifyFixtureOtp(app, res.body.challengeToken, email, 'LOGIN');
+    return { token: session.body.token as string, cookies: authCookie(session) };
   }
   return { token: res.body.token as string, cookies: authCookie(res) };
 }
@@ -111,6 +122,7 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     process.env.TABLE_PIN_PEPPER = crypto.randomBytes(32).toString('base64');
     process.env.TOTP_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
     process.env.APP_URL = 'http://localhost:3000';
+    enableOwnerOtpFixtures();
 
     const connectionString = directTestConnectionString(configuredTestDatabaseUrl);
     const adminPool = new pg.Pool({ connectionString });
@@ -149,6 +161,7 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
   }, 120_000);
 
   afterAll(async () => {
+    disableOwnerOtpFixtures();
     if (socketServer) {
       await new Promise<void>((resolve) => socketServer.close(() => resolve()));
     }
@@ -166,12 +179,44 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     else delete process.env.DATABASE_URL;
   });
 
-  it('1. Public discovery returns only active vegetarian restaurants with no fake ratings', async () => {
+  it('1. Public discovery returns only active restaurants', async () => {
     const res = await request(app).get('/api/public/restaurants').expect(200);
     expect(Array.isArray(res.body.restaurants)).toBe(true);
     expect(res.body.restaurants.length).toBeGreaterThanOrEqual(2);
     for (const r of res.body.restaurants) {
       expect(r.is_active).toBe(1);
+    }
+  });
+
+  it('searches published restaurants by partial name without exposing private fields', async () => {
+    const res = await request(app).get('/api/public/restaurants/search').query({ q: 'sAfFrOn' }).expect(200);
+    expect(res.body.restaurants.length).toBeGreaterThan(0);
+    expect(res.body.restaurants.length).toBeLessThanOrEqual(8);
+    for (const restaurant of res.body.restaurants) {
+      expect(restaurant.name.toLowerCase()).toContain('saffron');
+      expect(restaurant).not.toHaveProperty('email');
+      expect(restaurant).not.toHaveProperty('phone');
+      expect(restaurant).not.toHaveProperty('wifi_password');
+    }
+    await request(app).get('/api/public/restaurants/search').query({ q: 'a' }).expect(400);
+    const slug = res.body.restaurants[0].slug as string;
+    await request(app).get('/api/public/r/' + encodeURIComponent(slug) + '/menu').expect(200);
+    const fixture = await runWithDatabaseTenantContext(() => {
+      setDatabasePublicLookup(true);
+      return db.prepare('SELECT id FROM restaurants WHERE slug = ?').get<{ id: string }>(slug);
+    });
+    expect(fixture).toBeDefined();
+    const updateFixture = (sql: string) => withDatabaseTenant(fixture!.id, () =>
+      db.prepare(sql).run(fixture!.id));
+    try {
+      await updateFixture('UPDATE restaurants SET is_active = 0 WHERE id = ?');
+      const inactive = await request(app).get('/api/public/restaurants/search').query({ q: 'saffron' }).expect(200);
+      expect(inactive.body.restaurants.map((r: { slug: string }) => r.slug)).not.toContain(slug);
+      await updateFixture('UPDATE restaurants SET is_active = 1, onboarding_completed = 0 WHERE id = ?');
+      const unpublished = await request(app).get('/api/public/restaurants/search').query({ q: 'saffron' }).expect(200);
+      expect(unpublished.body.restaurants.map((r: { slug: string }) => r.slug)).not.toContain(slug);
+    } finally {
+      await updateFixture('UPDATE restaurants SET is_active = 1, onboarding_completed = 1 WHERE id = ?');
     }
   });
 
@@ -187,14 +232,18 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     expect(weakPwd.status).toBe(400);
 
     const noVeg = await request(app).post('/api/auth/register-restaurant').send({
-      restaurantName: 'Test Veg', ownerName: 'Owner', email: 'noveg@testveg.in', password: 'Strong@Password123', vegetarianConfirmed: false,
+      restaurantName: 'Test Veg', slug: 'test-veg', ownerName: 'Owner', email: 'noveg@testveg.in',
+      password: 'Strong@Password123', confirmPassword: 'Strong@Password123', consent: true,
+      restaurantType: 'PURE_VEG', vegetarianConfirmed: false,
     });
     expect(noVeg.status).toBe(400);
 
     const dupEmail = await request(app).post('/api/auth/register-restaurant').send({
-      restaurantName: 'Dup Veg', slug: 'dup-veg-t10', ownerName: 'Owner', email: 'owner@saffronember.com', password: 'Strong@Password123', vegetarianConfirmed: true,
+      restaurantName: 'Dup Veg', slug: 'dup-veg-t10', ownerName: 'Owner', email: 'owner@saffronember.com',
+      password: 'Strong@Password123', confirmPassword: 'Strong@Password123', consent: true,
+      restaurantType: 'PURE_VEG', vegetarianConfirmed: true,
     });
-    expect(dupEmail.status).toBe(202);
+    expect(dupEmail.status).toBe(409);
 
     expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('weak@testveg.in')).toBeUndefined();
     expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('noveg@testveg.in')).toBeUndefined();
@@ -415,16 +464,12 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
   });
 
   it('8. Restricted NOBYPASSRLS role enforces tenant isolation across orders, bills, and menu_items', async () => {
-    const setupUrl = new URL(directTestConnectionString(configuredTestDatabaseUrl!));
-    const role = `t10_rls_${process.pid}`;
-    const ownerDb = await db.connect();
-    setupUrl.username = role;
+    if (!process.env.TEST_APP_DATABASE_URL) throw new Error('Restricted test application URL required');
+    const setupUrl = new URL(directTestConnectionString(process.env.TEST_APP_DATABASE_URL));
+    await provisionRestrictedTestRole(testSchema, directTestConnectionString(configuredTestDatabaseUrl!),
+      setupUrl.toString(), configuredDatabaseUrl);
     const restricted = createDatabase(setupUrl.toString());
     try {
-      await ownerDb.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS`);
-      await ownerDb.query(`GRANT USAGE ON SCHEMA "${testSchema}", easydine_private TO "${role}"`);
-      await ownerDb.query(`GRANT SELECT ON "${testSchema}".orders, "${testSchema}".bills, "${testSchema}".menu_items TO "${role}"`);
-
       const roleCheck = await restricted.prepare('SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user').get() as any;
       expect(roleCheck).toMatchObject({ rolsuper: false, rolbypassrls: false });
 
@@ -445,9 +490,6 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
       expect(coastalItems).toEqual([{ restaurant_id: 'rest_coastal_spice' }]);
     } finally {
       await restricted.close();
-      await ownerDb.query(`DROP OWNED BY "${role}"`);
-      await ownerDb.query(`DROP ROLE IF EXISTS "${role}"`);
-      ownerDb.release();
     }
   });
 
@@ -460,6 +502,9 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
       ownerName: 'Attacker',
       email: 'attacker@saffron.in',
       password: 'Strong@Password123',
+      confirmPassword: 'Strong@Password123',
+      consent: true,
+      restaurantType: 'MIXED',
       vegetarianConfirmed: true,
     }).expect(409);
 
