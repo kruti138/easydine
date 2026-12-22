@@ -253,7 +253,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
         </header>
 
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        
+
 
         <main className="p-4 sm:p-6 space-y-6">
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}

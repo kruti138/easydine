@@ -48,13 +48,13 @@ export function EmailOtpForm({ flow, onChange, onVerified, onBack }: {
   const verify = (event: FormEvent) => {
     event.preventDefault();
     if (digits.join('').length !== 6) { setError('Enter all six digits.'); return; }
-    void run(async () => {
+    return run(async () => {
       const result = await apiFetch('/api/auth/owner-otp/verify', { method: 'POST',
         body: JSON.stringify({ challengeToken: flow.challengeToken, purpose: flow.purpose, code: digits.join('') }) });
       onVerified(result);
     });
   };
-  const resend = () => void run(async () => {
+  const resend = () => run(async () => {
     await apiFetch('/api/auth/owner-otp/resend', { method: 'POST',
       body: JSON.stringify({ challengeToken: flow.challengeToken, purpose: flow.purpose }) });
     setSeconds(60); setExpires(300); setDigits(Array(6).fill('')); setNotice('If eligible, a new code has been requested.');
@@ -87,7 +87,7 @@ export function EmailOtpForm({ flow, onChange, onVerified, onBack }: {
         <GlobalButton unstyled type="button" onClick={() => setChanging(!changing)} className="block text-sm font-semibold">Change Email</GlobalButton>
         {changing && <><input type="email" value={email} onChange={e => setEmail(e.target.value)}
           placeholder="New email address" className="w-full rounded-xl border border-[#E5E7EB] p-2.5" />
-          <GlobalButton unstyled type="button" disabled={busy || !email.includes('@')} onClick={() => void run(async () => {
+          <GlobalButton unstyled type="button" disabled={busy || !email.includes('@')} onClick={() => run(async () => {
             const result = await apiFetch<EmailOtpFlow>('/api/auth/owner-otp/change-registration-email', {
               method: 'POST', body: JSON.stringify({ challengeToken: flow.challengeToken, email }),
             });

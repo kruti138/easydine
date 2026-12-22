@@ -10,14 +10,14 @@ let violations = 0;
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const file = path.join(dir, entry.name);
-    return entry.isDirectory() ? walk(file) : /\.tsx$/.test(file) ? [file] : [];
+    return entry.isDirectory() ? walk(file) : /\.[jt]sx$/.test(file) ? [file] : [];
   });
 }
 for (const file of walk('src')) {
   let source = fs.readFileSync(file, 'utf8');
   const tree = parseAst(source, { lang: 'tsx' }, file);
   const edits = [];
-  const counts = { native: 0, shared: 0, forms: 0, clicks: 0, submits: 0, asyncCandidates: 0 };
+  const counts = { native: 0, shared: 0, forms: 0, clicks: 0, submits: 0, asyncCandidates: 0, links: 0, changes: 0, keyboard: 0 };
   const actions = [];
   const line = pos => source.slice(0, pos).split('\n').length;
   function visit(node) {
@@ -35,8 +35,11 @@ for (const file of walk('src')) {
       }
       if (['EdButton', 'GlobalButton', 'AsyncButton'].includes(tag)) counts.shared++;
       if (tag === 'form') counts.forms++;
+      if (tag === 'a') counts.links++;
       for (const attr of opening.attributes) {
         const name = attr.name?.name;
+        if (name === 'onChange') { counts.changes++; actions.push(line(attr.start) + ':onChange'); }
+        if (name === 'onKeyDown' || name === 'onKeyUp') { counts.keyboard++; actions.push(line(attr.start) + ':' + name); }
         if (name === 'onClick' || name === 'onSubmit') {
           counts[name === 'onClick' ? 'clicks' : 'submits']++;
           actions.push(line(attr.start) + ':' + name);
@@ -72,9 +75,9 @@ if (inventory) {
   const totals = rows.reduce((a, r) => {
     for (const key of Object.keys(a)) a[key] += r[key];
     return a;
-  }, { native: 0, shared: 0, forms: 0, clicks: 0, submits: 0, asyncCandidates: 0 });
-  fs.writeFileSync('BUTTON_INVENTORY.md', '# Button and action inventory\n\nStatic TSX sites, including forms and click handlers. Dynamic instances, links and callbacks require manual verification.\n\nTotals: ' + JSON.stringify(totals) + '\n\n| File | Native | Shared | Forms | Clicks | Submits | Action locations |\n| --- | ---: | ---: | ---: | ---: | ---: | --- |\n' +
-    rows.map(r => '| ' + [r.file, r.native, r.shared, r.forms, r.clicks, r.submits, r.actions.join(', ')].join(' | ') + ' |').join('\n') + '\n');
+  }, { native: 0, shared: 0, forms: 0, clicks: 0, submits: 0, asyncCandidates: 0, links: 0, changes: 0, keyboard: 0 });
+  fs.writeFileSync('BUTTON_INVENTORY.md', '# Button and action inventory\n\nStatic TSX sites, including forms and click handlers. Dynamic instances and callbacks require manual verification. Async candidates are inferred from submit, async and guard syntax.\n\nTotals: ' + JSON.stringify(totals) + '\n\n| File | Native | Shared | Forms | Clicks | Submits | Links | Changes | Keyboard | Async candidates | Action locations |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n' +
+    rows.map(r => '| ' + [r.file, r.native, r.shared, r.forms, r.clicks, r.submits, r.links, r.changes, r.keyboard, r.asyncCandidates, r.actions.join(', ')].join(' | ') + ' |').join('\n') + '\n');
 }
 if (!migrate && !wrapForms && !inventory && violations) {
   console.error(violations + ' raw button implementations outside the shared primitive.');

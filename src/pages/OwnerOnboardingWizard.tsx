@@ -362,7 +362,7 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        
+
 
         {/* STEP 1: RESTAURANT INFORMATION */}
         {step === 1 && (

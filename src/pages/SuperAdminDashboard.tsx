@@ -118,7 +118,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
 
       <main className="max-w-7xl mx-auto p-6 space-y-6">
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
-        
+
 
         <div className="grid sm:grid-cols-4 gap-4">
           <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 shadow-xs">

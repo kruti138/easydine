@@ -342,7 +342,7 @@ export function CustomerBillTab({
                     className="flex flex-wrap items-center gap-2 pt-1"
                     onSubmit={globalFormAction((event) => {
                       event.preventDefault();
-                      void emailReceipt();
+                      return emailReceipt();
                     })}
                   >
                     <input
