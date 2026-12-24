@@ -159,9 +159,9 @@ async function authenticateRequest(
     return;
   }
   if (dbUser.role === 'OWNER' || dbUser.role === 'SUPER_ADMIN') {
-    const verifiedMethod = dbUser.role === 'OWNER'
-      ? dbUser.email_verified === 1 && Boolean(dbUser.email_otp_enabled_at || dbUser.mfa_enabled_at)
-      : Boolean(dbUser.mfa_enabled_at);
+    const verifiedMethod = dbUser.email_verified === 1 && Boolean(
+      dbUser.email_otp_enabled_at || dbUser.mfa_enabled_at,
+    );
     if (!verifiedMethod) {
       logDeniedAccess(req, {
         userId: dbUser.id,

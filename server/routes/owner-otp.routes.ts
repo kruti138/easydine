@@ -137,7 +137,7 @@ router.post('/verify', async (req, res) => {
         WHERE u.id = ? FOR UPDATE OF u`).get<any>(userId);
       if (!user || user.email.toLowerCase() !== challenge.email || user.is_active !== 1 || user.email_verified !== 1 ||
         (user.restaurant_id && user.restaurant_active !== 1)) throw new OtpError('Account unavailable.');
-      if (challenge.purpose !== 'RESET' && user.role !== 'OWNER') throw new OtpError('Invalid account.');
+      if (challenge.purpose !== 'RESET' && user.role !== 'OWNER' && user.role !== 'SUPER_ADMIN') throw new OtpError('Invalid account.');
       if ((challenge.purpose === 'LOGIN' || challenge.purpose === 'MIGRATE') &&
           challenge.payload?.credentialHash !== sha256(user.password_hash)) throw new OtpError('Account credentials changed. Sign in again.');
       if (challenge.purpose === 'MIGRATE' && (!user.legacy_mfa || user.email_otp_enabled_at)) throw new OtpError('Invalid migration.');

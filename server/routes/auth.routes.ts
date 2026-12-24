@@ -284,7 +284,9 @@ router.post('/login', async (req, res) => {
       return;
   }
 
-  if (user.role === 'OWNER') {
+  // Owners and Super Admins with email OTP enabled verify sign-ins by email.
+  // This keeps legacy authenticator MFA available for other privileged accounts.
+  if (user.role === 'OWNER' || user.role === 'SUPER_ADMIN') {
     await sendOwnerChallenge(req, res, 'LOGIN', user.email, user.id, sha256(user.password_hash));
     return;
   }
