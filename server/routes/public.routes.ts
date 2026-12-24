@@ -431,11 +431,14 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
     SELECT id FROM table_sessions WHERE restaurant_id = ? AND table_id = ?
       AND status = 'ACTIVE' AND expires_at > CURRENT_TIMESTAMP ORDER BY started_at DESC LIMIT 1
   `).get(restaurantId, table.id) as { id: string } | undefined;
+  // Once staff has activated the table, issue or restore the secure guest
+  // cookie for this browser. A QR scan alone never creates a dining session;
+  // it can only join the session already created by staff.
   const customerSession = activeSession
-    ? await resolveCustomerSession(db, restaurantId, activeSession.id, req) : undefined;
+    ? await getOrCreateCustomerSession(db, restaurantId, activeSession.id, req, res) : undefined;
   // A permanent QR is public menu access only. Do not create a dining session
   // here: staff activation owns the dining-session lifecycle.
-  const session = activeSession && customerSession && customerSession.table_id === table.id
+  const session = activeSession && customerSession
     ? activeSession : undefined;
 
   const [settings, { categories, menuItems }, campaigns, reviews, tablesList] = await Promise.all([
