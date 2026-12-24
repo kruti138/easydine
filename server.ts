@@ -296,6 +296,8 @@ if (!isTestEnv) {
   startServer().catch((err) => {
     console.error('Failed to start EasyDine server', {
       errorType: err instanceof Error ? err.name : 'UnknownError',
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
     });
     process.exit(1);
   });
