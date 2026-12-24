@@ -174,6 +174,30 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     };
   }, [slug, tableNumber, activeQr, retrySeed]);
 
+  // A customer may scan before staff activates the table. Re-check the public
+  // bootstrap until the waiter creates the dining session, then the existing
+  // socket/session flow takes over automatically.
+  useEffect(() => {
+    if (tableSession || !restaurant || !table) return;
+    let active = true;
+    const checkActivation = async () => {
+      try {
+        const query = new URLSearchParams({ includeTables: 'false' });
+        if (activeQr) query.set('qr', activeQr);
+        const data = await apiFetch<any>(`/api/public/r/${encodeURIComponent(slug)}/table/${encodeURIComponent(tableNumber)}?${query}`);
+        if (!active) return;
+        const validated = validateCustomerTableBootstrap(data);
+        if (validated.tableSession) {
+          setTableSession(validated.tableSession);
+          setTable(validated.table);
+          setError('');
+        }
+      } catch { /* Keep browsing available while the table is being prepared. */ }
+    };
+    const timer = window.setInterval(() => { void checkActivation(); }, 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [tableSession, restaurant, table, slug, tableNumber, activeQr]);
+
   useEffect(() => {
     if (!tableSession) return;
     setCustomerSocketSession(tableSession.id);
