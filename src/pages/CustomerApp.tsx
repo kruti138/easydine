@@ -371,7 +371,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   }[lang];
 
   const placeOrder = async () => {
-    if (!tableSession || cart.length === 0 || orderInFlight.current) return;
+    if (cart.length === 0 || orderInFlight.current) return;
+    if (!tableSession) {
+      showToast('Your table is being prepared. Ordering will be available shortly.');
+      return;
+    }
     if (restaurant?.acceptingOrders === false) {
       showToast(operatingMessage);
       return;
