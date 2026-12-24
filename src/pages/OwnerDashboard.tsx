@@ -136,7 +136,6 @@ export function OwnerDashboard({
   const [settingsForm, setSettingsForm] = useState<any>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const { guard, actionFailure } = useDashboardActions();
-  const [revealedPins, setRevealedPins] = useState<Record<string, string>>({});
 
   const notify = (msg: string) => {
     notifyMessage(msg);
@@ -610,7 +609,7 @@ export function OwnerDashboard({
                 onSubmit={globalFormAction(guard(async (e) => {
                   e.preventDefault();
                   if (!newTableNum.trim()) return;
-                  const result = await apiFetch<{ table: { id: string; dining_pin: string } }>('/api/owner/tables', {
+                  await apiFetch<{ table: { id: string; dining_pin: string } }>('/api/owner/tables', {
                     method: 'POST',
                     body: JSON.stringify({
                       tableNumber: newTableNum.trim(),
@@ -618,7 +617,6 @@ export function OwnerDashboard({
                       floorId: tablesData.floors?.[0]?.id,
                     }),
                   });
-                  setRevealedPins((pins) => ({ ...pins, [result.table.id]: result.table.dining_pin }));
                   setNewTableNum('');
                   notify('Table added successfully.');
                   await reloadSection();
@@ -691,28 +689,6 @@ export function OwnerDashboard({
                       </select>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-3 py-1.5">
-                      <div>
-                        <span className="text-[10px] text-[#8A8D98] ed-muted uppercase tracking-wider mr-1.5">Dining PIN</span>
-                        <span className="font-mono font-bold text-[#16803C]">{revealedPins[tbl.id] || '••••'}</span>
-                      </div>
-                      <GlobalButton unstyled
-                        type="button"
-                        onClick={guard(async () => {
-                          const result = await apiFetch<{ table: { dining_pin: string } }>(
-                            `/api/owner/tables/${tbl.id}/regenerate-pin`,
-                            { method: 'POST' }
-                          );
-                          setRevealedPins((pins) => ({ ...pins, [tbl.id]: result.table.dining_pin }));
-                          notify(`New one-time PIN for ${tbl.table_number}: ${result.table.dining_pin}`);
-                          reloadSection();
-                        })}
-                        className="text-[11px] font-semibold text-[#FC8019] hover:text-[#C45100]"
-                      >
-                        Regenerate PIN
-                      </GlobalButton>
-                    </div>
-
                     {tbl.status !== 'AVAILABLE' && (
                       <GlobalButton unstyled type="button" className="text-xs text-[#C45100]" onClick={guard(async () => {
                         try {
@@ -730,7 +706,7 @@ export function OwnerDashboard({
                         onClick={guard(() => openQrForTable(tbl.id))}
                         className="flex-1 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink flex items-center justify-center gap-1"
                       >
-                        <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> QR Code
+                        <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> Download QR
                       </GlobalButton>
                       <GlobalButton unstyled
                         onClick={guard(async () => {
@@ -1646,7 +1622,6 @@ export function OwnerDashboard({
       </div>
 
       {qrTools && tablesData && <TableQrTools tables={tablesData.tables}
-        restaurantName={tablesData.restaurant.name} logoUrl={overview.restaurant?.logo_url}
         development={tablesData.developmentQr} initialId={qrTools === 'ALL' ? undefined : qrTools}
         onClose={() => setQrTools(null)} />}
       {editingTable && tablesData && <TableEditor table={editingTable} floors={tablesData.floors}

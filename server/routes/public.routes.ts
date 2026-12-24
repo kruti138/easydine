@@ -433,12 +433,10 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   `).get(restaurantId, table.id) as { id: string } | undefined;
   const customerSession = activeSession
     ? await resolveCustomerSession(db, restaurantId, activeSession.id, req) : undefined;
-  if (!activeSession || !customerSession || customerSession.table_id !== table.id) {
-    res.status(403).json({ error: 'Enter the dining PIN provided by staff to join this table.',
-      requiresPin: true, restaurantName: restaurant.name, tableNumber: table.table_number });
-    return;
-  }
-  const session = activeSession;
+  // A permanent QR is public menu access only. Do not create a dining session
+  // here: staff activation owns the dining-session lifecycle.
+  const session = activeSession && customerSession && customerSession.table_id === table.id
+    ? activeSession : undefined;
 
   const [settings, { categories, menuItems }, campaigns, reviews, tablesList] = await Promise.all([
     db
@@ -498,10 +496,10 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
       status: table.status,
       floorName: table.floor_name,
     },
-    tableSession: {
+    tableSession: session && customerSession ? {
       id: session.id,
       customerSessionId: customerSession.id,
-    },
+    } : null,
     categories,
     menuItems,
     campaigns,

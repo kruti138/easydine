@@ -15,7 +15,7 @@ export interface ValidatedCustomerBootstrap {
     id: string;
     customerSessionId: string;
     [key: string]: unknown;
-  };
+  } | null;
   categories: any[];
   menuItems: any[];
   campaigns: any[];
@@ -42,13 +42,13 @@ export function validateCustomerTableBootstrap(payload: unknown): ValidatedCusto
   if (!isPlainRecord(table) || typeof table.tableNumber !== 'string' || !table.tableNumber.trim()) {
     throw new Error('Unable to open table menu: table details are unavailable.');
   }
-  if (
+  if (tableSession !== null && (
     !isPlainRecord(tableSession) ||
     typeof tableSession.id !== 'string' ||
     !tableSession.id.trim() ||
     typeof tableSession.customerSessionId !== 'string' ||
     !tableSession.customerSessionId.trim()
-  ) {
+  )) {
     throw new Error('Unable to open table menu: dining session could not be established.');
   }
   if (!Array.isArray(menuItems)) {

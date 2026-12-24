@@ -54,12 +54,7 @@ interface CustomerAppProps {
 export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }: CustomerAppProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [verifiedQr, setVerifiedQr] = useState<{ original?: string; verified: string }>();
-  const activeQr = verifiedQr && verifiedQr.original === qrToken ? verifiedQr.verified : qrToken;
-  const [requiresPin, setRequiresPin] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
-  const [verifyingPin, setVerifyingPin] = useState(false);
+  const activeQr = qrToken;
   const [retrySeed, setRetrySeed] = useState(0);
   const [lang, setLang] = useState<LanguageCode>('en');
   useEffect(() => {
@@ -144,7 +139,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     let active = true;
     setLoading(true);
     setError('');
-    setRequiresPin(false);
     const query = new URLSearchParams({ includeTables: 'false' });
     if (activeQr) query.set('qr', activeQr);
     const controller = new AbortController();
@@ -170,9 +164,6 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       })
       .catch((err: any) => {
         if (!active) return;
-        if (err?.requiresPin) {
-          setRequiresPin(true);
-        }
         setError(err instanceof Error ? err.message : 'Unable to load table menu');
         setLoading(false);
       });
@@ -532,30 +523,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   }
 
   // QR Entry / PIN Verification / Error Screen (Section 11)
-  if (error || !restaurant || !table || !tableSession) {
-    const handlePinVerify = async (e: React.FormEvent) => {
-      e.preventDefault();
-      setPinError('');
-      setVerifyingPin(true);
-      try {
-        const res = await apiFetch<{ redirectUrl: string }>(`/api/public/r/${slug}/verify-table`, {
-          method: 'POST',
-          body: JSON.stringify({ tableNumber, diningPin: pinInput.trim() }),
-        });
-        const qrMatch = res.redirectUrl.match(/[?&]qr=([^&]+)/);
-        if (qrMatch) {
-          const decoded = decodeURIComponent(qrMatch[1]);
-          window.history.replaceState({}, '', res.redirectUrl);
-          setVerifiedQr({ original: qrToken, verified: decoded });
-          setRetrySeed(s => s + 1);
-        }
-      } catch (err) {
-        setPinError(err instanceof Error ? err.message : 'Invalid Table PIN');
-      } finally {
-        setVerifyingPin(false);
-      }
-    };
-
+  if (error || !restaurant || !table) {
     return (
       <div className="customer-shell min-h-screen bg-[#FFF9F3] flex flex-col items-center justify-center p-4 sm:p-6">
         <div className="max-w-md w-full bg-white border border-[#E5E7EB] rounded-3xl overflow-hidden shadow-[0_14px_40px_rgba(32,33,36,0.08)]">
@@ -599,49 +567,18 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
             <div className="space-y-1.5">
               <h1 className="text-xl font-extrabold text-[#202124] tracking-tight">
-                {requiresPin ? t(lang, 'welcomeTitle') : 'Unable to Open Table Menu'}
+                Unable to Open Table Menu
               </h1>
               <p className="text-xs sm:text-sm text-[#686B78] leading-relaxed">
-                {requiresPin
-                  ? `Enter the 4-digit Dining PIN shown on your Table ${tableNumber} stand to verify your seat and browse the digital menu.`
-                  : error || 'This table QR session is invalid, expired, or currently unavailable.'}
+                {error || 'This table QR session is invalid or unavailable.'}
               </p>
             </div>
 
-            {requiresPin ? (
-              <form onSubmit={globalFormAction(handlePinVerify)} className="space-y-3.5">
-                <div>
-                  <label htmlFor="table-pin-input" className="block text-xs font-semibold text-[#202124] mb-1.5">
-                    4-Digit Table Dining PIN
-                  </label>
-                  <input
-                    id="table-pin-input"
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    maxLength={8}
-                    value={pinInput}
-                    onChange={(e) => setPinInput(e.target.value)}
-                    placeholder="••••"
-                    className="w-full px-4 py-3 rounded-2xl bg-[#F7F8FA] border border-[#E5E7EB] text-lg font-mono font-bold text-[#202124] text-center tracking-[0.4em] focus:outline-none focus:border-[#FC8019] focus:ring-2 focus:ring-[#FC8019]/15"
-                  />
-                </div>
-                {pinError && (
-                  <div role="alert" className="p-3 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/25 text-xs text-[#D92D20] font-medium">
-                    {pinError}
-                  </div>
-                )}
-                <EdButton type="submit" disabled={verifyingPin} className="w-full" size="lg">
-                  {verifyingPin ? 'Verifying Table...' : 'Unlock Digital Menu'}
-                </EdButton>
-              </form>
-            ) : (
-              <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2">
                 <EdButton type="button" onClick={() => setRetrySeed((s) => s + 1)} className="w-full">
                   <RefreshCw className="w-4 h-4" /> Retry Connection
                 </EdButton>
-              </div>
-            )}
+            </div>
 
             <a
               href="/"
@@ -1208,12 +1145,12 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                             try {
                               const result = await apiFetch(`/api/public/r/${encodeURIComponent(slug)}/orders/${encodeURIComponent(ord.id)}/cancel`, {
                                 method: 'POST',
-                                body: JSON.stringify({ tableSessionId: tableSession.id }),
+                                body: JSON.stringify({ tableSessionId: tableSession!.id }),
                               });
                               setOrders((current) => current.map((order) => (order.id === ord.id ? result.order : order)));
                             } catch (error) {
                               showToast(error instanceof Error ? error.message : 'Unable to cancel order');
-                              void loadSessionState(tableSession.id);
+                              void loadSessionState(tableSession!.id);
                             }
                           }}
                         >
@@ -1311,7 +1248,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               <WaitAndPlayHub
                 slug={slug}
                 tableNumber={table.tableNumber}
-                tableSessionId={tableSession.id}
+                tableSessionId={tableSession!.id}
                 onApplyCoupon={(code) => {
                   setCouponInput(code);
                   setTab('MENU');
@@ -1423,7 +1360,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               sym={sym}
               restaurant={restaurant}
               table={table}
-              tableSession={tableSession}
+              tableSession={tableSession!}
               orders={orders}
               bill={bill}
               payments={payments}
