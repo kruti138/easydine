@@ -155,6 +155,28 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
     }
   };
 
+  const activateTable = async (table: { id:string }) => {
+    if (pending.current.has(table.id)) return;
+    pending.current.add(table.id);
+    setBusy([...pending.current]);
+    setTableNotice({ error:false, text:'' });
+    try {
+      const result = await apiFetch<{ visitId?: string }>(`/api/waiter/tables/${table.id}/status`, {
+        method:'POST', body:JSON.stringify({ status:'OCCUPIED' }),
+      });
+      soundFx.tap();
+      setTables(rows => rows.map(row => row.id === table.id
+        ? { ...row, status:'OCCUPIED', visit_id:result.visitId || null } : row));
+      setTableNotice({ error:false, text:'Table is occupied and ready for ordering.' });
+    } catch (err: any) {
+      setTableNotice({ error:true, text:err.message || 'Could not activate the table.' });
+      await loadData();
+    } finally {
+      pending.current.delete(table.id);
+      setBusy([...pending.current]);
+    }
+  };
+
   const pendingReqs = requests.filter((r) => r.status !== 'COMPLETED');
   const completedReqs = requests.filter((r) => r.status === 'COMPLETED');
   const themeProps = getDashboardThemeProps(user.preferences);
@@ -390,6 +412,11 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
                 <EdBadge tone={tbl.status === 'AVAILABLE' ? 'green' : tbl.status === 'CLEANING' ? 'warning' : 'orange'}>
                   {tbl.status}
                 </EdBadge>
+                {tbl.status === 'AVAILABLE' && (
+                  <EdButton variant="success" size="sm" disabled={busy.includes(tbl.id)} onClick={() => activateTable(tbl)} className="w-full mt-2">
+                    {busy.includes(tbl.id) ? 'Activating…' : 'Mark Occupied'}
+                  </EdButton>
+                )}
                 {tbl.releaseReason && !['AVAILABLE','INACTIVE'].includes(tbl.status) ? (
                   <div className="text-xs ed-ink space-y-1">
                     <p>{tbl.releaseReason}</p>

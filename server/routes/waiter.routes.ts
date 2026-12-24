@@ -229,6 +229,22 @@ router.post('/tables/:tableId/status', async (req: AuthedRequest, res) => {
       FROM tables t WHERE t.id=? AND t.restaurant_id=? FOR UPDATE
     `).get(tableId, restaurantId);
     if (!table) return { code:'TABLE_NOT_FOUND', error:'Table not found' };
+    if (status === 'OCCUPIED') {
+      if (table.status !== 'AVAILABLE') return { code:'INVALID_TABLE_STATE', error:'Only available tables can be occupied.' };
+      const work = await tableWork(tx, restaurantId, tableId);
+      if (work.message) return { code:'TABLE_HAS_UNRESOLVED_ITEMS', error:work.message, details:work.details };
+      const sessionId = `ts_${crypto.randomBytes(12).toString('hex')}`;
+      await tx.prepare(`
+        INSERT INTO table_sessions
+          (id, restaurant_id, table_id, session_token_hash, status, guest_count, expires_at, last_activity_at)
+        VALUES (?, ?, ?, ?, 'ACTIVE', 2, CURRENT_TIMESTAMP + INTERVAL '12 hours', CURRENT_TIMESTAMP)
+      `).run(sessionId, restaurantId, tableId, crypto.randomBytes(32).toString('hex'));
+      const updated = await tx.prepare('UPDATE tables SET status=? WHERE id=? AND restaurant_id=? RETURNING id,status')
+        .get(status, tableId, restaurantId);
+      await recordAuditLog({ restaurantId, userId:req.user?.userId, action:'TABLE_STATUS_CHANGED',
+        resource:'table', resourceId:tableId, details:{ from:table.status, to:status, tableSessionId:sessionId } }, tx);
+      return { table:updated, visitId:sessionId, revoked:[] };
+    }
     if (table.status === 'AVAILABLE' && status === 'AVAILABLE' && !table.visit_id) return { table };
     if (req.body.visitId !== undefined && req.body.visitId !== table.visit_id) {
       return { code:'VISIT_CHANGED', error:'This table has a different visit. Check the refreshed table.' };
@@ -254,7 +270,7 @@ router.post('/tables/:tableId/status', async (req: AuthedRequest, res) => {
     return;
   }
   if (result.revoked) publishTableChange(restaurantId, tableId, result.revoked);
-  res.json({ table:result.table });
+  res.json({ table:result.table, visitId:result.visitId });
 });
 
 export default router;
