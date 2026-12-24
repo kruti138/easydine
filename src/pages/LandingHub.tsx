@@ -1,10 +1,10 @@
+import { LandingPhotos, foodPhotoSrcSet } from '../components/LandingPhotos';
 import { formAction as globalFormAction } from '../lib/async-action';
 import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import {
   ArrowRight,
   BarChart3,
   Bell,
-  Camera,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -30,7 +30,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { RestaurantSearch, type RestaurantSuggestion } from '../components/RestaurantSearch';
 import { EmailOtpForm, type EmailOtpFlow } from '../components/EmailOtpForm';
 import { DishVisual } from '../components/DishVisual';
@@ -48,8 +48,6 @@ import {
 } from '../lib/vegetarian';
 
 export type { AuthUser } from '../lib/auth-user';
-
-const QrScannerModal = lazy(() => import('../components/QrScannerModal').then((module) => ({ default: module.QrScannerModal })));
 
 interface PublicRestaurant {
   id: string;
@@ -100,7 +98,6 @@ export function LandingHub({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [authModal, setAuthModal] = useState<'LOGIN' | 'REGISTER' | null>(initialAuthMode);
   const [inviteCodeInput, setInviteCodeInput] = useState('');
-  const [scannerOpen, setScannerOpen] = useState(false);
 
   // Public restaurant directory
   const [restaurants, setRestaurants] = useState<PublicRestaurant[]>([]);
@@ -732,15 +729,6 @@ export function LandingHub({
 
               {/* Primary Hero Actions */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
-                {/* <EdButton
-                  type="button"
-                  size="lg"
-                  onClick={() => setScannerOpen(true)}
-                  className="w-full sm:w-auto"
-                >
-                  <Camera className="w-5 h-5" />
-                  Scan Table QR Code
-                </EdButton> */}
                 <EdButton
                   type="button"
                   variant="outline"
@@ -766,60 +754,7 @@ export function LandingHub({
               </div>
             </div>
 
-            {/* Right Column: Food Photography Composition */}
-            <div className="lg:col-span-6">
-              <div className="grid grid-cols-2 sm:grid-cols-12 gap-3 sm:gap-4 items-stretch">
-                <div className="col-span-2 sm:col-span-7 relative rounded-3xl overflow-hidden border border-[#E5E7EB] shadow-[0_16px_36px_rgba(32,33,36,0.12)] bg-white">
-                  <img
-                    src="/src/assets/images/hero_saffron_bistro_1796100277404.webp"
-                    alt="Warm Indian dining table with curries, naan, and rice"
-                    width={1280}
-                    height={853}
-                    fetchPriority="high"
-                    className="w-full h-full min-h-[220px] sm:min-h-[340px] object-cover"
-                  />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#202124]/85 via-[#202124]/30 to-transparent p-4">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold mb-1.5">
-                      <UtensilsCrossed className="w-3.5 h-3.5" aria-hidden="true" /> Fresh Dine-In Table Experience
-                    </div>
-                    <div className="text-white font-bold text-sm sm:text-base">
-                      Browse Menus · Customize · Track Live
-                    </div>
-                  </div>
-                </div>
-
-                <div className="col-span-2 sm:col-span-5 grid grid-cols-2 sm:flex sm:flex-col gap-3 sm:gap-4">
-                  <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
-                    <img
-                      src="/src/assets/images/dish_paneer_tikka_1796100277273.webp"
-                      alt="Char-grilled paneer tikka skewers with mint chutney"
-                      width={800}
-                      height={600}
-                      className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
-                    />
-                    <div className="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-white/95 text-[#202124] text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
-                      <VegIndicator size="sm" />
-                      <span className="leading-tight">Tandoori Paneer Tikka</span>
-                    </div>
-                  </div>
-                  <div className="flex-1 relative rounded-2xl overflow-hidden border border-[#E5E7EB] shadow-md bg-white">
-                    <img
-                      src="/src/assets/images/dish_biryani_pot_1796100277940.webp"
-                      alt="Clay pot saffron dum biryani with raita"
-                      width={800}
-                      height={600}
-                      className="w-full h-full min-h-[120px] sm:min-h-[160px] object-cover"
-                    />
-                    <div className="absolute bottom-2 left-2 right-2 px-2 py-1 rounded-lg bg-white/95 text-[#202124] text-[10px] sm:text-[11px] font-bold flex items-center gap-1.5 shadow-xs">
-                      <VegIndicator size="sm" />
-                      <span className="leading-tight">Saffron Dum Biryani</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-
-            </div>
+            <LandingPhotos />
           </div>
         </section>
 
@@ -865,6 +800,8 @@ export function LandingHub({
                     >
                       <img
                         src={c.image}
+                        srcSet={foodPhotoSrcSet(c.image)}
+                        sizes="64px"
                         alt={c.name}
                         width={64}
                         height={64}
@@ -910,7 +847,7 @@ export function LandingHub({
                 aria-label="Filter by restaurant type"
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
+                className="min-w-0 max-w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
               >
                 <option value="ALL">All Restaurant Types</option>
                 {RESTAURANT_TYPE_OPTIONS.map((rt) => (
@@ -924,7 +861,7 @@ export function LandingHub({
                 aria-label="Filter by cuisine"
                 value={cuisineFilter}
                 onChange={(e) => setCuisineFilter(e.target.value)}
-                className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
+                className="min-w-0 max-w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E5E7EB] text-xs font-semibold text-[#202124] focus:outline-none focus:border-[#FC8019]"
               >
                 <option value="ALL">All Cuisines</option>
                 {VEGETARIAN_CUISINES.map((c) => (
@@ -989,6 +926,8 @@ export function LandingHub({
                       <div className="relative aspect-[16/10] bg-[#F7F8FA] overflow-hidden">
                         <img
                           src={rest.cover_image_url || '/src/assets/images/hero_saffron_bistro_1796100277404.webp'}
+                          srcSet={foodPhotoSrcSet(rest.cover_image_url || '/src/assets/images/hero_saffron_bistro_1796100277404.webp')}
+                          sizes="(min-width: 1024px) 400px, (min-width: 640px) 50vw, 100vw"
                           alt={rest.name}
                           width={640}
                           height={400}
@@ -1340,24 +1279,6 @@ export function LandingHub({
         </div>
       </footer>
 
-      {/* Live QR Camera Scanner Modal */}
-      {scannerOpen && (
-        <Suspense fallback={<p role="status" className="fixed bottom-6 right-6 z-50 px-4 py-2 rounded-xl bg-white border border-[#E5E7EB] shadow-md text-xs text-[#202124]">Loading QR scanner…</p>}>
-          <QrScannerModal
-            open={scannerOpen}
-            onClose={() => setScannerOpen(false)}
-            onDetected={(targetUrl) => {
-              setScannerOpen(false);
-              onNavigate(targetUrl);
-            }}
-            onFallbackManual={() => {
-              setScannerOpen(false);
-              scrollToExplore();
-            }}
-          />
-        </Suspense>
-      )}
-
       {/* Read-Only Menu Preview Dialog */}
       <EdDialog
         open={Boolean(menuPreviewModal)}
@@ -1672,12 +1593,12 @@ export function LandingHub({
             <>
               <form onSubmit={globalFormAction(handleInviteSubmit)} className="pt-4 border-t border-[#E5E7EB] space-y-2">
                 <div className="text-[11px] font-semibold text-[#686B78]">Received a Staff Invitation?</div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={inviteCodeInput}
                     onChange={(e) => setInviteCodeInput(e.target.value)}
-                    placeholder="Paste invite link or token..."
+                    aria-label="Staff invitation link or token" placeholder="Paste invite link or token"
                     className="flex-1 px-3 py-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
                   />
                   <EdButton type="submit" variant="outline" size="sm">

@@ -270,13 +270,13 @@ export function EdDialog({
       }`}
     >
       <div
-        className={`ed-animate-in bg-white border border-[#E5E7EB] shadow-[0_20px_50px_rgba(32,33,36,0.2)] w-full ${maxWidth} max-h-[90vh] flex flex-col overflow-hidden ${
+        className={`ed-animate-in bg-white border border-[#E5E7EB] shadow-[0_20px_50px_rgba(32,33,36,0.2)] w-full ${maxWidth} ed-dialog-panel max-h-[90vh] flex flex-col overflow-hidden ${
           bottomSheetOnMobile ? 'rounded-t-3xl sm:rounded-3xl' : 'rounded-3xl'
         }`}
       >
         <div className="px-5 py-4 border-b border-[#E5E7EB] flex items-start justify-between gap-3 bg-white">
           <div className="min-w-0">
-            <h3 className="text-base sm:text-lg font-bold text-[#202124] truncate">{title}</h3>
+            <h3 className="text-base sm:text-lg font-bold text-[#202124] [overflow-wrap:anywhere]">{title}</h3>
             {subtitle && <p className="text-xs text-[#686B78] mt-0.5">{subtitle}</p>}
           </div>
           <EdButton unstyled
@@ -288,7 +288,7 @@ export function EdDialog({
             <X className="w-4 h-4" />
           </EdButton>
         </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
+        <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>
   );

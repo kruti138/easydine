@@ -5,6 +5,10 @@ const versionedAsset = /^[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 const immutable = 'public, max-age=31536000, immutable';
 
 export function mountProductionAssets(app: Express, distDir: string): void {
+  // Compatibility for local image paths stored by older demo seeds.
+  app.get(/^\/src\/assets\/images\/((?:dish|hero)_[a-z0-9_]+)\.jpg$/, (req, res) => {
+    res.redirect(301, '/src/assets/images/' + req.params[0] + '.webp');
+  });
   const compressedAssets = express.static(path.join(distDir, '.gzip', 'assets'), {
     index: false,
     redirect: false,

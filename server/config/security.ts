@@ -144,30 +144,10 @@ export function validateEnvironment(): void {
       throw new Error('Valid Cloudinary credentials are required in production');
     }
     if (process.env.PAYMENT_MODE !== 'disabled') {
-      throw new Error('PAYMENT_MODE=disabled is required in production until live Razorpay is implemented and verified');
+      throw new Error('PAYMENT_MODE=disabled is required in production while online payments are paused');
     }
     if (process.env.SUBSCRIPTION_PAYMENT_ENABLED === 'true') {
       throw new Error('Subscription checkout cannot be enabled while production payments are disabled');
-    }
-    if (
-      process.env.RAZORPAY_WEBHOOK_SECRET &&
-      Buffer.byteLength(process.env.RAZORPAY_WEBHOOK_SECRET, 'utf8') < 32
-    ) {
-      throw new Error('RAZORPAY_WEBHOOK_SECRET must contain at least 32 bytes');
-    }
-  }
-  if (process.env.PAYMENT_MODE && !['disabled', 'test'].includes(process.env.PAYMENT_MODE)) {
-    throw new Error('Only Razorpay Test Mode is permitted');
-  }
-  if (process.env.PAYMENT_MODE === 'test') {
-    if (!process.env.RAZORPAY_KEY_ID?.trim().startsWith('rzp_test_')) {
-      throw new Error('PAYMENT_MODE=test requires an rzp_test_ Razorpay key');
-    }
-    if (!process.env.RAZORPAY_KEY_SECRET?.trim()) {
-      throw new Error('RAZORPAY_KEY_SECRET is required in Test Mode');
-    }
-    if (!process.env.RAZORPAY_WEBHOOK_SECRET?.trim()) {
-      throw new Error('RAZORPAY_WEBHOOK_SECRET is required in Test Mode');
     }
   }
 

@@ -46,7 +46,7 @@ beforeEach(() => {
       } : undefined;
       return { id: 'restaurant-fixture', name: 'Fixture Bistro', currency: 'INR' };
     },
-    all: sql.includes('FROM order_items') ? queriedItems : async () => [{ method: 'RAZORPAY', amount: paymentTotal }],
+    all: sql.includes('FROM order_items') ? queriedItems : async () => [{ method: 'CASH', amount: paymentTotal }],
   }));
 });
 

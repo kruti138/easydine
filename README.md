@@ -13,7 +13,7 @@
    - Server-validated cart & coupon discounts with idempotent order placement
    - Live order status tracker (`PENDING -> ACCEPTED -> PREPARING -> READY -> SERVED`)
    - Service Request console (Call Waiter, Water, Cutlery, Extra Plates, Request Bill)
-   - Split check preview, Razorpay/UPI/Card/Cash checkout, and client-side **PDF Receipt** export (`jsPDF`)
+   - Request cash collection, track the balance, and download a PDF receipt after staff confirmation.
    - Multi-criteria guest review & rating submission
 
 2. **Real-Time Kitchen Display System (`/kitchen`)**
@@ -28,7 +28,7 @@
 
 4. **Cashier & Billing Console (`/cashier`)**
    - Generate GST + Service Charge bills from active table sessions
-   - Split bill across `1–12` guests, apply discounts & tips, settle via Cash / UPI / Card / Razorpay
+   - Split bills across 1–12 guests, apply discounts and tips, and confirm cash, UPI or card payments received in person.
    - Automatic recipe-based ingredient stock deduction upon payment settlement
    - Print / download PDF GST receipts
 
@@ -89,7 +89,7 @@ Important environment variables:
 - `CORS_ALLOWED_ORIGINS` (exact HTTPS browser origins in production)
 - `ACCESS_TOKEN_TTL_SECONDS`, `REFRESH_SESSION_TTL_DAYS`, `CUSTOMER_SESSION_TTL_HOURS`, `TRUST_PROXY_HOPS`
 - `SEED_DEMO_DATA=true` only for local fixtures; production refuses it
-- `PAYMENT_MODE=disabled` in production. Razorpay is currently test-mode-only; configure `PAYMENT_MODE=test` and sandbox credentials only in a non-production environment. Production checkout and subscription payments are intentionally unavailable until live provider behavior and recovery are implemented and verified.
+- Set PAYMENT_MODE=disabled and SUBSCRIPTION_PAYMENT_ENABLED=false. Online checkout is unavailable.
 - `API_TIMING_ENABLED=true` opts production into structured API stage timing logs; request IDs are returned in `X-Request-ID` and safe error responses.
 - `WHATSAPP_API_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` (optional WhatsApp Business Cloud API credentials)
 
@@ -132,9 +132,9 @@ The workflow tests require `TEST_DATABASE_URL` and create/drop an isolated schem
 
 Migrations `005_security_foundations.sql`, `006_row_level_security.sql`, and `007_signed_rls_context.sql` add authentication foundations, PostgreSQL row-level policies, and signed transaction-local tenant context. The API connection must use a non-superuser role with `NOBYPASSRLS`; a separate privileged migration role must apply schema changes. The context-signing key is stored in a restricted schema and must match `RLS_CONTEXT_SECRET` for both the application and migration connection. Do not use the migration/owner role as the production API role. Before applying migrations to a primary database, verify a restorable backup, exercise them on an isolated branch, and obtain explicit approval.
 
-Owners and Super Admins must enroll in MFA. Managers and other staff may enable MFA but are not forced to enroll. This hardening is not a production-security certification; audit route and socket authorization, keep payments disabled in production, and retain an operational rollback plan.
+Owners and Super Admins must enroll in MFA. Managers and other staff may enable MFA but are not forced to enroll. This hardening is not a production-security certification; audit route and socket authorization, keep online payments disabled in production, and retain an operational rollback plan.
 
-Customer checkout uses Razorpay Test orders, verifies checkout signatures and captured payment state, reconciles signed webhooks, and supports refunds. Live keys are rejected by the integration.
+Customers can request cash collection. Only authorized restaurant staff can record payments received in person. Staff must verify UPI or card settlement on their terminal before confirmation.
 
 ### 6. Production Start
 ```bash

@@ -23,7 +23,7 @@ Required values include:
 - `RESEND_API_KEY`, `EMAIL_FROM`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
 - `PAYMENT_MODE=disabled`, `SEED_DEMO_DATA=false`, a measured `DB_POOL_MAX`, and `TRUST_PROXY_HOPS` set from the actual edge topology.
 
-Do not set `PAYMENT_MODE=test` or `SUBSCRIPTION_PAYMENT_ENABLED=true` in production. Live Razorpay mode is not implemented. Do not expose `DATABASE_URL`, migration URL, or API keys through `VITE_*` variables.
+Do not set `PAYMENT_MODE=test` or `SUBSCRIPTION_PAYMENT_ENABLED=true` in production. Online checkout is removed. Reconcile any legacy pending payments with the provider before cutover. Do not expose `DATABASE_URL`, migration URL, or API keys through `VITE_*` variables.
 
 ## 3. Build and start
 
@@ -31,10 +31,16 @@ From a clean release checkout:
 
 ```powershell
 npm ci
+npm run check:buttons
 npm run lint
-npx vitest run --exclude tests/workflows.test.ts --exclude tests/task10-api-security.test.ts --exclude tests/task10-lifecycle-billing.test.ts --exclude tests/redis-live.test.ts
+# Use the disposable PostgreSQL and Redis setup in .github/workflows/ci.yml.
+npm test -- --no-file-parallelism
 npm run build
+# Requires Chrome. Uses local test data and the compiled dist directory.
+npm run test:responsive
 ```
+
+Install development dependencies for the build. Publish the whole generated `dist` directory, including `.gzip` and the responsive image variants. A separate runtime stage can use `npm ci --omit=dev`. Keep the server source, package files and PostgreSQL migrations in that stage. Never run integration tests against a production database.
 
 The package start command uses the runtime `tsx` dependency and sets `NODE_ENV=production` before importing the server:
 
@@ -61,7 +67,7 @@ Do not deploy until the tests and critical checklist items pass. For multi-repli
 3. Confirm browser preflight from each approved origin and rejection from an unapproved origin.
 4. Confirm production cookies are Secure, HttpOnly where appropriate, and SameSite Strict.
 5. Verify safe login/MFA, restaurant-scoped read and a synthetic non-financial workflow in an approved isolated tenant.
-6. Confirm payments and subscription checkout are unavailable in production while `PAYMENT_MODE=disabled`.
+6. Verify a customer cash request stays unpaid until cashier confirmation. Check partial collection, final receipt and duplicate rejection. Online checkout and subscription purchases must be unavailable.
 7. Monitor `X-Request-ID`, error rates, database pool counters, Redis status, CPU/memory and event-loop metrics. `API_TIMING_ENABLED=true` enables detailed per-request timing logs; leave it off unless the log volume and data retention are approved.
 8. Run the remaining Phase 6 live tests, browser checks and load tests only against isolated/authorized targets.
 

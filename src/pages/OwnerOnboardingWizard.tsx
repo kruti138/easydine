@@ -103,9 +103,8 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
     themeMode: 'light',
     menuAppearance: 'cards',
     showFoodImages: true,
-    paymentMethods: ['CASH', 'UPI', 'CARD', 'RAZORPAY'] as string[],
+    paymentMethods: ['CASH', 'UPI', 'CARD'] as string[],
     upiId: '',
-    razorpayKeyId: '',
     wifiSsid: '',
     wifiPassword: '',
     wifiVisible: true,
@@ -176,7 +175,6 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
           showFoodImages: r.show_food_images !== 0,
           paymentMethods: s ? JSON.parse(s.payment_methods_json || '["CASH","UPI"]') : ['CASH', 'UPI'],
           upiId: r.upi_id || '',
-          razorpayKeyId: r.razorpay_key_id || '',
           wifiSsid: r.wifi_ssid || '',
           wifiPassword: r.wifi_password || '',
           wifiVisible: r.wifi_visible !== 0,
@@ -302,10 +300,10 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F8FA] text-[#202124] pb-16">
+    <div className="staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] pb-16">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <header className="sm:sticky top-0 z-30 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <BrandLogo
               size="sm"
@@ -701,7 +699,6 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   { code: 'CASH', label: 'Cash at Table / Desk' },
                   { code: 'UPI', label: 'Direct UPI' },
                   { code: 'CARD', label: 'Credit / Debit Card' },
-                  { code: 'RAZORPAY', label: 'Razorpay Online' },
                 ].map((pm) => {
                   const enabled = form.paymentMethods.includes(pm.code);
                   return (
@@ -729,10 +726,6 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Merchant UPI ID (Optional)</label>
                 <input value={form.upiId} onChange={(e) => setForm({ ...form, upiId: e.target.value })} placeholder="restaurant@okicici" className={inputCls} />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#202124] mb-1">Razorpay Key ID (Optional)</label>
-                <input value={form.razorpayKeyId} onChange={(e) => setForm({ ...form, razorpayKeyId: e.target.value })} placeholder="rzp_test_..." className={`${inputCls} font-mono`} />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#202124] mb-1">Guest Wi-Fi Network Name (SSID)</label>

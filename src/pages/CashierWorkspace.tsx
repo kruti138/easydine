@@ -9,7 +9,6 @@ import {
 } from '../components/PersonalSettingsModal';
 import { EdBadge, EdButton, EdCard, EdEmptyState, EdSearchBar } from '../components/ui/Primitives';
 import { apiFetch, getSocket } from '../lib/api';
-import { loadRazorpaySdk } from '../lib/razorpay-checkout';
 
 interface CashierWorkspaceProps {
   user: { id?: string; name: string; email?: string; phone?: string; role: string; preferences?: UserPreferences };
@@ -30,13 +29,12 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
   const [splitCount, setSplitCount] = useState(2);
   const [discountInput, setDiscountInput] = useState(0);
   const [tipInput, setTipInput] = useState(0);
-  const [payMethod, setPayMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'RAZORPAY'>('CASH');
+  const [payMethod, setPayMethod] = useState<'CASH' | 'UPI' | 'CARD'>('CASH');
   const [feedback, setFeedback] = useState('');
 
   const [failure,setFailure]=useState('');
   const [busy,setBusy]=useState(false);
   const [fresh,setFresh]=useState(false);
-  const [onlineEnabled,setOnlineEnabled]=useState(false);
   const lock=useRef(false);
   const snapshot=useRef<AbortController | null>(null);
   const requestedBill=useRef<string | null>(null);
@@ -52,7 +50,6 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
       setBills(data.bills);
       setPayments(data.payments);
       setCollectionStats(data.collectionStats);
-      setOnlineEnabled(data.razorpayEnabled===true);
       const wanted=requestedBill.current;
       requestedBill.current=null;
       setSelectedBill((current:any)=> wanted || current
@@ -119,28 +116,8 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
     await post('discount',{discountAmount:discountInput,tipAmount:tipInput});
     return 'Discount and tip updated.';
   });
-  const reconcile=async()=>{
-    const result=await post('reconcile');
-    if(!result.settled) { setFailure(result.message); return ''; }
-    return result.message;
-  };
-  const checkout=()=>run(async()=>{
-    await loadRazorpaySdk();
-    const order=await post('checkout',{expectedOutstanding:state.outstanding});
-    await new Promise<void>((resolve)=>{
-      const form=new (window as any).Razorpay({
-        key:order.keyId,order_id:order.orderId,amount:order.amount,currency:'INR',
-        name:restaurant.name,description:selectedBill.bill_number,handler:()=>resolve(),
-        modal:{ondismiss:()=>resolve()},
-      });
-      form.on('payment.failed',()=>{ form.close(); resolve(); });
-      form.open();
-    });
-    return reconcile();
-  });
   const settleBill=async (amount?:number)=>{
     if(!state?.canCollect || !fresh || dirty || lock.current) return;
-    if(payMethod==='RAZORPAY') return checkout();
     const total=amount ?? state.outstanding;
     if(!await confirmAction({ title: 'Confirm payment received?', description: 'Confirm you received '+sym+total.toFixed(2)+' via '+payMethod+' for '+selectedBill.bill_number+'?', confirmLabel: 'Confirm payment' })) return;
     return run(async()=>{
@@ -211,7 +188,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
         </div>
         {/* Daily Collection Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 no-print">
-          {['CASH', 'UPI', 'CARD', 'RAZORPAY'].map((m) => {
+          {['CASH', 'UPI', 'CARD'].map((m) => {
             const stat = collectionStats.find((c) => c.method === m);
             return (
               <EdCard key={m} className="p-4">
@@ -226,9 +203,9 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           })}
         </div>
 
-        <div className="grid lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left POS Panel: Active Tables & Bills Queue */}
-          <div className="lg:col-span-5 space-y-5 no-print">
+          <div className="lg:col-span-5 min-w-0 space-y-5 no-print">
             <EdCard className="p-4 space-y-3">
               <h2 className="text-sm font-extrabold text-[#202124] ed-ink">Active Table Sessions</h2>
               {activeSessions.length === 0 ? (
@@ -312,15 +289,15 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           </div>
 
           {/* Right POS Panel: Active Bill Workstation */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-7 min-w-0 space-y-5">
             {selectedBill ? (
-              <EdCard className="p-5 sm:p-6 space-y-5">
+              <EdCard className="p-3 sm:p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E7EB] pb-4">
                   <div>
                     <span className="font-mono text-xs font-bold text-[#C45100]">{selectedBill.bill_number}</span>
                     <h2 className="text-xl font-extrabold text-[#202124] ed-ink">Table {selectedBill.table_number} Invoice</h2>
                   </div>
-                  <div className="flex items-center gap-2 no-print">
+                  <div className="flex flex-wrap items-center gap-2 no-print">
                     <EdButton variant="outline" size="sm" onClick={() => window.print()}>
                       <Printer className="w-3.5 h-3.5" /> Print
                     </EdButton>
@@ -344,7 +321,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                             tip: selectedBill.tip_amount,
                             total: selectedBill.total_amount,
                             currencySymbol: sym,
-                            paymentMethod: state?.status === "PAID" ? receipt?.method : state?.status || selectedBill.status,
+                            paymentMethod: state?.status === "PAID" ? [...new Set(selectedBill.payments.filter((p:any) => p.status === "PAID").map((p:any) => p.method))].join(" + ") : state?.status || selectedBill.status,
                             receiptNumber: receipt?.receipt_number,
                           });
                         } catch {
@@ -417,11 +394,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                   {state.pending>0 && <p>Pending {sym}{state.pending.toFixed(2)}</p>}
                   {state.status==='REVIEW_REQUIRED' && <p role="alert">Payment records need review. Do not collect again.</p>}
                   {state.hasOnline && <div className="space-y-2 no-print">
-                    <p>Razorpay verification pending. Do not take another payment.</p>
-                    {onlineEnabled ? <>
-                      <EdButton disabled={busy} onClick={()=>run(reconcile)}>Check Razorpay status</EdButton>
-                      {state.status==='PENDING_ONLINE' && <EdButton disabled={busy || !fresh} onClick={checkout}>Resume original checkout (Test)</EdButton>}
-                    </> : <p>Razorpay is disabled. Ask the manager to verify the original order with the provider.</p>}
+                    <p>Previous payment pending. Ask a manager to verify it before collecting again.</p>
                   </div>}
                 </div>}
 
@@ -432,7 +405,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                         <div className="text-xs font-bold text-[#202124] ed-ink flex items-center gap-1.5">
                           <Split className="w-3.5 h-3.5 text-[#FC8019]" /> Split Bill Equally
                         </div>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <input
                             type="number"
                             min={1}
@@ -454,7 +427,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
 
                       <div className="ed-surface-subtle p-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
                         <div className="text-xs font-bold text-[#202124] ed-ink">Authorized Discount &amp; Tip</div>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <input
                             type="number"
                             min={0}
@@ -478,12 +451,12 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                       </div>
                     </fieldset>
                     {dirty && <p>Apply the discount and tip before collecting.</p>}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {(['CASH', 'UPI', 'CARD', 'RAZORPAY'] as const).map((m) => (
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['CASH', 'UPI', 'CARD'] as const).map((m) => (
                         <GlobalButton unstyled
                           key={m}
                           type="button"
-                          disabled={busy || (m==='RAZORPAY' && (!onlineEnabled || !state.canAdjust))}
+                          disabled={busy}
                           onClick={() => setPayMethod(m)}
                           className={`py-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-1 cursor-pointer ${
                             payMethod === m
@@ -491,16 +464,16 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                               : 'bg-white border-[#E5E7EB] text-[#686B78]'
                           }`}
                         >
-                          <CreditCard className="w-3.5 h-3.5" /> {m === 'RAZORPAY' ? (onlineEnabled ? 'Razorpay (Test)' : 'Razorpay disabled') : m}
+                          <CreditCard className="w-3.5 h-3.5" /> {m}
                         </GlobalButton>
                       ))}
                     </div>
 
                     <div className="flex flex-wrap gap-3">
-                      <EdButton variant="success" size="lg" disabled={busy || !fresh || dirty || (payMethod==='RAZORPAY' && (!onlineEnabled || !state.canAdjust))} onClick={() => settleBill()} className="flex-1">
+                      <EdButton variant="success" size="lg" disabled={busy || !fresh || dirty} onClick={() => settleBill()} className="flex-1">
                         {state.paid ? 'Collect Remaining Balance' : 'Collect Full Bill'} ({sym}{state.outstanding.toFixed(2)}) via {payMethod}
                       </EdButton>
-                      {state.splits.length>1 && nextShare && payMethod!=='RAZORPAY' && (
+                      {state.splits.length>1 && nextShare && (
                         <EdButton variant="outline" size="lg" disabled={busy || !fresh || dirty} onClick={()=>settleBill(nextShare.remaining)}>
                           Collect share {nextShare.part} ({sym}{nextShare.remaining.toFixed(2)})
                         </EdButton>

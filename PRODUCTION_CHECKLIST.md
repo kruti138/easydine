@@ -11,7 +11,7 @@
 - [ ] Run, resolve and retain evidence for `tests/workflows.test.ts`, `tests/task10-api-security.test.ts`, `tests/task10-lifecycle-billing.test.ts`, and `tests/redis-live.test.ts` against isolated services. Include rollback, cleanup, MFA fixture and restricted migration role.
 - [ ] Run the complete regression suite after live tests. Do not exclude or skip failures to obtain a green result.
 - [ ] Verify the newly added backend plan checks against live concurrent creation, invitation acceptance, feature access and plan changes. Confirm count and trial/grace semantics with product owners.
-- [ ] Decide launch payment scope. Until live Razorpay mode is implemented and sandbox recovery tests pass, keep production `PAYMENT_MODE=disabled` and `SUBSCRIPTION_PAYMENT_ENABLED` unset/false. Confirm product onboarding does not promise checkout/subscription payment availability.
+- [ ] Verify in-person settlement only. Set PAYMENT_MODE=disabled and SUBSCRIPTION_PAYMENT_ENABLED=false. Check outstanding legacy payments before cutover.
 - [ ] Have a successful protected backup and isolated restore drill; confirm retention and provider recovery capability against current Neon plan/settings.
 - [ ] Obtain counsel-approved Privacy Policy, Terms, Cookie Policy, refund/cancellation and subscription terms; provide real legal entity/contact/grievance data; approve retention and account/data rights implementation.
 - [ ] Run tenant-isolation, customer-session isolation and at least the specified full restaurant lifecycle for vegetarian and mixed/non-vegetarian test restaurants. Verify live events and no stale bill/order/session access.
@@ -44,8 +44,9 @@ Run in PowerShell from the repository root:
 
 ```powershell
 npm run lint
-npx vitest run tests/production-config.test.ts tests/database-connection-config.test.ts tests/razorpay.test.ts tests/security-foundations.test.ts --reporter=verbose
-npx vitest run --exclude tests/workflows.test.ts --exclude tests/task10-api-security.test.ts --exclude tests/task10-lifecycle-billing.test.ts --exclude tests/redis-live.test.ts
+npx vitest run tests/production-config.test.ts tests/database-connection-config.test.ts tests/security-foundations.test.ts --reporter=verbose
+# Use disposable PostgreSQL and Redis services as configured in .github/workflows/ci.yml.
+npm test -- --no-file-parallelism
 npm audit --omit=dev
 npm run build
 git diff --check

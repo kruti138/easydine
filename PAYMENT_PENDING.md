@@ -1,3 +1,9 @@
+# In-person payments
+
+Online checkout, subscription purchases, provider refunds and webhook processing have been removed. Keep PAYMENT_MODE=disabled and SUBSCRIPTION_PAYMENT_ENABLED=false. Historical records are retained. Review outstanding provider transactions before cutover. Never collect again while a previous payment is unresolved.
+
+## Historical verification before removal
+
 # Task 4 Payment Verification Pending
 
 ## Task 11 Final Closure — 2026-12-15

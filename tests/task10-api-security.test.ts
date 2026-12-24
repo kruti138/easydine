@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import pg from 'pg';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server.ts';
 import { closeDatabase, createDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
@@ -418,39 +418,9 @@ describe('Task 10 Comprehensive API, Security, RBAC, Billing & Operations Suite'
     expect(delRes.status).toBe(409);
   });
 
-  it('6. Razorpay webhook rejects invalid/missing/modified signatures and deduplicates replayed events', async () => {
-    vi.stubEnv('RAZORPAY_WEBHOOK_SECRET', 'whsec_task10_test_secret');
-    try {
-      const payload = JSON.stringify({ id: 'evt_t10_unique_1', event: 'payment.captured', payload: { payment: { entity: { id: 'pay_unmatched', order_id: 'ord_unmatched', amount: 10000, currency: 'INR', status: 'captured' } } } });
-      const validSig = crypto.createHmac('sha256', 'whsec_task10_test_secret').update(payload).digest('hex');
-
-      // Missing signature
-      await request(app).post('/api/public/webhooks/razorpay').set('Content-Type', 'application/json').send(payload).expect(400);
-      // Invalid signature
-      await request(app).post('/api/public/webhooks/razorpay').set('Content-Type', 'application/json').set('x-razorpay-signature', 'bad').send(payload).expect(400);
-      // Valid signature, unique event id
-      const ok1 = await request(app)
-        .post('/api/public/webhooks/razorpay')
-        .set('Content-Type', 'application/json')
-        .set('x-razorpay-signature', validSig)
-        .set('x-razorpay-event-id', 'evt_t10_unique_1')
-        .send(payload);
-      expect(ok1.status).toBe(200);
-
-      // Replayed event id is deduplicated
-      const ok2 = await request(app)
-        .post('/api/public/webhooks/razorpay')
-        .set('Content-Type', 'application/json')
-        .set('x-razorpay-signature', validSig)
-        .set('x-razorpay-event-id', 'evt_t10_unique_1')
-        .send(payload);
-      expect(ok2.status).toBe(200);
-      expect(ok2.body.duplicate).toBe(true);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it('does not expose an online payment webhook', async () => {
+    await request(app).post('/api/public/webhooks/razorpay').send({}).expect(404);
   });
-
   it('7. Logout-all revokes all active sessions and prevents further protected API access', async () => {
     const login1 = await loginAs('waiter2@saffronember.com', 'Waiter@123');
     const login2 = await loginAs('waiter2@saffronember.com', 'Waiter@123');

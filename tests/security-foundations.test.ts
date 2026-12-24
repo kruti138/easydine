@@ -77,7 +77,7 @@ describe('security primitives', () => {
 });
 
 describe('security headers', () => {
-  it('allows Razorpay checkout resources while keeping scripts same-origin by default', async () => {
+  it('restricts scripts and frames to the same origin', async () => {
     const app = express();
     app.use(createSecurityHeaders());
     app.get('/', (_req, res) => res.sendStatus(204));
@@ -89,9 +89,9 @@ describe('security headers', () => {
       return [name, sources.join(' ')];
     }));
 
-    expect(directives['script-src']).toBe("'self' https://checkout.razorpay.com");
-    expect(directives['frame-src']).toBe("'self' https://api.razorpay.com https://checkout.razorpay.com");
-    expect(directives['connect-src']).toMatch(/(?:^| )https:\/\/api\.razorpay\.com$/);
+    expect(directives["script-src"]).toBe("'self'");
+    expect(directives["frame-src"]).toBe("'self'");
+    expect(directives["connect-src"]).not.toContain("razorpay.com");
     expect(response.headers['cross-origin-opener-policy']).toBe('same-origin-allow-popups');
   });
 });

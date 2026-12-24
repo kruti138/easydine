@@ -291,7 +291,9 @@ Bounded load test against local production `dist/` + Express (`/api/public/r/saf
 ## 50. Screenshots & Evidence Locations
 
 Saved in `screenshots/task10/`:
-`landing-desktop.png`, `landing-tablet.png`, `landing-mobile.png`, `login.png`, `invalid-qr-error.png`, `customer-menu.png`, `customer-menu-gu.png`, `customer-cart.png`, `customer-help.png`, `wait-and-play.png`, `customer-billing.png`, `owner-dashboard.png`, `manager-dashboard.png`, `kitchen-dashboard.png`, `waiter-dashboard.png`, `cashier-dashboard.png`, `super-admin-dashboard.png`.
+`landing-desktop.png`, `landing-tablet.png`, `landing-mobile.png`, `login.png`, `invalid-qr-error.png`, `customer-menu-gu.png`, `customer-help.png`, `wait-and-play.png`, `customer-billing.png`, `owner-dashboard.png`, `manager-dashboard.png`, `kitchen-dashboard.png`, `waiter-dashboard.png`, `cashier-dashboard.png`, `super-admin-dashboard.png`.
+
+The retained Task 10 menu capture was byte-identical to the files named `customer-menu.png` and `customer-cart.png`. The landing desktop, tablet and login captures also replace identical copies from Task 9.
 
 ## 51. Remaining Business Decisions
 

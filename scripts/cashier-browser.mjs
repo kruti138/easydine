@@ -13,11 +13,12 @@ const styles = await readFile('dist/assets/'+css);
 const bundle = await build({
   stdin:{loader:'tsx',resolveDir:process.cwd(),contents:String.raw`
     import {createRoot} from 'react-dom/client';
+    import {ConfirmationHost} from './src/components/ui/ConfirmAction';
     import {CashierWorkspace} from './src/pages/CashierWorkspace';
-    let pending=true,paid=false,allow=false,calls=0,errors=0;
+    let pending=true,paid=false,calls=0,errors=0;
     const actions=[];
     window.print=()=>actions.push('print');
-    window.confirm=()=>allow;
+
     window.addEventListener('unhandledrejection',()=>errors++);
     window.fetch=async (url,opts)=>{
       if(url.endsWith('/generate')||url.endsWith('/split')||url.endsWith('/discount')){
@@ -40,15 +41,15 @@ const bundle = await build({
         canAdjust:!pending&&!paid,splits:[{part:1,remaining:787.5},{part:2,remaining:787.5}]};
       const bill={id:'fixture',status:paid?'PAID':'UNPAID',bill_number:'B01',table_number:'T03',total_amount:1575,subtotal:1575,
         tip_amount:0,discount_amount:0,gst_amount:0,service_charge:0,split_count:2,settlement};
-      return Response.json({restaurant:{name:'Test'},activeSessions:[{table_session_id:'visit',table_number:'T03',orders_total:1575,orders_count:1}],bills:[bill],payments:[],collectionStats:[],razorpayEnabled:false});
+      return Response.json({restaurant:{name:'Test'},activeSessions:[{table_session_id:'visit',table_number:'T03',orders_total:1575,orders_count:1}],bills:[bill],payments:[],collectionStats:[]});
     };
     const noop=()=>{};
-    createRoot(document.querySelector('main')).render(<CashierWorkspace user={{role:'CASHIER',name:'Test'}} onNavigateHome={noop} onLogout={noop}/>);
+    createRoot(document.querySelector('main')).render(<><ConfirmationHost/><CashierWorkspace user={{role:'CASHIER',name:'Test'}} onNavigateHome={noop} onLogout={noop}/></>);
     const button=t=>[...document.querySelectorAll('button')].find(b=>b.textContent.includes(t));
     const pause=()=>new Promise(resolve=>setTimeout(resolve,180));
     (async()=>{
-      for(let i=0;i<8&&!document.body.innerText.includes('verification pending');i++) await pause();
-      const blocked=!button('Collect Full') && document.body.innerText.includes('verification pending');
+      for(let i=0;i<8&&!document.body.innerText.includes('Previous payment pending');i++) await pause();
+      const blocked=!button('Collect Full') && document.body.innerText.includes('Previous payment pending');
       pending=false;
       button('Refresh bills').click();
       await pause();
@@ -68,7 +69,7 @@ const bundle = await build({
         exact(label).click();
         await pause();
       }
-      if(actions.join(',')!=='print,generate,split,discount'||!button('Razorpay disabled').disabled) errors++;
+      if(actions.join(',')!=='print,generate,split,discount'||!!button('Razorpay')) errors++;
       for(const method of ['UPI','CARD','CASH']){
         exact(method).click();
         await pause();
@@ -76,12 +77,19 @@ const bundle = await build({
       }
       const collect=button('Collect Full');
       collect.click();
+      await pause();
+      exact('Cancel').click();
+      await pause();
       const cancel=calls===0 && !!button('Collect share');
-      allow=true;
+
       collect.click();collect.click();
+      await pause();
+      exact('Confirm payment').click();
       await pause();
       const conflict=calls===1 && document.body.innerText.includes('Check balance again');
       button('Collect Full').click();
+      await pause();
+      exact('Confirm payment').click();
       await pause();
       const success=calls===2 && !button('Collect Full') && document.body.innerText.includes('R01');
       const fits=document.documentElement.scrollWidth<=innerWidth;
@@ -100,7 +108,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 try {
   for(const width of [390,1366]){
     const profile=await mkdtemp(join(tmpdir(),'ed-browser-'));
-    const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--window-size='+width+',900','--virtual-time-budget=6000','--dump-dom','http://127.0.0.1:'+server.address().port+(width===390?'/mobile':'/')],{timeout:25000,windowsHide:true});
+    const {stdout}=await promisify(execFile)(chrome,['--headless','--disable-background-networking','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--window-size='+width+',900','--virtual-time-budget=10000','--dump-dom','http://127.0.0.1:'+server.address().port+(width===390?'/mobile':'/')],{timeout:25000,windowsHide:true});
     const title=stdout.match(/<title>(.*?)<\/title>/)?.[1];
     console.log(title);
     if(!title?.startsWith('PASS')) process.exitCode=1;

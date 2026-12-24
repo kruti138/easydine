@@ -1,13 +1,13 @@
 import { formAction as globalFormAction } from '../../lib/async-action';
 import { EdButton as GlobalButton } from '../ui/Primitives';
-import { CheckCircle2, CreditCard, FileText, Receipt, Star } from 'lucide-react';
+import { CheckCircle2, FileText, Receipt, Star } from 'lucide-react';
+import { useAsyncAction } from '../../lib/use-async-action';
 import { useState, type FormEvent } from 'react';
 import { EdBadge, EdButton, EdCard, EdEmptyState } from '../ui/Primitives';
 import { apiFetch } from '../../lib/api';
 import { t, type LanguageCode } from '../../lib/i18n';
 import { soundFx } from '../../lib/sound';
 
-import { loadRazorpaySdk } from '../../lib/razorpay-checkout';
 
 interface CustomerBillTabProps {
   slug: string;
@@ -45,12 +45,11 @@ export function CustomerBillTab({
   showToast,
 }: CustomerBillTabProps) {
   const [tipAmount, setTipAmount] = useState<number|null>(null);
-  const [payMethod, setPayMethod] = useState<'CASH' | 'RAZORPAY'>('CASH');
-  const pendingOnline = payments.some(p=>p.status==='PENDING_ONLINE');
+  const paidReceipts = payments.filter(p => p.status === 'PAID');
+  const pendingOnline = bill?.settlement?.hasOnline || payments.some(p => ['PENDING_ONLINE','PENDING','AUTHORIZED','CREATED'].includes(p.status));
   const pendingCash = payments.some(p=>p.status==='PENDING_COLLECTION');
   const currentTip = pendingOnline ? Number(bill?.tip_amount || 0) : tipAmount ?? Number(bill?.tip_amount || 0);
   const displayAmount = Number(bill?.total_amount || 0) - Number(bill?.tip_amount || 0) + currentTip;
-  const [paying, setPaying] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [receiptEmail, setReceiptEmail] = useState('');
   const [sendingReceipt, setSendingReceipt] = useState(false);
@@ -88,94 +87,25 @@ export function CustomerBillTab({
     }
   };
 
-  const payBill = async () => {
-    if (!tableSession || !bill || paying) return;
-    setPaying(true);
+  const { run: payBill, loading: paying } = useAsyncAction(async () => {
+    if (!tableSession || !bill || pendingCash || pendingOnline) throw new Error('Refresh the bill before requesting collection.');
     setPaymentError('');
-    try {
-      if (payMethod === 'RAZORPAY') {
-        const checkout = await apiFetch<{
-          checkoutRequired: boolean;
-          keyId: string;
-          razorpayOrderId: string;
-          amount: number;
-          currency: string;
-        }>(`/api/public/r/${slug}/bill/pay`, {
-          method: 'POST',
-          body: JSON.stringify({
-            tableSessionId: tableSession.id,
-            billId: bill.id,
-            method: 'RAZORPAY',
-            tipAmount:currentTip,
-          }),
-        });
-        if (!checkout.checkoutRequired) throw new Error('Unable to initialize Razorpay checkout');
-        await loadRazorpaySdk();
-        const RazorpayConstructor = (window as any).Razorpay;
-        if (!RazorpayConstructor) throw new Error('Razorpay checkout is unavailable');
-        await new Promise<void>((resolve, reject) => {
-          const rzp = new RazorpayConstructor({
-            key: checkout.keyId,
-            amount: checkout.amount,
-            currency: checkout.currency,
-            name: restaurant?.name || 'EasyDine',
-            description: `Bill ${bill.bill_number}`,
-            order_id: checkout.razorpayOrderId,
-            handler: async (response: {
-              razorpay_order_id: string;
-              razorpay_payment_id: string;
-              razorpay_signature: string;
-            }) => {
-              try {
-                const verified = await apiFetch<{ bill: any; payment: any }>(`/api/public/r/${slug}/bill/pay`, {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    tableSessionId: tableSession.id,
-                    billId: bill.id,
-                    method: 'RAZORPAY',
-                    tipAmount:currentTip,
-                    razorpayOrderId: response.razorpay_order_id,
-                    razorpayPaymentId: response.razorpay_payment_id,
-                    razorpaySignature: response.razorpay_signature,
-                  }),
-                });
-                onBillUpdated(verified.bill);
-                onPaymentAdded(verified.payment);
-                soundFx.win();
-                showToast('Razorpay Test payment verified!');
-                resolve();
-              } catch (err) {
-                reject(err);
-              }
-            },
-            modal: { ondismiss: () => reject(new Error('Checkout closed. Verify payment status before trying another payment')) },
-            theme: { color: restaurant?.primaryColor || '#FC8019' },
-          });
-          rzp.open();
-        });
-        return;
-      }
-      const res = await apiFetch<{ bill: any; payment: any }>(`/api/public/r/${slug}/bill/pay`, {
-        method: 'POST',
-        body: JSON.stringify({
-          tableSessionId: tableSession.id,
-          billId: bill.id,
-          method: payMethod,
-          tipAmount:currentTip,
-        }),
-      });
-      onBillUpdated(res.bill);
-      onPaymentAdded(res.payment);
-      soundFx.win();
-      showToast('Cash collection requested. Please pay the cashier.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Payment error';
-      setPaymentError(msg);
-      showToast(msg);
-    } finally {
-      setPaying(false);
-    }
-  };
+    const res = await apiFetch<{ bill: any; payment: any }>(`/api/public/r/${slug}/bill/pay`, {
+      method: 'POST',
+      body: JSON.stringify({
+        tableSessionId: tableSession.id,
+        billId: bill.id,
+        method: 'CASH',
+        expectedTotal: Number(bill.total_amount),
+        tipAmount:currentTip,
+      }),
+    });
+    onBillUpdated(res.bill);
+    onPaymentAdded(res.payment);
+  }, {
+    successMessage: 'Cash collection requested. Please pay the cashier.',
+    onError: error => setPaymentError(error instanceof Error ? error.message : 'Check the bill before retrying.'),
+  });
 
   const submitReview = async (e: FormEvent) => {
     e.preventDefault();
@@ -207,7 +137,7 @@ export function CustomerBillTab({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-semibold text-[#C45100]">{restaurant.name} · Table {table.tableNumber}</div>
-            <h2 className="text-xl font-extrabold text-[#202124]">Table Bill &amp; Checkout</h2>
+            <h2 className="text-xl font-extrabold text-[#202124]">Table Bill &amp; Payment</h2>
             <p className="text-xs text-[#686B78] font-mono mt-0.5">
               {bill ? `Reference: ${bill.bill_number}` : 'Generate your authoritative GST bill from placed orders'}
             </p>
@@ -231,7 +161,7 @@ export function CustomerBillTab({
                 tone={
                   bill.status === 'PAID'
                     ? 'green'
-                    : payments.some((p) => p.status === 'PENDING')
+                    : pendingCash || pendingOnline
                     ? 'warning'
                     : 'orange'
                 }
@@ -304,7 +234,7 @@ export function CustomerBillTab({
             {bill.status === 'PAID' ? (
               <div className="p-4 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 space-y-3">
                 <div className="flex items-center gap-2 text-[#15803D] font-bold text-sm">
-                  <CheckCircle2 className="w-5 h-5" /> Payment Verified · Receipt Ready
+                  <CheckCircle2 className="w-5 h-5" /> Payment Received · Receipt Ready
                 </div>
                 <EdButton
                   variant="success"
@@ -326,8 +256,8 @@ export function CustomerBillTab({
                         tip: bill.tip_amount,
                         total: bill.total_amount,
                         currencySymbol: sym,
-                        paymentMethod: payments[0]?.method || 'PAID',
-                        receiptNumber: payments[0]?.receipt_number,
+                        paymentMethod: [...new Set(paidReceipts.map(p => p.method))].join(' + ') || 'PAID',
+                        receiptNumber: paidReceipts[0]?.receipt_number,
                       });
                     } catch {
                       showToast('Unable to download receipt. Please retry.');
@@ -362,11 +292,10 @@ export function CustomerBillTab({
                   </form>
                 )}
               </div>
-            ) : bill.status==='PARTIAL' || pendingCash || bill.settlement?.status==='REVIEW_REQUIRED' ? (
-              <p>{pendingCash ? 'Cash collection requested.' : 'Please see the cashier.'} Outstanding {sym}{Number(bill.settlement?.outstanding ?? bill.total_amount).toFixed(2)}</p>
+            ) : bill.status==='PARTIAL' || pendingOnline || pendingCash || bill.settlement?.status==='REVIEW_REQUIRED' ? (
+              <p>{bill.status === 'PARTIAL' ? 'Partial payment received. Please settle the balance with the cashier.' : pendingCash ? 'Cash collection requested.' : 'Please see the cashier.'} Outstanding {sym}{Number(bill.settlement?.outstanding ?? bill.total_amount).toFixed(2)}</p>
             ) : (
               <div className="space-y-4">
-                {pendingOnline && <p>Online payment pending. Use the original checkout or contact the cashier.</p>}
                 <div>
                   <span className="block text-xs font-semibold text-[#686B78] mb-2">Add Optional Tip</span>
                   <div className="flex flex-wrap gap-2">
@@ -388,34 +317,9 @@ export function CustomerBillTab({
                   </div>
                 </div>
 
-                <div>
-                  <span className="block text-xs font-semibold text-[#686B78] mb-2">Payment Method</span>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {(['CASH', 'RAZORPAY'] as const).map((m) => (
-                      <GlobalButton unstyled
-                        key={m}
-                        type="button"
-                        disabled={paying || (pendingOnline && m==='CASH') || (m==='RAZORPAY' && bill.razorpayEnabled===false)}
-                        onClick={() => setPayMethod(m)}
-                        className={`py-3 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-1.5 cursor-pointer ${
-                          payMethod === m
-                            ? 'bg-[#FFF3E8] border-[#FC8019] text-[#C45100]'
-                            : 'bg-white border-[#E5E7EB] text-[#202124]'
-                        }`}
-                      >
-                        <CreditCard className="w-4 h-4" />
-                        {m === 'RAZORPAY' ? 'Razorpay (Test)' : 'Cash at Table'}
-                      </GlobalButton>
-                    ))}
-                  </div>
-                </div>
-
-                <EdButton disabled={paying || (pendingOnline && payMethod==='CASH') || (bill.razorpayEnabled===false && payMethod==='RAZORPAY')} onClick={payBill} className="w-full" size="lg">
-                  {paying
-                    ? 'Processing Payment...'
-                    : payMethod === 'CASH'
-                    ? 'Request Cash Collection'
-                    : `Pay ${sym}${(displayAmount).toFixed(2)} via Razorpay`}
+                <p className="text-sm">Pay the cashier in person. Staff will confirm your payment after collection.</p>
+                <EdButton type="button" disabled={paying || pendingOnline} onClick={payBill} className="w-full" size="lg">
+                  {paying ? 'Sending request…' : 'Request Cash Collection'}
                 </EdButton>
               </div>
             )}
@@ -442,7 +346,7 @@ export function CustomerBillTab({
               placeholder="Your Name (optional)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-sm text-[#202124]"
             />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
                 { label: 'Food Quality', val: revFood, set: setRevFood },
                 { label: 'Service', val: revService, set: setRevService },
@@ -451,16 +355,17 @@ export function CustomerBillTab({
               ].map((r) => (
                 <div key={r.label} className="p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]">
                   <div className="text-xs font-semibold text-[#686B78] mb-1.5">{r.label}</div>
-                  <div className="flex gap-1">
+                  <div className="grid grid-cols-5 max-w-60">
                     {[1, 2, 3, 4, 5].map((n) => (
                       <GlobalButton unstyled
                         key={n}
                         type="button"
                         onClick={() => r.set(n)}
-                        className="p-0.5 cursor-pointer"
+                        className="h-11 grid place-items-center cursor-pointer"
+                        aria-pressed={r.val === n}
                         aria-label={`${r.label} ${n} stars`}
                       >
-                        <Star className={`w-4 h-4 ${n <= r.val ? 'text-[#FC8019] fill-[#FC8019]' : 'text-[#D1D5DB]'}`} />
+                        <Star className={`w-5 h-5 ${n <= r.val ? 'text-[#FC8019] fill-[#FC8019]' : 'text-[#D1D5DB]'}`} />
                       </GlobalButton>
                     ))}
                   </div>

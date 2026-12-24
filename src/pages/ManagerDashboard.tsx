@@ -158,7 +158,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
   return (
     <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] flex ${themeProps.className}`}>
       {/* Manager Sidebar */}
-      <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
+      <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden lg:flex flex-col justify-between p-4">
         <div className="space-y-6">
           <div className="space-y-2">
             <BrandLogo size="sm" subtitle="Manager Desk" showTagline={false} />
@@ -212,7 +212,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
               width={256}
               height={256}
               decoding="async"
-              className="md:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
+              className="lg:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
             />
             <div className="min-w-0">
               <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">
@@ -221,21 +221,25 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
               <p className="text-xs text-[#686B78] ed-muted">{overview.restaurant.name} · Manager Operations</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full min-w-0 lg:w-auto">
             <select
               aria-label="Manager Section Switcher"
               value={section}
-              onChange={(e) => setSection(e.target.value as ManagerSection)}
-              className="md:hidden bg-white border border-[#E5E7EB] rounded-xl px-2.5 py-2 text-xs font-semibold text-[#202124]"
+              onChange={({ target: { value } }) => {
+                if (value === 'home') return onNavigateHome();
+                setSection(value as ManagerSection);
+              }}
+              className="lg:hidden min-w-0 flex-1 bg-white border border-[#E5E7EB] rounded-xl px-2.5 py-2 text-xs font-semibold text-[#202124]"
             >
               {navItems.map((n) => (
                 <option key={n.id} value={n.id}>{n.label}</option>
               ))}
+              <option value="home">Home</option>
             </select>
             <GlobalButton unstyled
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="md:hidden p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78]"
+              className="lg:hidden shrink-0 p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78]"
               title="Personal Settings"
               aria-label="Personal Settings"
             >
@@ -244,7 +248,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
             <GlobalButton unstyled
               type="button"
               onClick={onLogout}
-              className="md:hidden p-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20]"
+              className="lg:hidden shrink-0 p-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20]"
               aria-label="Sign Out"
             >
               <LogOut className="w-4 h-4" />
@@ -259,7 +263,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
           {section === 'OVERVIEW' && (
             <>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <EdCard className="p-4">
                   <div className="text-xs font-semibold text-[#686B78] ed-muted">Verified Today Revenue</div>
                   <div className="text-2xl font-extrabold font-mono text-[#202124] ed-ink mt-1">
@@ -294,7 +298,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                   </h3>
                   <div className="space-y-2">
                     {overview.activeOrders.slice(0, 8).map((o: any) => (
-                      <div key={o.id} className="ed-surface-subtle p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between text-xs">
+                      <div key={o.id} className="ed-surface-subtle p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] flex flex-wrap items-center justify-between text-xs">
                         <div>
                           <span className="font-mono font-bold text-[#202124] ed-ink">{o.order_number}</span>
                           <span className="text-[#686B78] ml-2">Table {o.table_number}</span>
@@ -332,7 +336,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           )}
 
           {section === 'ORDERS' && kitchenData && (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {kitchenData.orders.length === 0 ? (
                 <div className="col-span-full">
                   <EdEmptyState icon={<ChefHat className="w-5 h-5" />} title="No active orders" description="No active tickets in the kitchen queue right now." />
@@ -340,7 +344,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
               ) : (
                 kitchenData.orders.map((ord: any) => (
                   <EdCard key={ord.id} className="p-4 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between">
                       <div>
                         <div className="font-mono font-bold text-[#202124] ed-ink">{ord.order_number}</div>
                         <div className="text-xs font-semibold text-[#C45100]">Table {ord.table_number}</div>
@@ -362,10 +366,10 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           )}
 
           {section === 'TABLES' && tablesData && (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
               {tablesData.tables.map((tbl: any) => (
                 <EdCard key={tbl.id} className="p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between">
                     <div className="font-mono font-extrabold text-[#202124] ed-ink">{tbl.table_number}</div>
                     <EdBadge tone={tbl.status === 'AVAILABLE' ? 'green' : 'orange'}>{tbl.status}</EdBadge>
                   </div>
@@ -400,7 +404,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           {section === 'REQUESTS' && waiterData && (
             <div className="space-y-3">
               {(waiterData.serviceRequests || []).map((sr: any) => (
-                <EdCard key={sr.id} className="p-4 flex items-center justify-between gap-3">
+                <EdCard key={sr.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <HandPlatter className="w-4 h-4 text-[#FC8019]" />
                     <div>
@@ -417,12 +421,12 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           )}
 
           {section === 'INVENTORY' && invData && (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {invData.ingredients.map((ing: any) => {
                 const isLow = ing.stock_qty <= ing.min_threshold;
                 return (
                   <EdCard key={ing.id} className={`p-4 space-y-2 ${isLow ? 'border-[#D92D20]/40 bg-[#FEF2F2]/40' : ''}`}>
-                    <div className="flex justify-between items-start">
+                    <div className="flex flex-wrap gap-2 justify-between items-start">
                       <div className="text-sm font-bold text-[#202124] ed-ink">{ing.name}</div>
                       {isLow && <EdBadge tone="danger">LOW STOCK</EdBadge>}
                     </div>
@@ -451,12 +455,12 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           )}
 
           {section === 'STAFF' && (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {staffData.map((s) => (
                 <EdCard key={s.id} className="p-4">
                   <div className="text-sm font-bold text-[#202124] ed-ink">{s.name}</div>
                   <div className="text-xs text-[#686B78] ed-muted">{s.email}</div>
-                  <div className="mt-2 flex items-center justify-between text-xs font-mono">
+                  <div className="mt-2 flex flex-wrap items-center justify-between text-xs font-mono">
                     <EdBadge tone="orange">{s.department_name || s.role}</EdBadge>
                     <EdBadge tone={s.is_active === 1 ? 'green' : 'neutral'}>{s.is_active === 1 ? 'Active' : 'Inactive'}</EdBadge>
                   </div>

@@ -31,6 +31,8 @@ postmaster.opts
 .tmp-*
 *-chrome-profile*
 .playwright-*
+.loadtest/
+easydine-290.js
 *.log
 
 coverage/

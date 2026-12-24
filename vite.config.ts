@@ -29,21 +29,29 @@ export default defineConfig(() => {
           }));
         },
       },
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
       {
-        name: 'copy-unbundled-src-assets',
+        name: 'responsive-static-images',
         apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
+        async writeBundle(options) {
+          const { default: sharp } = await import('sharp');
+          const out = path.resolve(options.dir ?? 'dist');
+          const root = import.meta.dirname;
+          // Preserve the original URLs used by menu records and the games.
+          const source = path.join(root, 'src/assets');
+          await fs.promises.cp(source, path.join(out, 'src/assets'), { recursive: true });
+          const photos = path.join(source, 'images');
+          for (const file of await fs.promises.readdir(photos)) {
+            if (!/^(dish_|hero_).*\.webp$/.test(file)) continue;
+            for (const width of [160, 384, 640]) {
+              await sharp(path.join(photos, file)).resize({ width, withoutEnlargement: true })
+                .webp({ quality: 78 })
+                .toFile(path.join(out, 'src/assets/images', file.replace('.webp', '-' + width + '.webp')));
+            }
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
-          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          // These PNGs are displayed at up to 40 CSS pixels high.
+          for (const [file, width] of [['ED_logo.png', 360], ['ED_logo_mark.png', 192]] as const) {
+            await sharp(path.join(root, 'public', file)).resize({ width })
+              .png({ palette: true, compressionLevel: 9 }).toFile(path.join(out, file));
           }
         },
       },

@@ -6,7 +6,6 @@ import rateLimit from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { createServer as createViteServer } from 'vite';
 import {
   assertRestrictedApplicationRole,
   closeDatabase,
@@ -52,12 +51,14 @@ export function createApp() {
   app.use(createSecurityHeaders());
 
   app.use('/api/webhooks/resend', express.raw({ type: 'application/json', limit: '256kb' }));
-  app.use('/api/public/webhooks/razorpay', express.raw({ type: 'application/json', limit: '1mb' }));
   app.use(express.json({ limit: '5mb' }));
 
   const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 300,
+    max: process.env.NODE_ENV === 'test' &&
+  process.env.LOADTEST_CONFIRM === 'DISPOSABLE_DATABASE_ONLY'
+    ? 100_000
+    : 300,
     standardHeaders: true,
     legacyHeaders: false,
     store: createDistributedRateLimitStore('api'),
@@ -247,6 +248,7 @@ async function startServer() {
   performanceMetricsInterval?.unref();
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',

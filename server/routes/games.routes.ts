@@ -658,7 +658,6 @@ router.post('/:slug/redeem', async (req, res) => {
   }
   const { rewardId, tableSessionId } = parsed.data;
 
-  const db = getDb();
   const rest = getGameRestaurant(res);
   if (!rest) {
     res.status(404).json({ error: 'Restaurant not found' });

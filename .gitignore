@@ -3,6 +3,8 @@ dist/
 .env
 .env.*
 !.env.example
+!.env.loadtest.example
+.loadtest/
 data/
 *.db
 *.db-shm

@@ -1018,7 +1018,6 @@ router.post('/accept-invitation', async (req, res) => {
     return;
   }
 
-  const db = getDb();
   const acceptance = await withTransaction(async (txDb) => {
     const inv = await txDb
       .prepare(

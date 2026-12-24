@@ -361,6 +361,8 @@ export async function runMigrations(db: Database = getDb()): Promise<void> {
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock($1)', [7_410_202_026]);
+    // Signed context functions reference public.hmac even with a tenant search path.
+    await client.query('CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public');
     const pinPepper = getTablePinPepper().toString('base64');
     await client.query("SELECT set_config('app.pin_pepper', $1, true)", [pinPepper]);
     await client.query("SELECT set_config('app.rls_context_secret', $1, true)", [

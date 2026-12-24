@@ -300,10 +300,6 @@ function AppContent() {
         onUserUpdated={handleUserUpdated}
         onLogout={handleLogout}
         onNavigateHome={() => navigate('/')}
-        onOpenCustomerTable={(slug, tableNum, qrToken) => {
-          const qrQuery = qrToken ? `?qr=${encodeURIComponent(qrToken)}` : '';
-          window.open(`/r/${encodeURIComponent(slug)}/table/${encodeURIComponent(tableNum)}${qrQuery}`, '_blank', 'noopener,noreferrer');
-        }}
         onOpenSetupWizard={() => navigate('/onboarding')}
       />
     );

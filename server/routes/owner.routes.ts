@@ -22,7 +22,6 @@ import multer from 'multer';
 import sharp from 'sharp';
 import rateLimit from 'express-rate-limit';
 import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
-import { createRazorpayOrder, verifyRazorpayCheckoutSignature } from '../services/razorpay.ts';
 import { lockPlanCapacity, requirePlanFeature } from '../services/plan-entitlements.ts';
 import { idempotentAction, IdempotencyConflict } from '../services/action-idempotency.ts';
 import {
@@ -1084,7 +1083,6 @@ router.post('/tables', async (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Enter a table number and a seat count between 1 and 20.' });
     return;
   }
-  const db = getDb();
   const tid = `tbl_${crypto.randomBytes(6).toString('hex')}`;
   const qrToken = `qr_${randomToken()}`;
   const diningPin = generateTablePin();
@@ -2116,7 +2114,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
            service_charge_rate = ?, billing_prefs_json = ?,
            primary_color = ?, secondary_color = ?, theme_mode = ?,
            menu_appearance = ?, show_food_images = ?,
-           upi_id = ?, razorpay_key_id = ?,
+           upi_id = ?,
            wifi_ssid = ?, wifi_password = ?, wifi_visible = ?,
            onboarding_completed = ?, onboarding_step = ?
          WHERE id = ?
@@ -2148,7 +2146,6 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         b.menuAppearance ?? existing.menu_appearance,
         b.showFoodImages !== undefined ? (b.showFoodImages ? 1 : 0) : existing.show_food_images,
         b.upiId !== undefined ? b.upiId : existing.upi_id,
-        b.razorpayKeyId !== undefined ? b.razorpayKeyId : existing.razorpay_key_id,
         b.wifiSsid !== undefined ? b.wifiSsid : existing.wifi_ssid,
         b.wifiPassword !== undefined ? b.wifiPassword : existing.wifi_password,
         b.wifiVisible !== undefined ? (b.wifiVisible ? 1 : 0) : existing.wifi_visible,
@@ -2168,7 +2165,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         )
         .get(
           b.enabledLanguages !== undefined ? JSON.stringify(b.enabledLanguages) : existingSet.enabled_languages_json,
-          b.paymentMethods !== undefined ? JSON.stringify(b.paymentMethods) : existingSet.payment_methods_json,
+          Array.isArray(b.paymentMethods) ? JSON.stringify(b.paymentMethods.filter((m: unknown) => ['CASH', 'UPI', 'CARD'].includes(String(m)))) : existingSet.payment_methods_json,
           typeof b.receiptEmailEnabled === 'boolean'
             ? JSON.stringify({ ...JSON.parse(existingSet.notification_prefs_json || '{}'), receiptEmail: b.receiptEmailEnabled })
             : b.notificationPrefs !== undefined ? JSON.stringify(b.notificationPrefs) : existingSet.notification_prefs_json,
@@ -2218,111 +2215,6 @@ router.get('/subscription', async (req: AuthedRequest, res) => {
     db.prepare('SELECT s.*, p.name as plan_name FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.restaurant_id = ? ORDER BY s.created_at DESC').all(restaurantId),
   ]);
   res.json({ plans, restaurant, history });
-});
-
-router.post('/subscription/change', ownerOnly, async (req: AuthedRequest, res) => {
-  if (process.env.SUBSCRIPTION_PAYMENT_ENABLED !== 'true') {
-    res.status(503).json({ error: 'SaaS subscription checkout is inactive pending Task 5 review' });
-    return;
-  }
-  const restaurantId = resolveTenantRestaurantId(req, res);
-  if (!restaurantId) return;
-  const parsed = z.object({
-    planId: z.string().min(1),
-    billingCycle: z.enum(['MONTHLY', 'ANNUAL']).default('MONTHLY'),
-    razorpayOrderId: z.string().optional(),
-    razorpayPaymentId: z.string().optional(),
-    razorpaySignature: z.string().optional(),
-  }).safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid subscription payment request' });
-    return;
-  }
-  const { planId, billingCycle, razorpayOrderId, razorpayPaymentId, razorpaySignature } = parsed.data;
-  const db = getDb();
-  const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').get(planId) as { id: string; monthly_price: number; annual_price: number } | undefined;
-  if (!plan) {
-    res.status(404).json({ error: 'Plan not found' });
-    return;
-  }
-  const cycle = billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
-  const amount = cycle === 'ANNUAL' ? plan.annual_price : plan.monthly_price;
-  const days = cycle === 'ANNUAL' ? 365 : 30;
-
-  if (!razorpayOrderId && !razorpayPaymentId && !razorpaySignature) {
-    if (process.env.PAYMENT_MODE !== 'test') {
-      res.status(503).json({ error: 'Subscription payments require Razorpay Test Mode' });
-      return;
-    }
-    let order;
-    try {
-      order = await createRazorpayOrder({
-        amountPaise: Math.round(amount * 100),
-        receipt: `SUB-${restaurantId}-${Date.now()}`.slice(0, 40),
-        notes: { restaurantId, planId, billingCycle: cycle },
-      });
-    } catch {
-      res.status(502).json({ error: 'Unable to initialize subscription checkout' });
-      return;
-    }
-    await db.prepare(
-      `INSERT INTO subscriptions
-       (id, restaurant_id, plan_id, billing_cycle, status, amount, expires_at, razorpay_order_id, payment_status)
-       VALUES (?, ?, ?, ?, 'PENDING_PAYMENT', ?, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, ?, 'PENDING')`
-    ).run(
-      `sub_${crypto.randomBytes(6).toString('hex')}`,
-      restaurantId,
-      planId,
-      cycle,
-      amount,
-      days,
-      order.id
-    );
-    res.json({
-      checkoutRequired: true,
-      keyId: process.env.RAZORPAY_KEY_ID,
-      razorpayOrderId: order.id,
-      amount: order.amount,
-      currency: 'INR',
-      planId,
-      billingCycle: cycle,
-    });
-    return;
-  }
-  if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
-    res.status(400).json({ error: 'Complete Razorpay subscription payment fields are required' });
-    return;
-  }
-  if (!verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
-    res.status(400).json({ error: 'Razorpay payment signature verification failed' });
-    return;
-  }
-  const pendingSubscription = await db.prepare(
-    "SELECT * FROM subscriptions WHERE restaurant_id = ? AND razorpay_order_id = ? AND status = 'PENDING_PAYMENT'"
-  ).get(restaurantId, razorpayOrderId) as { id: string; plan_id: string; billing_cycle: string; amount: number } | undefined;
-  if (!pendingSubscription) {
-    res.status(409).json({ error: 'Subscription payment is already verified or not found' });
-    return;
-  }
-
-  await withTransaction(async (txDb) => {
-    await txDb
-      .prepare(
-        `UPDATE restaurants SET subscription_plan_id = ?, subscription_status = 'ACTIVE', billing_cycle = ?, subscription_ends_at = (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text WHERE id = ?`
-      )
-      .run(plan.id, cycle, days, restaurantId);
-    await txDb
-      .prepare(
-        `UPDATE subscriptions
-         SET status = 'ACTIVE', payment_status = 'PAID',
-             razorpay_payment_id = ?, razorpay_signature = ?,
-             expires_at = (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text
-         WHERE id = ?`
-      )
-      .run(razorpayPaymentId, razorpaySignature, days, pendingSubscription.id);
-  });
-
-  res.json({ updated: true, planId: plan.id, billingCycle: cycle });
 });
 
 router.get('/reports/csv', async (req: AuthedRequest, res) => {

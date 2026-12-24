@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server.ts';
 import { closeDatabase, initDatabase, runMigrations, setDbForTest, type Database } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
-import { runWithDatabaseTenantContext, setDatabaseUserId } from '../server/db/tenant-context.ts';
 import { initSocketIO } from '../server/services/socket.ts';
 import { advanceFixtureSendWindow, disableOwnerOtpFixtures, enableOwnerOtpFixtures, verifyFixtureOtp } from './support/owner-otp-fixtures.ts';
 
@@ -110,7 +109,6 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
   let itemId: string;
   let ingredientId: string;
   let tableId: string;
-  let tableRow: { qr_token: string };
   const staffTokens: Record<string, string> = {};
   let qrEntry: any;
   let sessionId: string;
@@ -198,7 +196,7 @@ describe('Task 10 Complete Restaurant Operating Day Lifecycle & Financial Verifi
       capacity: 4,
     }).expect(201);
     tableId = tableRes.body.table.id as string;
-    tableRow = await db.prepare('SELECT qr_token FROM tables WHERE id = ?').get(tableId) as { qr_token: string };
+    expect(tableId).toBeTruthy();
   }, 60000);
 
   it('runs staff, QR ordering, kitchen and waiter workflows', async () => {

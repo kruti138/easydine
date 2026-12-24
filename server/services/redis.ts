@@ -165,10 +165,15 @@ export async function initializeRedis(): Promise<Redis | null> {
     console.error('Redis disabled: REDIS_URL must use redis:// or rediss://');
     return null;
   }
-  if (parsedUrl.protocol !== 'rediss:') {
-    console.error('Redis disabled: REDIS_URL must use rediss:// to protect credentials in transit');
-    return null;
-  }
+const isLocalRedis = ['localhost', '127.0.0.1'].includes(parsedUrl.hostname.toLowerCase());
+const localRedisAllowed = process.env.LOADTEST_LOCAL_REDIS_ALLOWED === 'true';
+
+if (parsedUrl.protocol !== 'rediss:' && !(
+  parsedUrl.protocol === 'redis:' && isLocalRedis && localRedisAllowed
+)) {
+  console.error('Redis disabled: remote REDIS_URL must use rediss://; local redis:// requires explicit load-test permission');
+  return null;
+}
 
   const client = new Redis(url, redisOptions());
   client.on('error', (error) => logRedisFailure(error));

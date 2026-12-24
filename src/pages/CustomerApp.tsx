@@ -1,3 +1,4 @@
+import { addDish, changeQuantity, computeCustomPrice, removeLastServing, type CartItem, type MenuItem } from '../lib/customer-cart';
 import { formAction as globalFormAction } from '../lib/async-action';
 import { EdButton as GlobalButton } from '../components/ui/Primitives';
 import { notifyMessage } from '../lib/action-feedback';
@@ -22,7 +23,6 @@ import {
   Trash2,
   UtensilsCrossed,
   Wifi,
-  X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DishVisual } from '../components/DishVisual';
@@ -43,42 +43,6 @@ import {
 
 const WaitAndPlayHub = lazy(() => import('../components/games/WaitAndPlayHub').then((module) => ({ default: module.WaitAndPlayHub })));
 const CustomerBillTab = lazy(() => import('../components/customer/CustomerBillTab').then((module) => ({ default: module.CustomerBillTab })));
-
-interface MenuItem {
-  id: string;
-  category_id: string;
-  category_name: string;
-  station_name: string;
-  name: string;
-  description: string;
-  price: number;
-  discount_percent: number;
-  image_url: string;
-  svg_icon: string;
-  is_veg: number;
-  dietary_type?: string;
-  dietaryTags?: string[];
-  prep_time_mins: number;
-  spice_level: string;
-  allergens: string;
-  is_bestseller: number;
-  is_todays_special: number;
-  is_available: number;
-  variants: Array<{ name: string; priceDelta: number }>;
-  addons: Array<{ name: string; price: number }>;
-  customizations: string[];
-}
-
-interface CartItem {
-  uid: string;
-  menuItem: MenuItem;
-  quantity: number;
-  variantName: string;
-  addonNames: string[];
-  spiceLevel: string;
-  specialInstructions: string;
-  unitPrice: number;
-}
 
 interface CustomerAppProps {
   slug: string;
@@ -356,37 +320,12 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
     setSelQty(1);
   };
 
-  const computeCustomPrice = (item: MenuItem, variantName: string, addonNames: string[]) => {
-    const base = item.price * (1 - (item.discount_percent || 0) / 100);
-    const vDelta = item.variants.find((v) => v.name === variantName)?.priceDelta || 0;
-    const aDelta = addonNames.reduce((acc, aName) => acc + (item.addons.find((a) => a.name === aName)?.price || 0), 0);
-    return Math.round((base + vDelta + aDelta) * 100) / 100;
-  };
-
   const addToCart = () => {
     if (!customizingItem) return;
-    const unitPrice = computeCustomPrice(customizingItem, selVariant, selAddons);
-    const uid = `${customizingItem.id}|${selVariant}|${[...selAddons].sort().join(',')}|${selSpice}|${selNotes}`;
-
-    setCart((prev) => {
-      const idx = prev.findIndex((c) => c.uid === uid);
-      if (idx >= 0) {
-        return prev.map((c, i) => (i === idx ? { ...c, quantity: c.quantity + selQty } : c));
-      }
-      return [
-        ...prev,
-        {
-          uid,
-          menuItem: customizingItem,
-          quantity: selQty,
-          variantName: selVariant,
-          addonNames: [...selAddons],
-          spiceLevel: selSpice,
-          specialInstructions: selNotes,
-          unitPrice,
-        },
-      ];
-    });
+    setCart(prev => addDish(prev, customizingItem, {
+      variantName: selVariant, addonNames: selAddons, spiceLevel: selSpice,
+      specialInstructions: selNotes, quantity: selQty,
+    }));
     soundFx.tap();
     setCustomizingItem(null);
   };
@@ -396,37 +335,12 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       openCustomize(item);
       return;
     }
-    const unitPrice = computeCustomPrice(item, item.variants[0]?.name || '', []);
-    const uid = `${item.id}|${item.variants[0]?.name || ''}||${item.spice_level}|`;
-    setCart((prev) => {
-      const idx = prev.findIndex((c) => c.uid === uid);
-      if (idx >= 0) return prev.map((c, i) => (i === idx ? { ...c, quantity: c.quantity + 1 } : c));
-      return [
-        ...prev,
-        {
-          uid,
-          menuItem: item,
-          quantity: 1,
-          variantName: item.variants[0]?.name || '',
-          addonNames: [],
-          spiceLevel: item.spice_level || 'MEDIUM',
-          specialInstructions: '',
-          unitPrice,
-        },
-      ];
-    });
+    setCart(prev => addDish(prev, item));
     soundFx.tap();
   };
 
   const decrementItemFromMenu = (item: MenuItem) => {
-    setCart((prev) => {
-      const matching = prev.filter((c) => c.menuItem.id === item.id);
-      if (matching.length === 0) return prev;
-      const targetUid = matching[matching.length - 1].uid;
-      return prev
-        .map((c) => (c.uid === targetUid ? { ...c, quantity: c.quantity - 1 } : c))
-        .filter((c) => c.quantity > 0);
-    });
+    setCart(prev => removeLastServing(prev, item.id));
   };
 
   const cartSubtotal = cart.reduce((acc, c) => acc + c.unitPrice * c.quantity, 0);
@@ -771,9 +685,9 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   return (
     <div style={accentStyle} className="customer-shell min-h-screen bg-[#F7F8FA] text-[#202124]">
       {/* Compact Sticky Top Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
-        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <header className="sm:sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-1 basis-44 items-center gap-2 min-w-0">
             {restaurant.logoUrl ? (
               <img
                 src={restaurant.logoUrl}
@@ -788,8 +702,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               </div>
             )}
             <div className="min-w-0">
-              <div className="text-sm font-extrabold text-[#202124] truncate leading-tight">{restaurant.name}</div>
-              <div className="text-[11px] text-[#686B78] truncate flex items-center gap-1.5">
+              <div className="text-sm font-extrabold text-[#202124] [overflow-wrap:anywhere] leading-tight">{restaurant.name}</div>
+              <div className="text-[11px] text-[#686B78] flex-wrap flex items-center gap-1.5">
                 <span className="font-semibold text-[#C45100]">{t(lang, 'table')} {table.tableNumber}</span>
                 <span>·</span>
                 <span>{t(lang, 'dineIn')}</span>
@@ -798,7 +712,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 ml-auto flex-wrap">
             <span
               className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border ${
                 isAcceptingOrders
@@ -811,13 +725,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </span>
 
             {/* Language Selector */}
-            <div className="flex items-center bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl px-2 py-0.5 gap-1 min-h-[36px]">
+            <div className="flex items-center bg-[#F7F8FA] border border-[#E5E7EB] rounded-xl px-2 py-0.5 gap-1 min-h-11">
               <Globe className="w-3.5 h-3.5 text-[#686B78]" aria-hidden="true" />
               <select
                 aria-label="Language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value as LanguageCode)}
-                className="bg-transparent text-xs font-semibold text-[#202124] focus:outline-none cursor-pointer min-h-[28px] py-1"
+                className="bg-transparent text-xs font-semibold text-[#202124] focus:outline-none cursor-pointer min-h-10 py-1"
               >
                 {enabledLanguages.includes('en') && <option value="en">EN</option>}
                 {enabledLanguages.includes('gu') && <option value="gu">ગુજરાતી</option>}
@@ -829,7 +743,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               <GlobalButton unstyled
                 type="button"
                 onClick={() => setWifiModalOpen(true)}
-                className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] min-h-[36px] min-w-[36px] flex items-center justify-center"
+                className="p-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-[#686B78] hover:text-[#202124] min-h-11 min-w-11 flex items-center justify-center"
                 title={t(lang, 'wifi')}
                 aria-label={t(lang, 'wifi')}
               >
@@ -840,7 +754,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             <GlobalButton unstyled
               type="button"
               onClick={() => setHelpModalOpen(true)}
-              className="px-2.5 py-1.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/30 text-[#C45100] hover:bg-[#FFE6CE] text-xs font-bold flex items-center gap-1 min-h-[36px]"
+              className="px-2.5 py-1.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/30 text-[#C45100] hover:bg-[#FFE6CE] text-xs font-bold flex items-center gap-1 min-h-11"
             >
               <HelpCircle className="w-3.5 h-3.5" />
               <span>{t(lang, 'help')}</span>
@@ -930,7 +844,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         {tab === 'MENU' && (
           <>
             {/* Restaurant Hero Cover Banner */}
-            <div className="relative rounded-3xl overflow-hidden border border-[#E5E7EB] h-44 sm:h-56 shadow-sm bg-[#202124]">
+            <div className="relative rounded-3xl overflow-hidden border border-[#E5E7EB] min-h-44 sm:min-h-56 flex flex-col justify-between gap-8 p-4 shadow-sm bg-[#202124]">
               <img
                 src={restaurant.coverImageUrl || '/src/assets/images/customer-cover-1280.webp'}
                 srcSet={
@@ -944,10 +858,10 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 fetchPriority="high"
                 alt={restaurant.name}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="absolute inset-0 w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#121316]/90 via-[#121316]/45 to-transparent" />
-              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+              <div className="relative flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 text-[#16803C] text-[11px] font-bold shadow-xs">
                   <span className={`w-2 h-2 rounded-full ${isAcceptingOrders ? 'bg-green-600' : 'bg-red-600'}`} />
                   {isAcceptingOrders ? t(lang, 'openNow') : t(lang, 'closedNow')}
@@ -957,7 +871,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 </span>
               </div>
 
-              <div className="absolute bottom-4 left-4 right-4 flex flex-wrap items-end justify-between gap-3">
+              <div className="relative flex flex-wrap items-end justify-between gap-3">
                 <div className="flex items-end gap-3 min-w-0">
                   {restaurant.logoUrl && (
                     <img
@@ -969,7 +883,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     />
                   )}
                   <div className="min-w-0">
-                    <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight truncate">
+                    <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight [overflow-wrap:anywhere] leading-tight">
                       {restaurant.name}
                     </h1>
                     <p className="text-xs text-white/85 mt-0.5 line-clamp-1">{restaurant.tagline || 'Good Food. Great Moments.'}</p>
@@ -1051,7 +965,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             </div>
 
             {/* Horizontally Scrollable Category Cards */}
-            <div className="sticky top-14 md:top-[100px] z-20 bg-[#F7F8FA]/95 backdrop-blur-sm py-2 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 border-b border-[#E5E7EB]/60">
+            <div className="relative z-20 bg-[#F7F8FA]/95 backdrop-blur-sm py-2 -mx-3.5 px-3.5 sm:-mx-6 sm:px-6 border-b border-[#E5E7EB]/60">
               <div className="flex items-start gap-3 sm:gap-5 overflow-x-auto no-scrollbar py-2">
                 <GlobalButton unstyled
                   type="button"
@@ -1133,7 +1047,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     >
                       <DishVisual imageUrl={item.image_url} svgIcon={item.svg_icon} name={item.name}
                           isVeg={item.is_veg} eager={index < 2} sizes="110px"
-                          className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl" />
+                          className="w-20 h-20 min-[375px]:w-24 min-[375px]:h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl" />
                       {/* Dish information and ordering controls */}
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1147,7 +1061,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                           )}
                         </div>
 
-                        <h3 className="text-sm sm:text-base font-bold text-[#202124] leading-snug">{item.name}</h3>
+                        <h3 className="text-sm sm:text-base font-bold text-[#202124] leading-snug [overflow-wrap:anywhere]">{item.name}</h3>
 
                         <div className="flex items-baseline gap-2 font-mono">
                           <span className="text-sm sm:text-base font-extrabold text-[#202124]">
@@ -1179,19 +1093,19 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                             </GlobalButton>
                           )}
                         </div>
-                      <div className="flex flex-col items-center ml-auto w-24">
+                      <div className="flex flex-col items-center ml-auto w-28 max-w-full">
                         <div className="w-full">
                           {item.is_available !== 1 ? (
                             <div className="w-full py-2 rounded-xl bg-[#FEF2F2] border border-[#D92D20]/20 text-[#D92D20] text-[11px] font-bold text-center">
                               {t(lang, 'soldOut')}
                             </div>
                           ) : itemCartQty > 0 ? (
-                            <div className="w-full flex items-center justify-between bg-[#FC8019] text-white rounded-xl shadow-md overflow-hidden min-h-[38px]">
+                            <div className="w-full flex items-center justify-between bg-[#FC8019] text-white rounded-xl shadow-md overflow-hidden min-h-11">
                               <GlobalButton unstyled
                                 type="button"
                                 aria-label={`Decrease ${item.name} quantity`}
                                 onClick={() => decrementItemFromMenu(item)}
-                                className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] cursor-pointer"
+                                className="w-11 h-11 flex items-center justify-center hover:bg-[#E86D0C] cursor-pointer"
                               >
                                 <Minus className="w-3.5 h-3.5" />
                               </GlobalButton>
@@ -1201,7 +1115,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                                 disabled={!canOrderMore}
                                 aria-label={`Increase ${item.name} quantity`}
                                 onClick={() => quickAdd(item)}
-                                className="w-8 h-9 flex items-center justify-center hover:bg-[#E86D0C] disabled:opacity-50 cursor-pointer"
+                                className="w-11 h-11 flex items-center justify-center hover:bg-[#E86D0C] disabled:opacity-50 cursor-pointer"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                               </GlobalButton>
@@ -1211,7 +1125,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                               type="button"
                               disabled={!canOrderMore}
                               onClick={() => quickAdd(item)}
-                              className="w-full py-2 rounded-xl bg-white hover:bg-[#FFF3E8] border border-[#FC8019] text-[#C45100] text-xs font-extrabold shadow-sm min-h-[38px] disabled:opacity-50 cursor-pointer transition-colors"
+                              className="w-full py-2 rounded-xl bg-white hover:bg-[#FFF3E8] border border-[#FC8019] text-[#C45100] text-xs font-extrabold shadow-sm min-h-11 disabled:opacity-50 cursor-pointer transition-colors"
                             >
                               + {t(lang, 'addToCart')}
                             </GlobalButton>
@@ -1539,7 +1453,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
       {/* Sticky Cart Summary Bar (Section 14) */}
       {cartCount > 0 && !cartOpen && tab === 'MENU' && (
-        <div className="fixed bottom-[72px] md:bottom-5 left-3.5 right-3.5 z-30 max-w-xl mx-auto pb-[env(safe-area-inset-bottom)]">
+        <div className="ed-cart-bar fixed bottom-[72px] md:bottom-5 left-3.5 right-3.5 z-30 max-w-xl mx-auto pb-[env(safe-area-inset-bottom)]">
           <GlobalButton unstyled
             type="button"
             onClick={() => setCartOpen(true)}
@@ -1561,7 +1475,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       {/* Mobile Bottom Navigation Bar (Section 20) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] grid grid-cols-5 h-16 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(32,33,36,0.06)]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5E7EB] grid grid-cols-5 min-h-[calc(4rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(32,33,36,0.06)]"
       >
         {[
           { id: 'MENU', label: t(lang, 'menu'), icon: UtensilsCrossed },
@@ -1590,7 +1504,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   </span>
                 ) : null}
               </div>
-              <span className="truncate max-w-[64px]">{item.label}</span>
+              <span className="max-w-full px-0.5 leading-tight">{item.label}</span>
             </GlobalButton>
           );
         })}
@@ -1790,7 +1704,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           <div className="space-y-4">
             <div className="space-y-3 divide-y divide-[#E5E7EB]">
               {cart.map((c) => (
-                <div key={c.uid} className="pt-3 first:pt-0 flex items-start justify-between gap-3">
+                <div key={c.uid} className="pt-3 first:pt-0 flex flex-col sm:flex-row items-start justify-between gap-3 [overflow-wrap:anywhere]">
                   <div className="flex items-start gap-2.5 min-w-0">
                     <DishVisual
                       imageUrl={c.menuItem.image_url}
@@ -1801,7 +1715,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <VegIndicator size="sm" isVeg={c.menuItem.is_veg === 1} />
-                        <span className="text-sm font-bold text-[#202124] truncate">{c.menuItem.name}</span>
+                        <span className="text-sm font-bold text-[#202124]">{c.menuItem.name}</span>
                       </div>
                       <div className="text-[11px] text-[#686B78] mt-0.5">
                         {c.variantName ? `${c.variantName} · ` : ''}
@@ -1818,19 +1732,15 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
                     <div className="flex items-center border border-[#E5E7EB] rounded-xl bg-[#F7F8FA]">
                       <GlobalButton unstyled
                         type="button"
                         aria-label={`Decrease ${c.menuItem.name}`}
                         onClick={() =>
-                          setCart((prev) =>
-                            prev
-                              .map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity - 1 } : x))
-                              .filter((x) => x.quantity > 0)
-                          )
+                          setCart(prev => changeQuantity(prev, c.uid, -1))
                         }
-                        className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
+                        className="w-11 h-11 flex items-center justify-center text-[#202124] cursor-pointer"
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </GlobalButton>
@@ -1839,9 +1749,9 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                         type="button"
                         aria-label={`Increase ${c.menuItem.name}`}
                         onClick={() =>
-                          setCart((prev) => prev.map((x) => (x.uid === c.uid ? { ...x, quantity: x.quantity + 1 } : x)))
+                          setCart(prev => changeQuantity(prev, c.uid, 1))
                         }
-                        className="w-7 h-8 flex items-center justify-center text-[#202124] cursor-pointer"
+                        className="w-11 h-11 flex items-center justify-center text-[#202124] cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </GlobalButton>
@@ -1850,7 +1760,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                       type="button"
                       aria-label={`Remove ${c.menuItem.name}`}
                       onClick={() => setCart((prev) => prev.filter((x) => x.uid !== c.uid))}
-                      className="p-2 rounded-xl text-[#686B78] hover:text-[#D92D20] hover:bg-[#FEF2F2]"
+                      className="p-3 rounded-xl text-[#686B78] hover:text-[#D92D20] hover:bg-[#FEF2F2]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </GlobalButton>
@@ -1866,11 +1776,11 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                   type="text"
                   value={couponInput}
                   onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Promo or Wait & Play code..."
+                  placeholder="Promo code"
                   aria-label="Coupon code"
-                  className="flex-1 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
+                  className="min-w-0 flex-1 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
                 />
-                <EdButton variant="outline" size="sm" onClick={() => validateCoupon()}>
+                <EdButton variant="outline" size="sm" className="shrink-0" onClick={() => validateCoupon()}>
                   <Ticket className="w-3.5 h-3.5 text-[#FC8019]" /> Apply
                 </EdButton>
               </div>
@@ -1881,7 +1791,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               type="text"
               value={orderSpecialNotes}
               onChange={(e) => setOrderSpecialNotes(e.target.value)}
-              placeholder="Order-wide cooking instructions (optional)..."
+              placeholder="Cooking instructions"
               aria-label="Order special instructions"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124]"
             />
@@ -1931,7 +1841,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
               </p>
             </div>
 
-            <EdButton disabled={placingOrder} onClick={placeOrder} className="w-full" size="lg">
+            <EdButton disabled={placingOrder} onClick={placeOrder} className="w-full mb-2" size="lg">
               {placingOrder ? 'Sending Order to Kitchen...' : `${t(lang, 'placeOrder')} · ${sym}${cartTotal.toFixed(0)}`}
             </EdButton>
           </div>

@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getDb } from '../db/database.ts';
@@ -6,7 +5,7 @@ import { isSupportedRestaurantType, isVegetarianOnlyRestaurant } from '../lib/ve
 import { randomToken, sha256 } from '../lib/secure-tokens.ts';
 import { hashPassword, isAcceptablePasswordLength } from '../services/password.ts';
 import { completeOwnerRegistration, type PendingOwnerRegistration } from '../services/owner-registration.ts';
-import { consumeOwnerOtp, issueOwnerOtp, lookupOwnerOtp, OtpError, type OtpPurpose } from '../services/owner-email-otp.ts';
+import { consumeOwnerOtp, issueOwnerOtp, lookupOwnerOtp, OtpError } from '../services/owner-email-otp.ts';
 import { prepareAuthSession, finishAuthSession, type AuthenticatedUser } from '../services/auth-session.ts';
 import { recordSecurityEvent } from '../middleware/auth.ts';
 import { timed } from '../lib/timing.ts';

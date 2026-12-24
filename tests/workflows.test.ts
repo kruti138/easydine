@@ -1,11 +1,11 @@
 import { openVerifiedFixture } from './support/authorized-table.ts';
-import { runWithDatabaseTenantContext, setDatabaseAuthLookup, setDatabasePublicLookup, setDatabaseSystemAccess, setDatabaseTenantId, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
+import { runWithDatabaseTenantContext, setDatabaseAuthLookup, setDatabaseSystemAccess, setDatabaseTenantId, setDatabaseUserId, withDatabaseTenant } from '../server/db/tenant-context.ts';
 import crypto from 'node:crypto';
 import { createServer, type Server as HttpServer } from 'node:http';
 import request from 'supertest';
 import pg from 'pg';
 import { io as createSocketClient, type Socket as ClientSocket } from 'socket.io-client';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server.ts';
 import { assertRestrictedApplicationRole, closeDatabase, createDatabase, initDatabase, runMigrations, setDbForTest, type Database, withTransaction } from '../server/db/database.ts';
 import { seedDatabase } from '../server/db/seed.ts';
@@ -122,20 +122,6 @@ async function loginAs(email: string, password: string): Promise<string> {
   return res.body.token as string;
 }
 
-async function getTableQr(slug: string, tableNumber: string): Promise<string> {
-  const restaurant = await runWithDatabaseTenantContext(() => {
-    setDatabasePublicLookup(true);
-    return db.prepare('SELECT id FROM restaurants WHERE slug = ?').get<{ id: string }>(slug);
-  });
-  if (!restaurant) throw new Error('Missing fixture restaurant');
-  const row = await runWithDatabaseTenantContext(() => {
-    setDatabaseTenantId(restaurant.id);
-    setDatabasePublicLookup(true);
-    return db.prepare('SELECT qr_token FROM tables WHERE upper(table_number) = upper(?)').get(tableNumber);
-  });
-  if (!row?.qr_token) throw new Error('Missing fixture table QR');
-  return row.qr_token as string;
-}
 
 async function openAuthorizedTable(slug: string, tableNumber: string) {
   return openVerifiedFixture(app, db, slug, tableNumber);
@@ -318,7 +304,8 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       const t=performance.now();
       await request(app).post('/api/auth/register-restaurant').send({
         restaurantName:'Bench '+i,slug:'bench-'+i,ownerName:'Sample Owner',email:'sample'+i+'@example.test',
-        password:'TestingOnly@123',vegetarianConfirmed:true,
+        password:'TestingOnly@123',confirmPassword:'TestingOnly@123',consent:true,vegetarianConfirmed:true,
+        restaurantType:'GUJARATI_THALI',foodCategory:'Gujarati',planCode:'PROFESSIONAL',phone:'+91982509988'+i,
       }).expect(202);
       const signup=performance.now()-t;
       const entry=await openAuthorizedTable('saffron-ember',['T02','T04','T06','T07','T09'][i]);
@@ -463,35 +450,6 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     expect((await tenantFixture.prepare("SELECT sum(amount) total FROM payments WHERE bill_id='life_bill'").get())?.total).toBe(100);
     expect((await tenantFixture.prepare("SELECT status FROM bills WHERE id='life_bill'").get())?.status).toBe('PAID');
 
-    const checkout=await openAuthorizedTable('saffron-ember','T91');
-    const online=checkout.body.tableSession.id;
-    await tenantFixture.prepare(`INSERT INTO bills(id,restaurant_id,table_id,table_session_id,bill_number,subtotal,gst_amount,total_amount,status)
-      VALUES('web_bill',?,?,?,'LIFE-3',100,0,100,'UNPAID')`).run(rest,id,online);
-    await tenantFixture.prepare(`INSERT INTO payments(id,restaurant_id,bill_id,amount,method,status,receipt_number,razorpay_order_id)
-      VALUES('web_p',?,'web_bill',100,'RAZORPAY','PENDING_ONLINE','life_rc3','order_fixture')`).run(rest);
-    await tenantFixture.prepare(`INSERT INTO service_requests(id,restaurant_id,table_id,table_session_id,type)
-      VALUES('web_sr',?,?,?,'REQUEST_BILL'),('water_sr',?,?,?,'WATER')`).run(rest,id,online,rest,id,online);
-    const key=crypto.randomBytes(32).toString('hex');
-    vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',key);
-    const hook=(amount:number)=>{
-      const payload=JSON.stringify({id:'web_fixture',event:'payment.captured',payload:{payment:{entity:{
-        id:'pay_fixture',order_id:'order_fixture',status:'captured',currency:'INR',amount,
-      }}}});
-      return request(app).post('/api/public/webhooks/razorpay').type('json')
-        .set('X-Razorpay-Signature',crypto.createHmac('sha256',key).update(payload).digest('hex')).send(payload);
-    };
-    try {
-      await hook(50).expect(500);
-      const [payment,blocked]=await Promise.all([hook(10000),release()]);
-      expect(payment.status).toBe(200);
-      expect(blocked.status).toBe(409);
-      expect((await hook(10000)).body.duplicate).toBe(true);
-      expect((await release()).body.details.pendingServiceRequests).toBe(1);
-      expect((await tenantFixture.prepare("SELECT status FROM service_requests WHERE id='web_sr'").get())?.status).toBe('COMPLETED');
-      for(const action of ['accept','complete']) await request(app)
-        .post('/api/waiter/requests/water_sr/'+action).set('Authorization','Bearer '+waiter).expect(200);
-      await release().expect(200);
-    } finally { vi.unstubAllEnvs(); }
   });
 
   it('rolls back a PostgreSQL transaction when the callback fails', async () => {
@@ -742,7 +700,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const simulatedOnlinePayment = await request(app)
       .post(`/api/cashier/bills/${billId}/pay`)
       .set('Authorization', `Bearer ${cashierToken}`)
-      .send({ method: 'RAZORPAY' });
+      .send({ method: 'RAZORPAY', confirmed: true, expectedOutstanding: disc.body.bill.total_amount });
     expect(simulatedOnlinePayment.status).toBe(400);
     const payments = await Promise.all([submitPayment(), submitPayment()]);
     expect(payments.filter((response) => response.status === 200)).toHaveLength(1);
@@ -1117,9 +1075,10 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     ).send({
       tableSessionId,
       billId: sharedBill.body.bill.id,
+      expectedTotal: Number(sharedBill.body.bill.total_amount),
       method: 'CASH',
     });
-    // RLS hides shared bills from individual guests, including their existence.
+    // Do not reveal a shared bill to an individual guest.
     expect(sharedBillPayment.status).toBe(404);
     expect(sharedBillPayment.body.error).toBe('Bill not found');
 
@@ -1322,7 +1281,7 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     }
     expect(previewSaffron.body.menuItems.some((m: any) => m.is_veg === 0)).toBe(false);
 
-    const t4 = await openAuthorizedTable('saffron-ember', 'T04');
+    await openAuthorizedTable('saffron-ember', 'T04');
     const mixedTable = await openAuthorizedTable('legacy-grill', 'T01');
     const orderLegacyItem = await asCustomer(request(app).post('/api/public/r/legacy-grill/orders'), mixedTable)
       .send({
@@ -1497,8 +1456,15 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     const bill = billRequests[0].body.bill;
     expect(bill.id).toBe(billRequests[1].body.bill.id);
     expect(bill.gst_amount).toBe(5.05);
-    await asCustomer(request(app).post('/api/public/r/saffron-ember/bill/pay'), winner)
-      .send({ tableSessionId: sessionId, billId: bill.id, method: 'CASH' }).expect(200);
+    const requestCollection = (method: string, expectedTotal = Number(bill.total_amount)) => asCustomer(request(app).post('/api/public/r/saffron-ember/bill/pay'), winner)
+      .send({ tableSessionId: sessionId, billId: bill.id, method, expectedTotal });
+    await requestCollection('CASH', Number(bill.total_amount) + 1).expect(409);
+    await requestCollection('RAZORPAY').expect(400);
+    const requests = await Promise.all([requestCollection('CASH'), requestCollection('CASH')]);
+    expect(requests.map(r => r.status).sort()).toEqual([200, 409]);
+    const pending = requests.find(r => r.status === 200)!.body;
+    expect(pending.payment.status).toBe('PENDING_COLLECTION');
+    expect(pending.bill.status).toBe('UNPAID');
     await request(app).patch(`/api/owner/tables/${tableId}`).set(ownerHeader)
       .send({ status: 'AVAILABLE' }).expect(409);
     await request(app).post(`/api/cashier/bills/${bill.id}/pay`).set(cashierHeader)
@@ -1508,7 +1474,14 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       .send({method,confirmed:true,expectedOutstanding,amount});
     await collect('CASH',bill.total_amount,Number((bill.total_amount-0.01).toFixed(2))).expect(200);
     await collect('CASH',bill.total_amount).expect(409);
+    const customerView = () => asCustomer(request(app).get('/api/public/r/saffron-ember/session/' + sessionId), winner);
+    const partial = await customerView().expect(200);
+    expect(partial.body.bill.settlement).toMatchObject({ status: 'PARTIAL', outstanding: 0.01 });
     await collect('CARD',0.01).expect(200);
+    const settled = await customerView().expect(200);
+    expect(settled.body.bill.settlement).toMatchObject({ status: 'PAID', outstanding: 0 });
+    expect(settled.body.payments.filter((p: any) => p.status === 'PAID').map((p: any) => p.method).sort()).toEqual(['CARD', 'CASH']);
+    expect(settled.body.payments.some((p: any) => p.status === 'PENDING_COLLECTION')).toBe(false);
 
     await asCustomer(request(app).post('/api/public/r/saffron-ember/bill/receipt-email'), winner)
       .send({ tableSessionId: sessionId, billId: bill.id, email: 'operations-fixture@example.test' }).expect(202);
@@ -1547,22 +1520,6 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
       await expect(select()).resolves.toEqual([]);
       await expect(withDatabaseTenant('rest_saffron_ember', select)).resolves.toEqual([{ status: 'CONSUMED' }]);
       await expect(withDatabaseTenant('rest_coastal_spice', select)).resolves.toEqual([]);
-      await ownerDb.query(`GRANT SELECT,INSERT,UPDATE ON ALL TABLES IN SCHEMA "${testSchema}" TO "${role}"`);
-      await ownerDb.query(`INSERT INTO payments(id, restaurant_id, bill_id, amount, method, status, receipt_number, razorpay_payment_id)
-        VALUES('rls_refund','rest_saffron_ember','bill_hist_01',5,'RAZORPAY','PAID','rls_refund','pay_restricted')`);
-      const reference='pay_restricted';
-      expect((await restricted.prepare('SELECT easydine_payment_tenant(?, false) AS tenant').get(reference))?.tenant).toBeNull();
-      const key=crypto.randomBytes(32).toString('hex');
-      vi.stubEnv('RAZORPAY_WEBHOOK_SECRET',key);
-      setDbForTest(restricted);
-      try {
-        const payload=JSON.stringify({id:'restricted-refund',event:'payment.refunded',payload:{
-          payment:{entity:{id:reference,amount_refunded:100}},
-        }});
-        await request(app).post('/api/public/webhooks/razorpay').type('json')
-          .set('X-Razorpay-Signature',crypto.createHmac('sha256',key).update(payload).digest('hex')).send(payload).expect(200);
-        expect((await ownerDb.query("SELECT refund_amount FROM payments WHERE id='rls_refund'")).rows[0]?.refund_amount).toBe(1);
-      } finally { setDbForTest(db); vi.unstubAllEnvs(); }
     } finally {
       await restricted.close();
       await ownerDb.query(`DROP OWNED BY "${role}"`);
@@ -1571,126 +1528,5 @@ describe('RestaurantOS End-to-End SaaS & Wait & Play Workflows', () => {
     }
   });
 
-
-  it('cashier verifies a pending checkout, rejects cash and reconciles one captured payment', async () => {
-    const auth={Authorization:'Bearer '+await loginAs('cashier@saffronember.com','Cashier@123')};
-    const owner={Authorization:'Bearer '+await loginAs('owner@saffronember.com','Owner@123')};
-    await request(app).post('/api/owner/tables').set(owner).send({tableNumber:'T92'}).expect(201);
-    const guest=await openAuthorizedTable('saffron-ember','T92');
-    const tableSessionId=guest.body.tableSession.id;
-    await asCustomer(request(app).post('/api/public/r/saffron-ember/orders'),guest)
-      .send({tableSessionId,idempotencyKey:'cashier-provider-test',items:[{menuItemId:'item_01',quantity:1}]}).expect(201);
-    const bill=(await request(app).post('/api/cashier/bills/generate').set(auth).send({tableSessionId}).expect(201)).body.bill;
-    const root='/api/cashier/bills/'+bill.id;
-    const amount=Math.round(bill.total_amount*100);
-    const order='order_cashier_test';
-    const pay=(method:string)=>request(app).post(root+'/pay').set(auth).send({method,confirmed:true,expectedOutstanding:bill.total_amount});
-    const check=()=>request(app).post(root+'/reconcile').set(auth);
-    const checkout=()=>request(app).post(root+'/checkout').set(auth).send({expectedOutstanding:bill.total_amount});
-    let status='created';
-    const provider=vi.fn(async (url:string)=>{
-      const captured=status==='captured';
-      if(status==='offline') throw new Error('test outage');
-      if(url.endsWith('/payments')) return Response.json({items:[{id:'pay_cashier_test',order_id:order,amount,amount_refunded:0,currency:'INR',status}]});
-      return Response.json({id:order,amount,currency:'INR',status:captured?'paid':'attempted',amount_due:captured?0:amount,amount_paid:captured?amount:0});
-    });
-    vi.stubEnv('PAYMENT_MODE','test');
-    vi.stubEnv('RAZORPAY_KEY_ID','rzp_test_fixture');
-    vi.stubEnv('RAZORPAY_KEY_SECRET','fixture-only');
-    vi.stubGlobal('fetch',provider);
-    try {
-      await checkout().expect(200);
-      await checkout().expect(200);
-      expect(provider).toHaveBeenCalledTimes(1);
-      const overview=await request(app).get('/api/cashier/overview').set(auth).expect(200);
-      expect(overview.body.bills.find((b:any)=>b.id===bill.id).settlement).toMatchObject({
-        status:'PENDING_ONLINE',outstanding:bill.total_amount,paid:0,canCollect:false,
-      });
-      for(const state of ['created','failed','authorized','offline']){
-        status=state;
-        const response=await check().expect(state==='offline'?502:200);
-        expect(response.body.settled).not.toBe(true);
-        await pay('CASH').expect(409);
-      }
-      status='captured';
-      const results=await Promise.all([check(),check()]);
-      expect(results.map(r=>r.status).sort()).toEqual([200,409]);
-      const paid=await request(app).get('/api/cashier/overview').set(auth).expect(200);
-      const updated=paid.body.bills.find((b:any)=>b.id===bill.id);
-      expect(updated.settlement).toMatchObject({status:'PAID',paid:bill.total_amount,outstanding:0,canCollect:false});
-      expect(updated.payments).toHaveLength(1);
-      await pay('CARD').expect(400);
-    } finally { vi.unstubAllGlobals();vi.unstubAllEnvs(); }
-  });
-
-  it('19. Concurrent online checkout and refund requests use a single mocked provider operation', async () => {
-    const owner = await loginAs('owner@saffronember.com', 'Owner@123');
-    const cashier = await loginAs('cashier@saffronember.com', 'Cashier@123');
-    await request(app).post('/api/owner/tables').set('Authorization', `Bearer ${owner}`)
-      .send({ tableNumber: 'T90' }).expect(201);
-    const entry = await openAuthorizedTable('saffron-ember', 'T90');
-    const tableSessionId = entry.body.tableSession.id;
-    const placed = await asCustomer(request(app).post('/api/public/r/saffron-ember/orders'), entry)
-      .send({ tableSessionId, idempotencyKey: 'task8-online-fixture', items: [{ menuItemId: 'item_01', quantity: 1 }] }).expect(201);
-    const requested = await asCustomer(request(app).post('/api/public/r/saffron-ember/bill/request'), entry)
-      .send({ tableSessionId }).expect(200);
-    const bill = requested.body.bill;
-    const amount = Math.round(bill.total_amount * 100);
-    const orderId = 'order_task8_fixture';
-    const paymentId = 'pay_task8_fixture';
-    const key = 'local-mocked-only';
-    vi.stubEnv('PAYMENT_MODE', 'test');
-    vi.stubEnv('RAZORPAY_KEY_ID', 'rzp_test_task8fixture');
-    vi.stubEnv('RAZORPAY_KEY_SECRET', key);
-    const provider = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url === 'https://api.razorpay.com/v1/orders') {
-        expect(JSON.parse(String(options?.body)).amount).toBe(amount);
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        return Response.json({ id: orderId, amount, status: 'created', currency: 'INR' });
-      }
-      if (url === 'https://api.razorpay.com/v1/payments/' + paymentId) {
-        return Response.json({ id: paymentId, order_id: orderId, amount, currency: 'INR', status: 'captured' });
-      }
-      if (url === 'https://api.razorpay.com/v1/payments/' + paymentId + '/refund') {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-        return Response.json({ id: 'rfnd_task8_fixture', payment_id: paymentId, amount, status: 'processed' });
-      }
-      throw new Error('Unexpected outbound request in mocked checkout');
-    });
-    vi.stubGlobal('fetch', provider);
-    try {
-      const payUrl = '/api/public/r/saffron-ember/bill/pay';
-      const floorReason = async (route:string) => {
-        const response=await request(app).get('/api/waiter/'+route).set('Authorization','Bearer '+owner).expect(200);
-        return response.body.tables.find((row:any)=>row.table_number==='T90').releaseReason;
-      };
-      const checkoutBody = { tableSessionId, billId: bill.id, method: 'RAZORPAY' };
-      const checkouts = await Promise.all([0, 1].map(() =>
-        asCustomer(request(app).post(payUrl), entry).send(checkoutBody)));
-      expect(checkouts.map((result) => result.status)).toEqual([200, 200]);
-      expect(checkouts.map((result) => result.body.razorpayOrderId)).toEqual([orderId, orderId]);
-      expect(await floorReason('overview')).toMatch(/kitchen.*online payment/);
-      expect(provider).toHaveBeenCalledTimes(1);
-
-      await request(app).post(`/api/cashier/bills/${bill.id}/pay`)
-        .set('Authorization', `Bearer ${cashier}`).send({ method: 'CASH',confirmed:true,expectedOutstanding:bill.total_amount }).expect(409);
-      const sig = crypto.createHmac('sha256', key).update(orderId + '|' + paymentId).digest('hex');
-      await asCustomer(request(app).post(payUrl), entry).send({
-        ...checkoutBody, razorpayOrderId: orderId, razorpayPaymentId: paymentId, razorpaySignature: sig,
-      }).expect(200);
-      const current = await tenantFixture.prepare('SELECT status FROM orders WHERE id = ?').get(placed.body.order.id);
-      expect(current?.status).toBe('PENDING');
-      expect(await floorReason('tables')).toBe('Finish and serve the active kitchen orders.');
-
-      const refunds = await Promise.all([0, 1].map(() => request(app)
-        .post(`/api/cashier/bills/${bill.id}/refund`).set('Authorization', `Bearer ${cashier}`)
-        .send({ amount: amount / 100, reason: 'Fixture duplicate check' })));
-      expect(refunds.map((result) => result.status).sort()).toEqual([200, 409]);
-      expect(provider.mock.calls.filter(([url]) => url.endsWith('/refund'))).toHaveLength(1);
-    } finally {
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    }
-  });
 
 });

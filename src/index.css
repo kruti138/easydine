@@ -156,6 +156,102 @@
   padding-bottom: max(6.5rem, calc(5.5rem + env(safe-area-inset-bottom)));
 }
 
+/* Keep the last menu item reachable above both floating bars. */
+.customer-shell:has(.ed-cart-bar) main {
+  padding-bottom: calc(10rem + env(safe-area-inset-bottom));
+}
+.ed-notices {
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+  max-height: 40dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+@media (width < 48rem) {
+  body:has(.customer-shell) .ed-notices {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom));
+  }
+  body:has(.ed-cart-bar) .ed-notices {
+    bottom: calc(9rem + env(safe-area-inset-bottom));
+  }
+}
+.ed-dialog-panel {
+  max-height: min(94dvh, calc(100dvh - env(safe-area-inset-top) - 1rem));
+  overflow-wrap: anywhere;
+}
+.ed-dialog-panel > :last-child {
+  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+}
+.ed-confirm { max-height: 90dvh; overflow-y: auto; overflow-wrap: anywhere; }
+.ed-confirm > div { flex-wrap: wrap; }
+:is(.customer-shell, .staff-shell, .marketing-shell) {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  overflow-wrap: anywhere;
+}
+:is(.customer-shell, .staff-shell, .marketing-shell) > header,
+.staff-shell > div > header {
+  padding-top: max(.5rem, env(safe-area-inset-top));
+}
+.customer-shell nav[aria-label="Mobile navigation"] {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.ed-cart-bar {
+  margin-inline: auto;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+.ed-dialog-panel :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+.ed-dialog-panel .ed-button { overflow-wrap: break-word; }
+@media (width < 40rem) {
+  .ed-dashboard-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: .5rem;
+  }
+  .ed-dashboard-header > :first-child { grid-column: 1 / 3; }
+  .ed-dashboard-header > :last-child { display: contents; }
+  .ed-dashboard-header .ed-export { grid-area: 1 / 3; justify-self: end; }
+  .ed-dashboard-header select { width: 100%; }
+}
+.staff-shell :is(main, fieldset, .grid > *, select, input, textarea) {
+  min-width: 0;
+}
+.staff-shell :is(input, select, textarea) { max-width: 100%; }
+.staff-shell main { padding-bottom: calc(2rem + env(safe-area-inset-bottom)); }
+@media (pointer: coarse), (width < 64rem) {
+  :is(.customer-shell, .staff-shell, .marketing-shell, .ed-dialog-panel, .ed-confirm) .ed-button {
+    min-height: 44px;
+  }
+  :is(.staff-shell, .ed-dialog-panel, .ed-notice) .ed-button:has(> svg:only-child) {
+    min-width: 44px;
+  }
+  :is(.staff-shell, .customer-shell, .marketing-shell, .ed-dialog-panel)
+    :is(select, textarea, input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file])) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}
+/* A short viewport must be able to scroll past the header and sheet title. */
+@media (height < 32rem) {
+  :is(.customer-shell, .staff-shell, .marketing-shell) header { position: static; }
+  .ed-dialog-panel { overflow-y: auto; }
+  .ed-dialog-panel > * { flex-shrink: 0; overflow: visible; }
+}
+/* Keep all dish actions in the same row group without a wide desktop table. */
+@media (width < 75rem) {
+  .ed-dishes, .ed-dishes tbody { display: block; }
+  .ed-dishes thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ed-dishes tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 1rem;
+    gap: .625rem;
+  }
+  .ed-dishes td { min-width: 0; padding: 0; }
+  .ed-dishes td:nth-child(-n+2) { grid-column: 1 / -1; }
+  .ed-dishes select { width: 100%; }
+  .ed-dishes td:last-child { display: flex; justify-content: flex-end; }
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

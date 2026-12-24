@@ -27,7 +27,6 @@ import {
   Sparkles,
   Star,
   Trash2,
-  Upload,
   UserCog,
   Users,
   UtensilsCrossed,
@@ -67,7 +66,6 @@ interface OwnerDashboardProps {
   onUserUpdated?: (updated: { name?: string; phone?: string; preferences?: UserPreferences }) => void;
   onLogout: () => void;
   onNavigateHome: () => void;
-  onOpenCustomerTable: (slug: string, tableNumber: string, qrToken?: string) => void;
   onOpenSetupWizard: () => void;
 }
 
@@ -78,7 +76,6 @@ export function OwnerDashboard({
   onUserUpdated,
   onLogout,
   onNavigateHome,
-  onOpenCustomerTable,
   onOpenSetupWizard,
 }: OwnerDashboardProps) {
   const [section, setSection] = useState<Section>('OVERVIEW');
@@ -322,7 +319,7 @@ export function OwnerDashboard({
   return (
     <div {...themeProps} className={`staff-shell min-h-screen bg-[#F7F8FA] text-[#202124] flex ${themeProps.className}`}>
       {/* Sidebar */}
-      <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden md:flex flex-col justify-between p-4">
+      <aside className="ed-surface w-64 shrink-0 border-r border-[#E5E7EB] bg-white hidden lg:flex flex-col justify-between p-4">
         <div className="space-y-6">
           <BrandLogo size="sm" subtitle={overview.restaurant.name} showTagline={false} />
 
@@ -385,7 +382,7 @@ export function OwnerDashboard({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <header className="ed-dashboard-header ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/ED_logo_mark.png"
@@ -393,7 +390,7 @@ export function OwnerDashboard({
               width={256}
               height={256}
               decoding="async"
-              className="md:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
+              className="lg:hidden w-8 h-8 object-contain shrink-0 bg-transparent"
             />
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-[#202124] ed-ink">{navItems.find((n) => n.id === section)?.label}</h1>
@@ -402,33 +399,44 @@ export function OwnerDashboard({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full min-w-0 lg:w-auto">
             <select
               aria-label="Mobile Section Switcher"
               value={section}
-              onChange={(e) => setSection(e.target.value as Section)}
-              className="md:hidden ed-surface bg-white border border-[#E5E7EB] rounded-lg px-2.5 py-2 text-xs text-[#202124] ed-ink"
+              onChange={({ target: { value } }) => {
+                if (value === 'home') return onNavigateHome();
+                if (value === 'setup') return onOpenSetupWizard();
+                if (value === 'preview') return setMenuPreview({});
+                setSection(value as Section);
+              }}
+              className="lg:hidden min-w-0 flex-1 ed-surface bg-white border border-[#E5E7EB] rounded-lg px-2.5 py-2 text-xs text-[#202124] ed-ink"
             >
               {navItems.map((n) => (
                 <option key={n.id} value={n.id}>
                   {n.label}
                 </option>
               ))}
+              <optgroup label="Restaurant tools">
+                <option value="setup">Restaurant Setup Wizard</option>
+                <option value="preview">Preview Customer Menu</option>
+                <option value="home">Home</option>
+              </optgroup>
             </select>
             <GlobalButton unstyled
+              aria-label="Export Orders CSV" title="Export Orders CSV"
               onClick={guard(downloadCsv)}
-              className="px-3.5 py-2 rounded-xl ed-surface bg-white border border-[#E5E7EB] hover:border-[#D1D5DB] text-xs font-semibold text-[#202124] ed-ink flex items-center gap-1.5"
+              className="ed-export px-3.5 py-2 rounded-xl ed-surface bg-white border border-[#E5E7EB] hover:border-[#D1D5DB] text-xs font-semibold text-[#202124] ed-ink flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" /> Export Orders CSV
+              <Download className="w-4 h-4" /> <span className="hidden sm:inline">Export Orders CSV</span>
             </GlobalButton>
             <GlobalButton unstyled
               onClick={() => setPersonalSettingsOpen(true)}
-              className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#4B5563]"
-              title="Personal Settings"
+              className="lg:hidden shrink-0 p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#4B5563]"
+              aria-label="Personal Settings" title="Personal Settings"
             >
               <UserCog className="w-4 h-4" />
             </GlobalButton>
-            <GlobalButton unstyled aria-label="Log out" onClick={onLogout} className="md:hidden p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#D92D20]">
+            <GlobalButton unstyled aria-label="Log out" onClick={onLogout} className="lg:hidden shrink-0 p-2 rounded-lg ed-surface bg-white border border-[#E5E7EB] text-[#D92D20]">
               <LogOut className="w-4 h-4" />
             </GlobalButton>
           </div>
@@ -436,11 +444,11 @@ export function OwnerDashboard({
 
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
 
-        <main className="p-6 space-y-6">
+        <main className="p-4 sm:p-6 space-y-6">
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
           {section === 'OVERVIEW' && (
             <>
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
                   <div className="text-xs text-[#686B78] ed-muted">Today / Monthly Revenue</div>
                   <div className="text-2xl font-bold font-mono text-[#202124] ed-ink mt-1">
@@ -557,7 +565,8 @@ export function OwnerDashboard({
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink">All Restaurant Orders ({detailedOrders.length})</h3>
                 <GlobalButton unstyled
-                  onClick={guard(downloadCsv)}
+                  aria-label="Export Orders CSV" title="Export Orders CSV"
+              onClick={guard(downloadCsv)}
                   className="px-3 py-1.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124] ed-ink flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" /> Export CSV
@@ -644,7 +653,7 @@ export function OwnerDashboard({
                 </GlobalButton>
               </form>
 
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {tablesData.tables.map((tbl: any) => (
                   <div key={tbl.id} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3">
                     <div className="flex items-center justify-between">
@@ -808,7 +817,7 @@ export function OwnerDashboard({
                 }))}
                 className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-3"
               >
-                <div className="grid sm:grid-cols-6 gap-3 items-end">
+                <div className="grid sm:grid-cols-2 xl:grid-cols-6 gap-3 items-end">
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Dish Name</label>
                     <input
@@ -886,7 +895,7 @@ export function OwnerDashboard({
                   </GlobalButton>
                 </div>
 
-                <div className="grid sm:grid-cols-4 gap-3 items-center">
+                <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 items-center">
                   <input
                     type="text"
                     value={newItemForm.description}
@@ -920,8 +929,8 @@ export function OwnerDashboard({
                   {menuData.categories.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
-              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl overflow-hidden">
-                <table className="w-full text-xs text-left">
+              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl overflow-x-auto">
+                <table className="ed-dishes w-full text-xs text-left">
                   <thead className="ed-surface-subtle bg-[#F9FAFB] text-[#686B78] ed-muted border-b border-[#E5E7EB]">
                     <tr>
                       <th className="py-3 px-4">Dish</th>
@@ -1017,7 +1026,7 @@ export function OwnerDashboard({
                               });
                             }}
                             className="text-[#686B78] ed-muted hover:text-[#202124]"
-                            title="Edit Item"
+                            aria-label={`Edit ${item.name}`} title="Edit Item"
                           >
                             <Edit2 className="w-4 h-4 inline" />
                           </GlobalButton>
@@ -1029,7 +1038,7 @@ export function OwnerDashboard({
                               reloadSection();
                             })}
                             className="text-[#8A8D98] ed-muted hover:text-[#D92D20]"
-                            title="Archive Item"
+                            aria-label={`Archive ${item.name}`} title="Archive Item"
                           >
                             <Trash2 className="w-4 h-4 inline" />
                           </GlobalButton>
@@ -1054,7 +1063,7 @@ export function OwnerDashboard({
                   notify('Ingredient added');
                   reloadSection();
                 }))}
-                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end"
               >
                 <div>
                   <label className="block text-[11px] text-[#686B78] ed-muted mb-1">Ingredient</label>
@@ -1098,7 +1107,7 @@ export function OwnerDashboard({
                 </GlobalButton>
               </form>
 
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
                 {invData.ingredients.map((ing: any) => {
                   const isLow = ing.stock_qty <= ing.min_threshold;
                   return (
@@ -1161,7 +1170,7 @@ export function OwnerDashboard({
 
           {section === 'PAYMENTS' && (
             <div className="space-y-6">
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {(paymentOverview?.paymentBreakdown || []).map((pb: any) => (
                   <div key={pb.method} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4">
                     <div className="text-xs text-[#686B78] ed-muted">{pb.method} Collections</div>
@@ -1218,7 +1227,7 @@ export function OwnerDashboard({
                   notify('Promo coupon published');
                   reloadSection();
                 }))}
-                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-5 gap-3 items-end"
+                className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 grid sm:grid-cols-2 xl:grid-cols-5 gap-3 items-end"
               >
                 <input
                   type="text"
@@ -1319,7 +1328,7 @@ export function OwnerDashboard({
               {/* Game Availability & Points Config */}
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
                 <h3 className="text-sm font-bold text-[#202124] ed-ink mb-3">Wait &amp; Play Games Configuration (10 Games)</h3>
-                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
                   {gamesData.games.map((g: any) => (
                     <div key={g.id} className="p-3.5 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] flex items-center justify-between gap-3">
                       <div>
@@ -1624,55 +1633,7 @@ export function OwnerDashboard({
                         </div>
                         <p className="text-xs text-[#686B78] ed-muted mt-1">{p.description}</p>
                         {!isCurrent && (
-                          <GlobalButton unstyled
-                            disabled
-                            title="Subscription checkout is inactive pending Task 5 review"
-                            onClick={guard(async () => {
-                              const checkout = await apiFetch<any>('/api/owner/subscription/change', {
-                                method: 'POST',
-                                body: JSON.stringify({ planId: p.id, billingCycle: 'MONTHLY' }),
-                              });
-                              if (!checkout.checkoutRequired) throw new Error('Unable to start subscription checkout');
-                              await new Promise<void>((resolve, reject) => {
-                                if (document.querySelector('script[data-easydine-razorpay]')) return resolve();
-                                const script = document.createElement('script');
-                                script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-                                script.dataset.easydineRazorpay = 'true';
-                                script.onload = () => resolve();
-                                script.onerror = () => reject(new Error('Unable to load Razorpay checkout'));
-                                document.head.appendChild(script);
-                              });
-                              const RazorpayConstructor = (window as any).Razorpay;
-                              if (!RazorpayConstructor) throw new Error('Razorpay checkout is unavailable');
-                              const rzp = new RazorpayConstructor({
-                                key: checkout.keyId,
-                                amount: checkout.amount,
-                                currency: checkout.currency,
-                                name: 'EasyDine Subscription',
-                                description: p.name,
-                                order_id: checkout.razorpayOrderId,
-                                handler: async (response: any) => {
-                                  await apiFetch('/api/owner/subscription/change', {
-                                    method: 'POST',
-                                    body: JSON.stringify({
-                                      planId: p.id,
-                                      billingCycle: 'MONTHLY',
-                                      razorpayOrderId: response.razorpay_order_id,
-                                      razorpayPaymentId: response.razorpay_payment_id,
-                                      razorpaySignature: response.razorpay_signature,
-                                    }),
-                                  });
-                                  notify(`Switched plan to ${p.name}`);
-                                  reloadSection();
-                                },
-                                theme: { color: '#f97316' },
-                              });
-                              rzp.open();
-                            })}
-                            className="mt-3 px-3.5 py-1.5 rounded-lg bg-[#E5E7EB] text-[#686B78] ed-muted text-xs font-semibold cursor-not-allowed"
-                          >
-                            Switch to {p.name}
-                          </GlobalButton>
+                          <p className="mt-3 text-xs ed-muted">Online plan changes are paused.</p>
                         )}
                       </div>
                     );

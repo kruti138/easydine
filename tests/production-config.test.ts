@@ -33,7 +33,7 @@ describe('production environment readiness', () => {
     expect(() => validateEnvironment()).not.toThrow();
   });
 
-  it('refuses Razorpay Test Mode in production', () => {
+  it('refuses online payment mode in production', () => {
     configureValidProduction();
     vi.stubEnv('PAYMENT_MODE', 'test');
     expect(() => validateEnvironment()).toThrow(/PAYMENT_MODE=disabled is required in production/);

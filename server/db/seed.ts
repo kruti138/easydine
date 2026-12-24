@@ -133,7 +133,7 @@ export async function seedDatabase(db: Database): Promise<void> {
       'Saffron & Ember Kitchen',
       'Pure Veg Wood-Fired Tandoor, Contemporary Indian & Craft Mocktails',
       '',
-      '/src/assets/images/hero_saffron_bistro_1796100277404.jpg',
+      '/src/assets/images/hero_saffron_bistro_1796100277404.webp',
       '42 Sindhu Bhavan Road, Bodakdev, Ahmedabad, Gujarat 380054',
       '+91 79 4008 9210',
       'hello@saffronember.com',
@@ -165,7 +165,7 @@ export async function seedDatabase(db: Database): Promise<void> {
       'Coastal Spice Bistro',
       'Pure Veg Malabar Coconut Curries & Artisanal Appams',
       '',
-      '/src/assets/images/dish_biryani_pot_1796100277940.jpg',
+      '/src/assets/images/dish_biryani_pot_1796100277940.webp',
       '18 Marine Drive, Bandra West, Mumbai 400050',
       '+91 22 2640 8821',
       'hello@coastalspice.in',
@@ -195,8 +195,8 @@ export async function seedDatabase(db: Database): Promise<void> {
       INSERT INTO restaurant_settings (id, restaurant_id, enabled_languages_json, payment_methods_json, notification_prefs_json, auto_accept_orders, whatsapp_enabled, push_enabled)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    await insertSettings.run(id('set'), rest1Id, '["en","gu","hi"]', '["CASH","UPI","CARD","RAZORPAY"]', '{"inApp":true,"whatsapp":true,"browserPush":true}', 0, 1, 1);
-    await insertSettings.run(id('set'), rest2Id, '["en","hi"]', '["CASH","UPI","RAZORPAY"]', '{"inApp":true,"whatsapp":false,"browserPush":true}', 0, 0, 1);
+    await insertSettings.run(id('set'), rest1Id, '["en","gu","hi"]', '["CASH","UPI","CARD"]', '{"inApp":true,"whatsapp":true,"browserPush":true}', 0, 1, 1);
+    await insertSettings.run(id('set'), rest2Id, '["en","hi"]', '["CASH","UPI"]', '{"inApp":true,"whatsapp":false,"browserPush":true}', 0, 0, 1);
 
     const insertSub = db.prepare(`
       INSERT INTO subscriptions (id, restaurant_id, plan_id, billing_cycle, status, amount, expires_at)
@@ -350,7 +350,7 @@ export async function seedDatabase(db: Database): Promise<void> {
         desc: 'Charcoal-grilled cottage cheese marinated in hung curd, Kashmiri chili, and carom seeds with mint chutney.',
         price: 340,
         disc: 10,
-        img: '/src/assets/images/dish_paneer_tikka_1796100277273.jpg',
+        img: '/src/assets/images/dish_paneer_tikka_1796100277273.webp',
         icon: 'flame',
         veg: 1,
         prep: 15,
@@ -450,7 +450,7 @@ export async function seedDatabase(db: Database): Promise<void> {
         desc: 'Tandoor-charred malai paneer simmered in slow-roasted tomato makhani gravy finished with kasuri methi and cream.',
         price: 460,
         disc: 0,
-        img: '/src/assets/images/dish_paneer_tikka_1796100277273.jpg',
+        img: '/src/assets/images/dish_paneer_tikka_1796100277273.webp',
         icon: 'utensils',
         veg: 1,
         prep: 20,
@@ -490,7 +490,7 @@ export async function seedDatabase(db: Database): Promise<void> {
         desc: 'Aged basmati layered with seasonal vegetables, paneer, mint, and saffron steam-sealed in an earthen handi.',
         price: 440,
         disc: 10,
-        img: '/src/assets/images/dish_biryani_pot_1796100277940.jpg',
+        img: '/src/assets/images/dish_biryani_pot_1796100277940.webp',
         icon: 'utensils',
         veg: 1,
         prep: 22,
@@ -650,7 +650,7 @@ export async function seedDatabase(db: Database): Promise<void> {
         desc: 'Khoya dumplings soaked in warm cardamom-rose syrup topped with roasted pistachios.',
         price: 190,
         disc: 0,
-        img: '/src/assets/images/dish_gulab_jamun_1796100278277.jpg',
+        img: '/src/assets/images/dish_gulab_jamun_1796100278277.webp',
         icon: 'cake',
         veg: 1,
         prep: 7,
@@ -710,7 +710,7 @@ export async function seedDatabase(db: Database): Promise<void> {
         desc: 'Chilled churned yogurt blended with Ratnagiri Alphonso mango pulp, saffron, and pistachio crumble.',
         price: 180,
         disc: 0,
-        img: '/src/assets/images/dish_mango_lassi_1796100279516.jpg',
+        img: '/src/assets/images/dish_mango_lassi_1796100279516.webp',
         icon: 'cup',
         veg: 1,
         prep: 5,
@@ -996,11 +996,11 @@ export async function seedDatabase(db: Database): Promise<void> {
     }
 
     const guessDishQuestions: Array<[string, string, string, string[], number, string, string, string]> = [
-      ['Indian', 'EASY', 'Identify this smoky tandoor-charred cottage cheese appetizer served with mint chutney.', ['Paneer Tikka', 'Malai Kofta', 'Aloo Gobi', 'Dal Tadka'], 0, 'Marinated paneer cubes skewered with peppers and charred in a clay tandoor.', '/src/assets/images/dish_paneer_tikka_1796100277273.jpg', 'Marinated cottage cheese skewers'],
-      ['Indian', 'EASY', 'Name this creamy makhani cottage cheese curry garnished with kasuri methi.', ['Palak Paneer', 'Old Delhi Paneer Makhani', 'Chole Bhature', 'Sambar'], 1, 'Tandoor-charred malai paneer simmered in velvety tomato-butter makhani sauce.', '/src/assets/images/dish_paneer_tikka_1796100277273.jpg', 'Rich tomato makhani gravy & paneer'],
-      ['Indian', 'MEDIUM', 'Identify this saffron-crowned clay handi rice delicacy served with cucumber raita.', ['Khichdi', 'Hyderabadi Dum Biryani', 'Pulihora', 'Curd Rice'], 1, 'Layered basmati rice slow-steamed with caramelized onions, mint, and saffron.', '/src/assets/images/dish_biryani_pot_1796100277940.jpg', 'Earthen pot + saffron rice + fried onions'],
-      ['Desserts', 'EASY', 'Which warm syrupy Indian dessert is garnished here with pistachios and saffron?', ['Rasgulla', 'Jalebi', 'Gulab Jamun', 'Kheer'], 2, 'Golden fried khoya dumplings steeped in rose-cardamom sugar syrup.', '/src/assets/images/dish_gulab_jamun_1796100278277.jpg', 'Deep-fried khoya spheres in syrup'],
-      ['Drinks', 'EASY', 'Name this chilled golden yogurt beverage topped with diced fruit and pistachios.', ['Alphonso Mango Lassi', 'Masala Chaas', 'Thandai', 'Badam Milk'], 0, 'Thick churned curd blended with ripe Alphonso mango and saffron strands.', '/src/assets/images/dish_mango_lassi_1796100279516.jpg', 'Chilled mango + yogurt drink'],
+      ['Indian', 'EASY', 'Identify this smoky tandoor-charred cottage cheese appetizer served with mint chutney.', ['Paneer Tikka', 'Malai Kofta', 'Aloo Gobi', 'Dal Tadka'], 0, 'Marinated paneer cubes skewered with peppers and charred in a clay tandoor.', '/src/assets/images/dish_paneer_tikka_1796100277273.webp', 'Marinated cottage cheese skewers'],
+      ['Indian', 'EASY', 'Name this creamy makhani cottage cheese curry garnished with kasuri methi.', ['Palak Paneer', 'Old Delhi Paneer Makhani', 'Chole Bhature', 'Sambar'], 1, 'Tandoor-charred malai paneer simmered in velvety tomato-butter makhani sauce.', '/src/assets/images/dish_paneer_tikka_1796100277273.webp', 'Rich tomato makhani gravy & paneer'],
+      ['Indian', 'MEDIUM', 'Identify this saffron-crowned clay handi rice delicacy served with cucumber raita.', ['Khichdi', 'Hyderabadi Dum Biryani', 'Pulihora', 'Curd Rice'], 1, 'Layered basmati rice slow-steamed with caramelized onions, mint, and saffron.', '/src/assets/images/dish_biryani_pot_1796100277940.webp', 'Earthen pot + saffron rice + fried onions'],
+      ['Desserts', 'EASY', 'Which warm syrupy Indian dessert is garnished here with pistachios and saffron?', ['Rasgulla', 'Jalebi', 'Gulab Jamun', 'Kheer'], 2, 'Golden fried khoya dumplings steeped in rose-cardamom sugar syrup.', '/src/assets/images/dish_gulab_jamun_1796100278277.webp', 'Deep-fried khoya spheres in syrup'],
+      ['Drinks', 'EASY', 'Name this chilled golden yogurt beverage topped with diced fruit and pistachios.', ['Alphonso Mango Lassi', 'Masala Chaas', 'Thandai', 'Badam Milk'], 0, 'Thick churned curd blended with ripe Alphonso mango and saffron strands.', '/src/assets/images/dish_mango_lassi_1796100279516.webp', 'Chilled mango + yogurt drink'],
       ['International', 'MEDIUM', 'This Italian layered pasta baked with ragu, bechamel, and mozzarella is called:', ['Ravioli', 'Lasagna', 'Risotto', 'Gnocchi'], 1, 'Wide pasta sheets layered with slow-cooked sauce and melted cheese.', '', 'Wide flat pasta sheets baked in layers'],
     ];
     for (const [cat, diff, prompt, opts, idx, exp, imgUrl, hint] of guessDishQuestions) {

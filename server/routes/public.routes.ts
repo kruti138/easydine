@@ -1,7 +1,6 @@
-import { notifyBillChange } from '../services/bill-events.ts';
-import { billState, paise } from '../services/bill-state.ts';
+import { billState } from '../services/bill-state.ts';
 import { reserveOrderStock } from '../services/order-inventory.ts';
-import { updatePaidFloor, getOrCreateSessionBill } from '../services/session-billing.ts';
+import { getOrCreateSessionBill } from '../services/session-billing.ts';
 import { lockTableSession } from '../services/table-operations.ts';
 import { isRestaurantTakingOrders, OrderUnavailableError } from '../lib/operations.ts';
 import { enqueueSecurityEmail } from '../services/email.ts';
@@ -29,15 +28,8 @@ import {
   setDatabasePublicLookup,
   setDatabaseTableId,
   setDatabaseTenantId,
-  setDatabaseUserId,
-  setDatabaseWebhookAccess,
   withDatabaseTenant,
 } from '../db/tenant-context.ts';
-import {
-  createRazorpayOrder,
-  fetchRazorpayPayment,
-  verifyRazorpayCheckoutSignature,
-} from '../services/razorpay.ts';
 
 const router = Router();
 
@@ -496,7 +488,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
       acceptingOrders: restaurant.onboarding_completed === 1 && isRestaurantTakingOrders(
         restaurant.operational_status, restaurant.operational_timezone, restaurant.operational_hours,
       ),
-      paymentMethods: settings ? JSON.parse(settings.payment_methods_json) : ['CASH', 'UPI', 'CARD', 'RAZORPAY'],
+      paymentMethods: settings ? JSON.parse(settings.payment_methods_json).filter((m: string) => ['CASH','UPI','CARD'].includes(m)) : ['CASH','UPI','CARD'],
     },
     table: {
       id: table.id,
@@ -1017,7 +1009,11 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
         ORDER BY sr.created_at DESC
       ) request_row), '[]'::json) AS service_requests,
       (SELECT to_jsonb(customer_bill) FROM customer_bill) AS bill,
-      COALESCE((SELECT json_agg(p ORDER BY p.created_at DESC) FROM payments p
+      COALESCE((SELECT json_agg(p ORDER BY p.created_at DESC) FROM (
+          SELECT id, bill_id, customer_session_id, amount, method, status, receipt_number,
+                 created_at, refund_amount, reconciliation_status
+          FROM payments
+        ) p
         WHERE p.bill_id = (SELECT id FROM customer_bill)
           AND (p.customer_session_id = ? OR p.customer_session_id IS NULL)), '[]'::json) AS payments
   `).get(rest.id, req.params.tableSessionId, customerSession.id,
@@ -1031,7 +1027,7 @@ router.get('/r/:slug/session/:tableSessionId', async (req, res) => {
   res.json({
     orders,
     serviceRequests,
-    bill: bill ? {...bill,settlement:billState(bill,payments),razorpayEnabled:process.env.PAYMENT_MODE==='test'} : null,
+    bill: bill ? {...bill,settlement:billState(bill,payments)} : null,
     payments,
   });
 });
@@ -1267,26 +1263,22 @@ router.post('/r/:slug/bill/request', async (req, res) => {
     title: 'Bill requested',
     message: 'A guest requested a bill for an active table.',
   });
-  res.json({ bill: {...bill,razorpayEnabled:process.env.PAYMENT_MODE==='test'} });
+  res.json({ bill });
 });
 
-// Razorpay order creation + server-verified payment settlement (supports live Razorpay keys or explicit sandbox test verification)
 router.post('/r/:slug/bill/pay', async (req, res) => {
   const parsed = z.object({
     tableSessionId: z.string().min(1).max(100),
     billId: z.string().min(1).max(100),
-    method: z.enum(['CASH', 'UPI', 'CARD', 'RAZORPAY']),
+    method: z.literal('CASH'),
+    expectedTotal: z.number().finite().positive(),
     tipAmount: z.number().finite().min(0).max(100000).optional(),
-    razorpayOrderId: z.string().max(200).optional(),
-    razorpayPaymentId: z.string().max(200).optional(),
-    razorpaySignature: z.string().max(512).optional(),
-  }).safeParse(req.body);
+  }).strict().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid payment request' });
     return;
   }
   const { tableSessionId, billId, method, tipAmount } = parsed.data;
-  const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = parsed.data;
 
   const db = getDb();
   const rest = getPublicRestaurant(res) as
@@ -1316,16 +1308,8 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
     | { id: string; status: string; subtotal: number; gst_amount: number; service_charge: number; discount_amount: number; total_amount: number; customer_has_items: boolean; sole_customer_owner: boolean }
     | undefined;
 
-  if (!bill) {
+  if (!bill || !bill.customer_has_items || !bill.sole_customer_owner) {
     res.status(404).json({ error: 'Bill not found' });
-    return;
-  }
-  if (!bill.customer_has_items) {
-    res.status(404).json({ error: 'Bill not found' });
-    return;
-  }
-  if (!bill.sole_customer_owner) {
-    res.status(409).json({ error: 'A shared-table bill includes other guests. Please request settlement from restaurant staff.' });
     return;
   }
   if (bill.status === 'PAID') {
@@ -1337,170 +1321,25 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
     res.status(409).json({error:'Please settle the remaining balance with the cashier.'});
     return;
   }
+  if (parsed.data.expectedTotal !== Number(bill.total_amount)) {
+    res.status(409).json({ error: 'The bill changed. Refresh to review the new total.' });
+    return;
+  }
   const tip = tipAmount ?? 0;
   const maxTip = Math.round(Number(bill.total_amount) * 0.5 * 100) / 100;
   if (tip > maxTip) {
     res.status(400).json({ error: 'Tip exceeds the permitted limit' });
     return;
   }
-  let finalTotal = 0;
-  finalTotal = Math.round((bill.subtotal - bill.discount_amount + bill.gst_amount + bill.service_charge + tip) * 100) / 100;
-
-  if (method === 'RAZORPAY') {
-    const hasCheckoutFields = Boolean(razorpayOrderId || razorpayPaymentId || razorpaySignature);
-    if (!razorpayOrderId && !razorpayPaymentId && !razorpaySignature) {
-      if (process.env.PAYMENT_MODE !== 'test') {
-        res.status(503).json({ error: 'Razorpay Test Mode is not enabled' });
-        return;
-      }
-      let checkout: { orderId: string; amount: number; paymentId: string } | null;
-      try {
-        checkout = await withTransaction(async (tx) => {
-          const locked = await tx.prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ? AND table_session_id = ? FOR UPDATE')
-            .get(bill.id, rest.id, session.id);
-          if (!locked || locked.status !== 'UNPAID') return null;
-          const existing = await tx.prepare(`
-            SELECT id, amount, razorpay_order_id FROM payments
-            WHERE bill_id = ? AND restaurant_id = ? AND status = 'PENDING_ONLINE'
-          `).get(locked.id, rest.id);
-          if (existing?.razorpay_order_id) {
-            return { orderId: existing.razorpay_order_id, amount: Math.round(Number(existing.amount) * 100), paymentId: existing.id };
-          }
-          const competing = await tx.prepare(`
-            SELECT id FROM payments WHERE bill_id = ? AND restaurant_id = ?
-              AND status IN ('PAID','PENDING_COLLECTION','PENDING_ONLINE')
-          `).get(locked.id, rest.id);
-          if (competing) return null;
-          const amount = Math.round((locked.subtotal - locked.discount_amount + locked.gst_amount + locked.service_charge + tip) * 100);
-          const provider = await createRazorpayOrder({
-            amountPaise: amount,
-            receipt: `${billId}:${Date.now()}`.slice(0, 40),
-            notes: { billId, restaurantId: rest.id, tableSessionId },
-          });
-          if (Number(provider.amount) !== amount || provider.currency !== 'INR') {
-            throw new Error('Razorpay checkout amount mismatch');
-          }
-          const paymentId = 'pay_' + crypto.randomBytes(12).toString('hex');
-          await tx.prepare(`
-            INSERT INTO payments (id, restaurant_id, bill_id, customer_session_id, amount, method, status,
-              razorpay_order_id, receipt_number, verification_source, reconciliation_status)
-            VALUES (?, ?, ?, ?, ?, 'RAZORPAY', 'PENDING_ONLINE', ?, ?, 'RAZORPAY_CHECKOUT', 'PENDING')
-          `).run(paymentId, rest.id, locked.id, customerSession.id, amount / 100, provider.id,
-            'RCPT-' + crypto.randomInt(10000, 99999));
-          await tx.prepare('UPDATE bills SET tip_amount = ?, total_amount = ? WHERE id = ? AND restaurant_id = ?')
-            .run(tip, amount / 100, locked.id, rest.id);
-          return { orderId: provider.id, amount, paymentId };
-        });
-      } catch {
-        res.status(502).json({ error: 'Unable to initialize Razorpay checkout' });
-        return;
-      }
-      if (!checkout) {
-        res.status(409).json({ error: 'This bill already has a collection or settlement in progress' });
-        return;
-      }
-      const io=getIO();
-      io?.to(['cashier','owner','waiter'].map(role=>'restaurant:'+rest.id+':'+role)).emit('bill:updated',{id:bill.id});
-      io?.to('customer:'+customerSession.id).emit('bill:updated');
-      res.json({
-        checkoutRequired: true, keyId: process.env.RAZORPAY_KEY_ID,
-        razorpayOrderId: checkout.orderId, amount: checkout.amount, currency: 'INR', paymentId: checkout.paymentId,
-      });
-      return;
-    }
-
-    if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
-      res.status(400).json({ error: 'Complete Razorpay checkout fields are required' });
-      return;
-    }
-    if (!verifyRazorpayCheckoutSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
-      res.status(400).json({ error: 'Razorpay payment signature verification failed' });
-      return;
-    }
-
-    let providerPayment;
-    try {
-      providerPayment = await fetchRazorpayPayment(razorpayPaymentId);
-    } catch {
-      res.status(502).json({ error: 'Unable to verify payment with Razorpay' });
-      return;
-    }
-    if (
-      providerPayment.id !== razorpayPaymentId || providerPayment.order_id !== razorpayOrderId ||
-      providerPayment.status !== 'captured' ||
-      providerPayment.amount !== Math.round(finalTotal * 100) ||
-      providerPayment.currency !== 'INR'
-    ) {
-      res.status(400).json({ error: 'Razorpay payment does not match this bill' });
-      return;
-    }
-
-    const result = await withTransaction(async (txDb) => {
-      await lockTableSession(txDb, rest.id, session.table_id);
-      const payable = await txDb.prepare("SELECT id FROM bills WHERE id=? AND restaurant_id=? AND status='UNPAID' AND ROUND(total_amount*100)=? FOR UPDATE").get(bill.id,rest.id,paise(finalTotal));
-      if (!payable) return null;
-      const pending = await txDb.prepare(
-        "SELECT id FROM payments WHERE bill_id = ? AND razorpay_order_id = ? AND status = 'PENDING_ONLINE' AND ROUND(amount*100)=? FOR UPDATE"
-      ).get(bill.id, razorpayOrderId,paise(finalTotal)) as { id: string } | undefined;
-      if (!pending) return null;
-      await txDb.prepare(
-        `UPDATE payments SET status = 'PAID', razorpay_payment_id = ?, razorpay_signature = ?,
-          verification_source = 'RAZORPAY_SIGNATURE', reconciliation_status = 'MATCHED', amount = ?, verified_at = CURRENT_TIMESTAMP
-         WHERE id = ?`
-      ).run(razorpayPaymentId, razorpaySignature, finalTotal, pending.id);
-      await txDb.prepare(
-        "UPDATE bills SET status = 'PAID', paid_at = CURRENT_TIMESTAMP::text, tip_amount = ?, total_amount = ? WHERE id = ?"
-      ).run(tip, finalTotal, bill.id);
-      await txDb.prepare(
-        "UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = ? AND status = 'SERVED'"
-      ).run(tableSessionId);
-      await updatePaidFloor(txDb, rest.id, session.table_id, tableSessionId);
-      await txDb.prepare(`
-        UPDATE service_requests SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text
-        WHERE restaurant_id = ? AND table_session_id = ? AND type = 'REQUEST_BILL'
-          AND status IN ('PENDING','ACCEPTED','IN_PROGRESS')
-      `).run(rest.id, tableSessionId);
-      await deductInventoryForSession(txDb, rest.id, tableSessionId);
-      return {
-        bill: await txDb.prepare('SELECT * FROM bills WHERE id = ?').get(bill.id),
-        payment: await txDb.prepare('SELECT id,amount,method,status,receipt_number,created_at FROM payments WHERE id = ?').get(pending.id),
-      };
-    });
-    if (!result) {
-      res.status(409).json({ error: 'Razorpay payment is already verified or does not match this bill' });
-      return;
-    }
-
-    const io = getIO();
-    if (io) {
-      io.to(`restaurant:${rest.id}:waiter`).emit('table:changed', { tableId:session.table_id });
-      io.to(`restaurant:${rest.id}:cashier`).emit('bill:paid', result);
-      io.to(`restaurant:${rest.id}:owner`).emit('bill:paid', result);
-      io.to(`customer:${customerSession.id}`).emit('bill:paid');
-    }
-    await dispatchNotification({
-      restaurantId: rest.id,
-      targetRole: 'CASHIER',
-      type: 'PAYMENT_RECEIVED',
-      dedupKey: String((result.payment as any).id),
-      title: 'Razorpay Test Payment Confirmed',
-      message: `₹${finalTotal} via RAZORPAY for Bill ${(result.bill as any).bill_number}`,
-    });
-    res.json(result);
-    return;
-  }
-
-  if (razorpayOrderId || razorpayPaymentId || razorpaySignature) {
-    res.status(400).json({ error: 'Invalid payment request' });
-    return;
-  }
-
   const result = await withTransaction(async (txDb) => {
+    await lockTableSession(txDb, rest.id, session.table_id);
+    if (!await customerOwnsSoleTableSessionOrders(txDb, rest.id, session.id, customerSession.id)) return null;
     const lockedBill = await txDb
       .prepare('SELECT * FROM bills WHERE id = ? AND restaurant_id = ? AND table_session_id = ? FOR UPDATE')
       .get(bill.id, rest.id, session.id) as
       | {
           id: string;
+          total_amount: number;
           status: string;
           subtotal: number;
           gst_amount: number;
@@ -1508,24 +1347,24 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
           discount_amount: number;
         }
       | undefined;
-    if (!lockedBill || lockedBill.status !== 'UNPAID') return null;
+    if (!lockedBill || lockedBill.status !== 'UNPAID' || Number(lockedBill.total_amount) !== Number(bill.total_amount)) return null;
     const pendingPayment = await txDb.prepare(`
       SELECT id FROM payments WHERE bill_id = ? AND restaurant_id = ?
         AND status IN ('PAID','PENDING_COLLECTION','PENDING_ONLINE','AUTHORIZED','CREATED','PENDING') LIMIT 1
     `).get(lockedBill.id, rest.id);
     if (pendingPayment) return null;
 
-    finalTotal = Math.round((lockedBill.subtotal - lockedBill.discount_amount + lockedBill.gst_amount + lockedBill.service_charge + tip) * 100) / 100;
+    const finalTotal = Math.round((lockedBill.subtotal - lockedBill.discount_amount + lockedBill.gst_amount + lockedBill.service_charge + tip) * 100) / 100;
     const payStatus = 'PENDING_COLLECTION';
-    const receiptNum = `RCPT-${crypto.randomInt(10000, 99999)}`;
+    const receiptNum = `RCPT-${crypto.randomBytes(8).toString('hex')}`;
     const paymentId = `pay_${crypto.randomBytes(12).toString('hex')}`;
 
     await txDb
       .prepare(
         `INSERT INTO payments
           (id, restaurant_id, bill_id, customer_session_id, amount, method, status,
-           razorpay_order_id, razorpay_payment_id, razorpay_signature, receipt_number)
-         VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '', ?)`
+           receipt_number)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         paymentId,
@@ -1547,7 +1386,7 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
   });
 
   if (!result) {
-    res.status(409).json({ error: 'Bill is already paid or has a pending cash payment' });
+    res.status(409).json({ error: 'The bill changed. Refresh before requesting collection again.' });
     return;
   }
 
@@ -1563,8 +1402,8 @@ router.post('/r/:slug/bill/pay', async (req, res) => {
     type: 'BILL_REQUESTED',
     dedupKey: String((result.payment as any).id),
     title: 'Payment Collection Requested',
-    message: `₹${finalTotal} via ${method} for Bill ${(result.bill as any).bill_number}`,
-  });
+    message: `₹${result.payment?.amount} via ${method} for Bill ${(result.bill as any).bill_number}`,
+  }).catch(() => console.error('Collection notification unavailable'));
 
   res.json(result);
 });
@@ -1706,164 +1545,6 @@ router.post('/r/:slug/reviews', async (req, res) => {
 
   const created = await db.prepare('SELECT * FROM reviews WHERE id = ?').get(revId);
   res.status(201).json({ review: created });
-});
-
-// Razorpay webhook endpoint (verifies X-Razorpay-Signature HMAC SHA-256)
-router.post('/webhooks/razorpay', async (req, res) => {
-  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  const sig = req.headers['x-razorpay-signature'] as string | undefined;
-  if (!secret) {
-    res.status(503).json({ error: 'Payment webhook is not configured' });
-    return;
-  }
-  if (!Buffer.isBuffer(req.body) || !sig || !/^[a-f0-9]{64}$/i.test(sig)) {
-    await recordSecurityEvent({
-      eventType: 'PAYMENT_WEBHOOK_INVALID',
-      outcome: 'DENIED',
-      requestId: String(res.locals.requestId || ''),
-      ipAddress: req.ip,
-    });
-    res.status(400).json({ error: 'Invalid webhook signature' });
-    return;
-  }
-  const expected = crypto.createHmac('sha256', secret).update(req.body).digest();
-  const supplied = Buffer.from(sig, 'hex');
-  if (supplied.length !== expected.length || !crypto.timingSafeEqual(expected, supplied)) {
-    await recordSecurityEvent({
-      eventType: 'PAYMENT_WEBHOOK_INVALID',
-      outcome: 'DENIED',
-      requestId: String(res.locals.requestId || ''),
-      ipAddress: req.ip,
-    });
-    res.status(400).json({ error: 'Invalid webhook signature' });
-    return;
-  }
-  let event: { id?: string; event?: string };
-  try {
-    event = JSON.parse(req.body.toString('utf8'));
-  } catch {
-    res.status(400).json({ error: 'Invalid webhook payload' });
-    return;
-  }
-  if (typeof event.id !== 'string' || event.id.length < 1 || event.id.length > 255 ||
-      typeof event.event !== 'string' || event.event.length > 255) {
-    res.status(400).json({ error: 'Invalid webhook payload' });
-    return;
-  }
-  // Only an authenticated provider event can resolve its restaurant. Never trust a payload tenant.
-  setDatabaseWebhookAccess(true);
-  try {
-    const processed = await withTransaction(async txDb => {
-      const inserted = await txDb.prepare(`
-    INSERT INTO payment_webhook_events (event_id, event_type, payload_sha256)
-    VALUES (?, ?, ?)
-    ON CONFLICT(event_id) DO NOTHING
-  `).run(event.id, event.event, crypto.createHash('sha256').update(req.body).digest('hex'));
-
-      if (!inserted.changes) return { duplicate:true };
-      const payload = JSON.parse(req.body.toString('utf8')) as {
-        payload?: {
-          payment?: { entity?: Record<string, any> };
-          refund?: { entity?: Record<string, any> };
-        };
-      };
-      const entity = payload.payload?.payment?.entity;
-      const capture = event.event === 'payment.captured';
-      const reference = capture ? entity?.order_id : payload.payload?.refund?.entity?.payment_id || entity?.id;
-      if (!reference || typeof reference !== 'string') return { duplicate:false };
-      const scope = await txDb.prepare('SELECT easydine_payment_tenant(?, ?) AS tenant').get(reference, capture);
-      if (!scope?.tenant) return { duplicate:false };
-      return withDatabaseTenant(scope.tenant, async () => {
-        // Tenant-scoped service principal, without system access.
-        setDatabaseUserId('service:razorpay');
-        if (event.event === 'payment.captured') {
-          const payment = payload.payload?.payment?.entity;
-          if (payment?.id && payment?.order_id && payment?.status === 'captured') {
-            const settled = await (async () => {
-              const target = await txDb.prepare(`
-                SELECT b.id AS bill_id, b.restaurant_id, b.table_id FROM payments p JOIN bills b
-                ON b.id=p.bill_id AND b.restaurant_id=p.restaurant_id
-                WHERE p.razorpay_order_id=? AND p.status='PENDING_ONLINE' AND p.restaurant_id=?
-              `).get(payment.order_id, scope.tenant);
-              if (!target) return;
-              await lockTableSession(txDb, target.restaurant_id, target.table_id);
-              const pending = await txDb.prepare(
-                "SELECT * FROM payments WHERE razorpay_order_id = ? AND restaurant_id = ? AND status = 'PENDING_ONLINE' FOR UPDATE"
-              ).get(payment.order_id, scope.tenant) as Record<string, any> | undefined;
-              if (!pending) return;
-              const bill = await txDb.prepare(
-                'SELECT * FROM bills WHERE id = ? AND restaurant_id = ?'
-              ).get(pending.bill_id, pending.restaurant_id) as Record<string, any> | undefined;
-              if (!bill || bill.status !== 'UNPAID' || payment.currency !== 'INR' ||
-                  Number(payment.amount) !== Math.round(Number(pending.amount) * 100) ||
-                  Number(payment.amount) !== Math.round(Number(bill.total_amount) * 100)) {
-                throw new Error('Payment requires reconciliation');
-              }
-              await txDb.prepare(
-                `UPDATE payments SET status = 'PAID', razorpay_payment_id = ?, amount = ?,
-                 reconciliation_status = 'MATCHED', verification_source = 'RAZORPAY_WEBHOOK', verified_at = CURRENT_TIMESTAMP
-                 WHERE id = ?`
-              ).run(payment.id, Number(payment.amount) / 100, pending.id);
-              await txDb.prepare(
-                "UPDATE bills SET status = 'PAID', paid_at = CURRENT_TIMESTAMP::text WHERE id = ?"
-              ).run(pending.bill_id);
-              await txDb.prepare(
-                "UPDATE orders SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP::text WHERE table_session_id = (SELECT table_session_id FROM bills WHERE id = ?) AND status = 'SERVED'"
-              ).run(pending.bill_id);
-              await updatePaidFloor(txDb, pending.restaurant_id, bill.table_id, bill.table_session_id);
-              await txDb.prepare(`
-                UPDATE service_requests SET status='COMPLETED', completed_at=CURRENT_TIMESTAMP::text
-                WHERE restaurant_id=? AND table_session_id=? AND type='REQUEST_BILL'
-                  AND status IN ('PENDING','ACCEPTED','IN_PROGRESS')
-              `).run(pending.restaurant_id, bill.table_session_id);
-              await deductInventoryForSession(txDb, pending.restaurant_id, bill.table_session_id);
-              return target;
-            })();
-            return { duplicate:false, settled };
-          }
-        }
-        if (event.event === 'refund.processed' || event.event === 'payment.refunded') {
-          const refund = payload.payload?.refund?.entity;
-          const paymentEntity = payload.payload?.payment?.entity;
-          const paymentId = refund?.payment_id || paymentEntity?.id;
-          const cumulativePaise = Number(paymentEntity?.amount_refunded);
-          if (paymentId && Number.isSafeInteger(cumulativePaise) && cumulativePaise > 0) {
-            const refunded = await txDb.prepare(`
-              UPDATE payments SET status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUND_PROCESSED'
-                  ELSE 'PARTIALLY_REFUND_PROCESSED' END,
-                reconciliation_status = CASE WHEN ROUND(amount * 100) = ? THEN 'REFUNDED'
-                  ELSE 'PARTIALLY_REFUNDED' END,
-                refund_amount = ?, razorpay_refund_id = COALESCE(?, razorpay_refund_id), refunded_at = CURRENT_TIMESTAMP::text
-              WHERE razorpay_payment_id = ? AND restaurant_id = ? AND method = 'RAZORPAY' AND ROUND(amount * 100) >= ?
-                AND ROUND(refund_amount * 100) < ? RETURNING restaurant_id, bill_id
-            `).get(cumulativePaise, cumulativePaise, cumulativePaise / 100, refund?.id ?? null, paymentId, scope.tenant,
-              cumulativePaise, cumulativePaise);
-            if (refunded) return {duplicate:false, refunded};
-          }
-
-        }
-        return { duplicate:false };
-      });
-    });
-    const changed = 'settled' in processed ? processed.settled : 'refunded' in processed ? processed.refunded : undefined;
-    if (changed) {
-      if ('table_id' in changed) publishTableChange(changed.restaurant_id, changed.table_id);
-      await withDatabaseTenant(changed.restaurant_id, async () => {
-        setDatabaseUserId('service:razorpay');
-        await notifyBillChange(changed.restaurant_id, changed.bill_id, 'settled' in processed);
-      });
-    }
-    res.json({ received:true, duplicate:processed.duplicate });
-  } catch (error) {
-      await recordSecurityEvent({
-        eventType: 'PAYMENT_WEBHOOK_PROCESSING_ERROR',
-        outcome: 'FAILURE',
-        requestId: String(res.locals.requestId || ''),
-        ipAddress: req.ip,
-      });
-      res.status(500).json({ error: 'Webhook accepted but reconciliation failed' });
-      return;
-  }
 });
 
 export default router;

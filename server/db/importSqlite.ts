@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import Sqlite from 'better-sqlite3';
 import path from 'node:path';
-import { closeDatabase, getDb, runMigrations, withTransaction } from './database.ts';
+import { closeDatabase, runMigrations, withTransaction } from './database.ts';
 
 const IMPORT_ORDER = [
   'plans',
@@ -82,7 +82,6 @@ async function importSqliteData(): Promise<void> {
     }
 
     await runMigrations();
-    const db = getDb();
 
     await withTransaction(async (txDb) => {
       const tablesSql = IMPORT_ORDER.map(quoteIdentifier).join(', ');

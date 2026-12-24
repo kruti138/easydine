@@ -29,6 +29,11 @@ describe('production asset delivery', () => {
     if (dist) await rm(dist, { recursive: true, force: true });
   });
 
+  it('resolves old seeded food photo URLs to the bundled WebP files', async () => {
+    const photo = '/src/assets/images/dish_paneer_tikka_1796100277273';
+    await request(app).get(photo + '.jpg').expect(301).expect('Location', photo + '.webp');
+  });
+
   it('negotiates gzip with the original MIME type and immutable caching', async () => {
     const compressed = await request(app).get('/assets/' + filename).set('Accept-Encoding', 'gzip').expect(200);
     expect(compressed.headers['content-encoding']).toBe('gzip');
