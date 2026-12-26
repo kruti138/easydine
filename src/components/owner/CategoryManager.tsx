@@ -64,7 +64,7 @@ export function CategoryManager({ categories, items, onReload, onManage }: {
   return (
     <section className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-4 space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-bold text-[#202124]">Menu Categories ({categories.length})</h3>
+        <h3 className="font-bold text-[#202124] ed-ink">Menu Categories ({categories.length})</h3>
         <EdButton type="button" size="sm" onClick={() => open()}>+ Add Category</EdButton>
       </div>
       <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -73,8 +73,8 @@ export function CategoryManager({ categories, items, onReload, onManage }: {
             <div className="flex items-center gap-3">
               <div className="w-16 shrink-0"><CategoryImage url={c.image_url} /></div>
               <div className="min-w-0">
-                <h4 className="font-bold text-[#202124]">{c.name}</h4>
-                <p className="text-xs text-[#686B78]">{items.filter(i => i.category_id === c.id).length} dishes · {c.is_active === 1 ? 'Active' : 'Inactive'}</p>
+                <h4 className="font-bold text-[#202124] ed-ink">{c.name}</h4>
+                <p className="text-xs text-[#686B78] ed-muted">{items.filter(i => i.category_id === c.id).length} dishes · {c.is_active === 1 ? 'Active' : 'Inactive'}</p>
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5">

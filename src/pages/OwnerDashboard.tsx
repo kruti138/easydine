@@ -213,7 +213,10 @@ export function OwnerDashboard({
           ]);
           break;
       }
-    } catch {
+    } catch (error: any) {
+      if ((target === 'INVENTORY' || target === 'GAMES') && error?.status === 403) {
+        await confirmAction({ title: 'Feature unavailable on your plan', description: `${error.message || 'This feature is not included in your current plan.'} If you have any issue, please contact the EasyDine admin.`, confirmLabel: 'OK', okOnly: true });
+      }
       // Keep the current section data if a refresh fails.
     }
   }, [loadOverview]);
@@ -701,10 +704,10 @@ export function OwnerDashboard({
                         {tbl.status === 'INACTIVE' ? 'Reactivate table' : 'Reset table'}
                       </GlobalButton>
                     )}
-                    <div className="flex gap-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2 pt-1">
                       <GlobalButton unstyled
                         onClick={guard(() => openQrForTable(tbl.id))}
-                        className="flex-1 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink flex items-center justify-center gap-1"
+                        className="min-w-0 min-h-10 px-2 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs font-semibold text-[#202124] ed-ink inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                       >
                         <QrCode className="w-3.5 h-3.5 text-[#FC8019]" /> Download QR
                       </GlobalButton>
@@ -715,13 +718,13 @@ export function OwnerDashboard({
                           await reloadSection();
                           await openQrForTable(tbl.id);
                         })}
-                        className="px-3 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold"
+                        className="min-w-0 min-h-10 px-2 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#4B5563] text-xs font-semibold whitespace-nowrap"
                       >
                         Rotate QR
                       </GlobalButton>
                       <GlobalButton unstyled
                         onClick={() => setMenuPreview({ tableNumber: tbl.table_number })}
-                        className="px-3 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#C45100] text-xs font-semibold"
+                        className="col-span-2 min-w-0 min-h-10 px-2 py-2 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#C45100] text-xs font-semibold whitespace-nowrap"
                       >
                         Preview Customer Menu
                       </GlobalButton>
@@ -731,7 +734,7 @@ export function OwnerDashboard({
                           await apiFetch(`/api/owner/tables/${tbl.id}`, { method: 'DELETE' });
                           reloadSection();
                         })}
-                        className="p-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#8A8D98] ed-muted hover:text-[#D92D20]"
+                        className="min-w-0 min-h-10 px-2 py-2 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] text-[#8A8D98] ed-muted hover:text-[#D92D20] inline-flex items-center justify-center"
                         title="Deactivate Table"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

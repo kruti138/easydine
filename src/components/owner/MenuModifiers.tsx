@@ -5,10 +5,10 @@ type Addon = { name: string; price: number };
 export function MenuModifiers({ variants, addons, onChange }: {
   variants: Variant[]; addons: Addon[]; onChange: (variants: Variant[], addons: Addon[]) => void;
 }) {
-  const field = 'min-w-0 flex-1 border border-[#E5E7EB] rounded-lg px-2 py-1.5 text-sm';
+  const field = 'min-w-0 flex-1 border border-[#E5E7EB] rounded-lg px-2 py-1.5 text-sm ed-surface-subtle ed-ink';
   return <div className="space-y-3">
     <div className="space-y-2">
-      <p className="text-sm font-semibold">Variants and sizes</p>
+      <p className="text-sm font-semibold ed-ink">Variants and sizes</p>
       {variants.map((v, i) => <div key={i} className="flex gap-2">
         <input required aria-label="Variant name" placeholder="Size name" className={field} value={v.name}
           onChange={e => onChange(variants.map((x, n) => n === i ? { ...x, name: e.target.value } : x), addons)} />
@@ -19,7 +19,7 @@ export function MenuModifiers({ variants, addons, onChange }: {
       <EdButton type="button" size="sm" variant="outline" onClick={() => onChange([...variants, { name: '', priceDelta: 0 }], addons)}>Add Variant</EdButton>
     </div>
     <div className="space-y-2">
-      <p className="text-sm font-semibold">Add-ons</p>
+      <p className="text-sm font-semibold ed-ink">Add-ons</p>
       {addons.map((a, i) => <div key={i} className="flex gap-2">
         <input required aria-label="Add-on name" placeholder="Add-on name" className={field} value={a.name}
           onChange={e => onChange(variants, addons.map((x, n) => n === i ? { ...x, name: e.target.value } : x))} />

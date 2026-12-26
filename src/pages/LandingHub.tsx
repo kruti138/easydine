@@ -30,7 +30,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { RestaurantSearch, type RestaurantSuggestion } from '../components/RestaurantSearch';
 import { EmailOtpForm, type EmailOtpFlow } from '../components/EmailOtpForm';
 import { DishVisual } from '../components/DishVisual';
@@ -38,7 +38,7 @@ import { BrandLogo } from '../components/ui/BrandLogo';
 import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
 import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
 import { roleDefaultPath, type AuthUser } from '../lib/auth-user';
-import { apiFetch } from '../lib/api';
+import { apiFetch, subscribeToPlanCatalogUpdates } from '../lib/api';
 import {
   RESTAURANT_TYPE_OPTIONS,
   VEGETARIAN_CUISINES,
@@ -164,9 +164,31 @@ export function LandingHub({
     vegetarianConfirmed: false,
   });
   const [regLoading, setRegLoading] = useState(false);
+  const [publicPlans, setPublicPlans] = useState<Array<{ code: 'STARTER' | 'PROFESSIONAL' | 'ENTERPRISE'; name: string; monthly_price: number; annual_price: number }>>([]);
+  const [publicPlansLoading, setPublicPlansLoading] = useState(true);
+  const [publicPlansError, setPublicPlansError] = useState('');
   const [regError, setRegError] = useState('');
   const [regNotice, setRegNotice] = useState('');
   const [resendWait, setResendWait] = useState(0);
+  const loadPublicPlans = useCallback(async () => {
+    setPublicPlansLoading(true); setPublicPlansError('');
+    try { const result = await apiFetch<{ plans: typeof publicPlans }>('/api/public/plan-catalog'); setPublicPlans(result.plans); if (!result.plans.length) setPublicPlansError('No subscription plans are currently available.'); }
+    catch { setPublicPlans([]); setPublicPlansError('Unable to load current subscription plans.'); }
+    finally { setPublicPlansLoading(false); }
+  }, []);
+  useEffect(() => { void loadPublicPlans(); }, [loadPublicPlans]);
+  useEffect(() => {
+    if (authModal === 'REGISTER') void loadPublicPlans();
+  }, [authModal, loadPublicPlans]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void loadPublicPlans(); };
+    const unsubscribe = subscribeToPlanCatalogUpdates(refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const interval = window.setInterval(refresh, 5 * 60 * 1000);
+    return () => { unsubscribe(); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', refresh); window.clearInterval(interval); };
+  }, [loadPublicPlans]);
   useEffect(() => {
     if (resendWait <= 0) return;
     const timer = window.setTimeout(() => setResendWait(resendWait - 1), 1000);
@@ -1795,10 +1817,9 @@ export function LandingHub({
                   onChange={(e) => setRegForm((p) => ({ ...p, planCode: e.target.value as any }))}
                   className={inputCls}
                 >
-                  <option value="STARTER">Starter Bistro (₹1,499/mo)</option>
-                  <option value="PROFESSIONAL">Professional Growth (₹3,999/mo · Wait &amp; Play Included)</option>
-                  <option value="ENTERPRISE">Enterprise Flagship (₹7,999/mo · Full Multi-Station)</option>
+                  {publicPlansLoading ? <option value="">Loading current plans…</option> : publicPlans.length === 0 ? <option value="">Plans unavailable</option> : publicPlans.map((plan) => <option key={plan.code} value={plan.code}>{plan.name} (₹{Number(plan.monthly_price).toLocaleString()}/mo · ₹{Number(plan.annual_price).toLocaleString()}/yr)</option>)}
                 </select>
+                {publicPlansError && <div role="alert" className="mt-2 flex items-center justify-between gap-2 text-xs text-[#D92D20]"><span>{publicPlansError}</span><GlobalButton unstyled type="button" onClick={() => void loadPublicPlans()} className="underline font-semibold">Retry</GlobalButton></div>}
               </div>
 
               {isVegetarianOnlyRestaurant(regForm.restaurantType) && <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-[#ECFDF5] border border-[#16803C]/25 cursor-pointer">
@@ -1818,7 +1839,7 @@ export function LandingHub({
                 I agree to the EasyDine terms and privacy policy.
               </label>
 
-              <EdButton type="submit" disabled={regLoading || Boolean(regNotice)} className="w-full" size="lg">
+              <EdButton type="submit" disabled={regLoading || Boolean(regNotice) || publicPlansLoading || publicPlans.length === 0} className="w-full" size="lg">
                 <Sparkles className="w-4 h-4" />
                 {regLoading ? 'Please wait...' : regNotice ? 'Request received' : 'Create Account & Start Setup Wizard'}
               </EdButton>

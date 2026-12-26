@@ -279,3 +279,9 @@ export function getSocket(): Socket {
   if (!socketInstance.active) socketInstance.connect();
   return socketInstance;
 }
+
+export function subscribeToPlanCatalogUpdates(listener: () => void): () => void {
+  const socket = getSocket();
+  socket.on('plan_catalog:updated', listener);
+  return () => socket.off('plan_catalog:updated', listener);
+}

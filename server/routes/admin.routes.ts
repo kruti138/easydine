@@ -3,12 +3,15 @@ import crypto from 'crypto';
 import { Router } from 'express';
 import { getDb, withTransaction } from '../db/database.ts';
 import { authenticate, recordAuditLog, requireRole, type AuthedRequest } from '../middleware/auth.ts';
+import { subscriptionConfigCache, getRedisNamespace } from '../services/redis.ts';
+import { publishPlanCatalogChange } from '../services/socket.ts';
 
 const router = Router();
 router.use(authenticate, requireRole('SUPER_ADMIN'));
 
 const listPlans = (db: ReturnType<typeof getDb>) =>
-  db.prepare('SELECT * FROM plans ORDER BY monthly_price ASC').all();
+  db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM restaurants r WHERE r.subscription_plan_id = p.id) AS subscriber_count
+              FROM plans p ORDER BY p.display_order, p.monthly_price`).all();
 const listUsers = (db: ReturnType<typeof getDb>) => db.prepare(`
   SELECT u.id, u.name, u.email, u.role, u.is_active, u.last_login_at, r.name as restaurant_name
   FROM users u LEFT JOIN restaurants r ON r.id = u.restaurant_id
@@ -160,8 +163,23 @@ router.patch('/restaurants/:id/status', async (req: AuthedRequest, res) => {
   res.json({ restaurant });
 });
 
+router.patch('/restaurants/:id/subscription', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.reason || typeof b.reason !== 'string' || b.reason.trim().length < 3) return res.status(400).json({ error: 'An administrative reason is required' });
+  const db = getDb();
+  const before = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(req.params.id) as any;
+  if (!before) return res.status(404).json({ error: 'Restaurant not found' });
+  const planId = b.planId ?? before.subscription_plan_id;
+  if (b.planId && !await db.prepare('SELECT id FROM plans WHERE id = ?').get(b.planId)) return res.status(400).json({ error: 'Plan not found' });
+  const status = b.status ?? before.subscription_status;
+  const updated = await db.prepare(`UPDATE restaurants SET subscription_plan_id=?, subscription_status=?, subscription_ends_at=COALESCE(?, subscription_ends_at) WHERE id=? RETURNING *`).get(planId, status, b.expiresAt ?? null, req.params.id);
+  await recordAuditLog({ restaurantId: req.params.id, userId: req.user?.userId, actorEmail: req.user?.email, action: 'UPDATE_RESTAURANT_SUBSCRIPTION', resource: 'RESTAURANT_SUBSCRIPTION', resourceId: req.params.id, details: { reason: b.reason, previous: before, requested: b } });
+  await subscriptionConfigCache.invalidate(`${getRedisNamespace()}:subscription:restaurant:${req.params.id}`);
+  res.json({ restaurant: updated });
+});
+
 router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
-  const { monthlyPrice, annualPrice, maxTables, maxMenuItems, gamesEnabled, analyticsEnabled, inventoryEnabled } = req.body as Record<
+  const { monthlyPrice, annualPrice, maxTables, maxMenuItems, maxStaff, maxCategories, name, description, targetCategory, displayOrder, recommended, isPublic, isActive, currency, billingIntervals, features, gamesEnabled, analyticsEnabled, inventoryEnabled, reason } = req.body as Record<
     string,
     any
   >;
@@ -172,19 +190,24 @@ router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
     return;
   }
 
+  const unlimited = (value: unknown, fallback: number) => value === 'UNLIMITED' || value === null ? -1 : value === undefined ? fallback : Number(value);
   const plan = await db.prepare(
-    `UPDATE plans SET monthly_price = ?, annual_price = ?, max_tables = ?, max_menu_items = ?,
+    `UPDATE plans SET name = ?, description = ?, target_category = ?, display_order = ?, is_recommended = ?, is_public = ?, is_active = ?, currency = ?, monthly_price = ?, annual_price = ?, max_tables = ?, max_menu_items = ?, max_staff = ?, max_categories = ?, billing_intervals_json = ?, features_json = ?,
      games_enabled = ?, analytics_enabled = ?, inventory_enabled = ? WHERE id = ? RETURNING *`
   ).get(
+    name ?? existing.name, description ?? existing.description, targetCategory ?? existing.target_category, Number(displayOrder ?? existing.display_order), recommended === undefined ? existing.is_recommended : (recommended ? 1 : 0), isPublic === undefined ? existing.is_public : (isPublic ? 1 : 0), isActive === undefined ? existing.is_active : (isActive ? 1 : 0), currency ?? existing.currency,
     monthlyPrice !== undefined ? Number(monthlyPrice) : existing.monthly_price,
     annualPrice !== undefined ? Number(annualPrice) : existing.annual_price,
-    maxTables !== undefined ? Number(maxTables) : existing.max_tables,
+    unlimited(maxTables, existing.max_tables),
     maxMenuItems !== undefined ? Number(maxMenuItems) : existing.max_menu_items,
+    unlimited(maxStaff, existing.max_staff), maxCategories === undefined ? existing.max_categories : unlimited(maxCategories, existing.max_categories), JSON.stringify(billingIntervals ?? JSON.parse(existing.billing_intervals_json || '["MONTHLY","YEARLY"]')), JSON.stringify(features ?? JSON.parse(existing.features_json || '[]')),
     gamesEnabled !== undefined ? (gamesEnabled ? 1 : 0) : existing.games_enabled,
     analyticsEnabled !== undefined ? (analyticsEnabled ? 1 : 0) : existing.analytics_enabled,
     inventoryEnabled !== undefined ? (inventoryEnabled ? 1 : 0) : existing.inventory_enabled,
     req.params.planId
   );
+  await subscriptionConfigCache.invalidate(`${getRedisNamespace()}:subscription:public-catalog`);
+  publishPlanCatalogChange();
 
   await recordAuditLog({
     restaurantId: null,
@@ -193,9 +216,66 @@ router.patch('/plans/:planId', async (req: AuthedRequest, res) => {
     action: 'UPDATE_PLAN',
     resource: 'PLAN',
     resourceId: req.params.planId,
+    details: { reason: reason ?? '', changed: req.body },
   });
 
   res.json({ plan });
+});
+
+router.get('/plans/:planId/versions', async (req, res) => {
+  res.json({ versions: await getDb().prepare('SELECT * FROM plan_versions WHERE plan_id = ? ORDER BY version DESC').all(req.params.planId) });
+});
+
+router.post('/plans/:planId/versions', async (req: AuthedRequest, res) => {
+  const plan = await getDb().prepare('SELECT * FROM plans WHERE id = ?').get(req.params.planId) as any;
+  if (!plan) return res.status(404).json({ error: 'Plan not found' });
+  const next = await getDb().prepare('SELECT COALESCE(MAX(version), 0) + 1 AS version FROM plan_versions WHERE plan_id = ?').get(req.params.planId) as any;
+  const config = { ...plan, ...req.body.config };
+  const version = await getDb().prepare(`INSERT INTO plan_versions (id,plan_id,version,status,config_json,effective_at,apply_to_existing,created_by_user_id,reason) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *`).get(crypto.randomUUID(), req.params.planId, Number(next.version), 'DRAFT', JSON.stringify(config), req.body.effectiveAt ?? null, req.body.applyToExisting ?? 'NEW_ONLY', req.user?.userId, req.body.reason ?? '');
+  res.status(201).json({ version });
+});
+
+router.post('/plans/:planId/versions/:version/publish', async (req: AuthedRequest, res) => {
+  const db = getDb();
+  const version = await db.prepare('SELECT * FROM plan_versions WHERE plan_id = ? AND version = ?').get(req.params.planId, Number(req.params.version)) as any;
+  if (!version) return res.status(404).json({ error: 'Plan version not found' });
+  const config = JSON.parse(version.config_json);
+  const published = await db.prepare(`UPDATE plans SET name=?,description=?,monthly_price=?,annual_price=?,max_tables=?,max_menu_items=?,max_staff=?,games_enabled=?,analytics_enabled=?,inventory_enabled=?,features_json=?,version=?,published_at=? WHERE id=? RETURNING *`).get(config.name, config.description, Number(config.monthly_price), Number(config.annual_price), config.max_tables === 'UNLIMITED' ? -1 : Number(config.max_tables), Number(config.max_menu_items), config.max_staff === 'UNLIMITED' ? -1 : Number(config.max_staff), config.games_enabled ? 1 : 0, config.analytics_enabled ? 1 : 0, config.inventory_enabled ? 1 : 0, JSON.stringify(config.features ?? []), version.version, version.effective_at ?? new Date().toISOString(), req.params.planId);
+  await db.prepare("UPDATE plan_versions SET status='ARCHIVED' WHERE plan_id=? AND status='PUBLISHED'").run(req.params.planId);
+  await db.prepare("UPDATE plan_versions SET status='PUBLISHED' WHERE plan_id=? AND version=?").run(req.params.planId, Number(req.params.version));
+  await subscriptionConfigCache.invalidate(`${getRedisNamespace()}:subscription:public-catalog`);
+  publishPlanCatalogChange();
+  await recordAuditLog({ restaurantId: null, userId: req.user?.userId, actorEmail: req.user?.email, action: 'PUBLISH_PLAN_VERSION', resource: 'PLAN', resourceId: req.params.planId, details: { version: version.version, reason: req.body.reason ?? '' } });
+  res.json({ plan: published });
+});
+
+router.get('/offers', async (_req, res) => {
+  res.json({ offers: await getDb().prepare('SELECT * FROM subscription_offers ORDER BY created_at DESC').all() });
+});
+
+router.post('/offers', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.name || !['PERCENTAGE', 'FIXED'].includes(b.discountType) || !Number.isFinite(Number(b.discountValue)) || Number(b.discountValue) < 0 || (b.discountType === 'PERCENTAGE' && Number(b.discountValue) > 100) || !b.startsAt) return res.status(400).json({ error: 'Invalid offer configuration' });
+  const offer = await getDb().prepare(`INSERT INTO subscription_offers (id,name,description,coupon_code,discount_type,discount_value,applicable_plan_ids_json,billing_intervals_json,starts_at,expires_at,max_redemptions,max_redemptions_per_restaurant,first_time_only,combinable,restaurant_id,is_active,created_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`).get(crypto.randomUUID(), b.name, b.description ?? '', b.couponCode?.toUpperCase() ?? null, b.discountType, Number(b.discountValue), JSON.stringify(b.planIds ?? []), JSON.stringify(b.billingIntervals ?? ['MONTHLY','YEARLY']), b.startsAt, b.expiresAt ?? null, b.maxRedemptions ?? null, b.maxPerRestaurant ?? null, b.firstTimeOnly ? 1 : 0, b.combinable ? 1 : 0, b.restaurantId ?? null, 0, req.user?.userId);
+  await recordAuditLog({ restaurantId: null, userId: req.user?.userId, actorEmail: req.user?.email, action: 'CREATE_OFFER', resource: 'SUBSCRIPTION_OFFER', resourceId: (offer as any).id, details: { reason: b.reason ?? '' } });
+  res.status(201).json({ offer });
+});
+
+router.patch('/offers/:offerId', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  const current = await getDb().prepare('SELECT * FROM subscription_offers WHERE id = ?').get(req.params.offerId) as any;
+  if (!current) return res.status(404).json({ error: 'Offer not found' });
+  if (b.discountType && !['PERCENTAGE', 'FIXED'].includes(b.discountType)) return res.status(400).json({ error: 'Invalid discount type' });
+  const nextType = b.discountType ?? current.discount_type;
+  const nextValue = Number(b.discountValue ?? current.discount_value);
+  if (!Number.isFinite(nextValue) || nextValue < 0 || (nextType === 'PERCENTAGE' && nextValue > 100)) return res.status(400).json({ error: 'Invalid discount value' });
+  const offer = await getDb().prepare(`UPDATE subscription_offers SET name=?, description=?, coupon_code=?, discount_type=?, discount_value=?, applicable_plan_ids_json=?, billing_intervals_json=?, starts_at=?, expires_at=?, max_redemptions=?, max_redemptions_per_restaurant=?, first_time_only=?, combinable=?, is_active=? WHERE id=? RETURNING *`).get(b.name ?? current.name, b.description ?? current.description, b.couponCode?.toUpperCase() ?? current.coupon_code, nextType, nextValue, JSON.stringify(b.planIds ?? JSON.parse(current.applicable_plan_ids_json)), JSON.stringify(b.billingIntervals ?? JSON.parse(current.billing_intervals_json)), b.startsAt ?? current.starts_at, b.expiresAt ?? current.expires_at, b.maxRedemptions ?? current.max_redemptions, b.maxPerRestaurant ?? current.max_redemptions_per_restaurant, b.firstTimeOnly === undefined ? current.first_time_only : (b.firstTimeOnly ? 1 : 0), b.combinable === undefined ? current.combinable : (b.combinable ? 1 : 0), b.isActive === undefined ? current.is_active : (b.isActive ? 1 : 0), req.params.offerId);
+  await recordAuditLog({ restaurantId: null, userId: req.user?.userId, actorEmail: req.user?.email, action: 'UPDATE_OFFER', resource: 'SUBSCRIPTION_OFFER', resourceId: req.params.offerId, details: { reason: b.reason ?? '' } });
+  res.json({ offer });
+});
+
+router.get('/offers/:offerId/redemptions', async (req, res) => {
+  res.json({ redemptions: await getDb().prepare(`SELECT r.*, rest.name AS restaurant_name FROM subscription_offer_redemptions r JOIN restaurants rest ON rest.id = r.restaurant_id WHERE r.offer_id = ? ORDER BY r.created_at DESC`).all(req.params.offerId) });
 });
 
 router.post('/tickets/:ticketId/reply', async (req: AuthedRequest, res) => {

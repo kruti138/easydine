@@ -71,6 +71,9 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [reviews, setReviews] = useState<any[]>([]);
+  useEffect(() => {
+    if (restaurant && restaurant.gamesEnabled !== true && tab === 'PLAY') setTab('MENU');
+  }, [restaurant, tab]);
 
   // Menu filters
   const [search, setSearch] = useState('');
@@ -733,7 +736,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             {[
               { id: 'MENU', label: t(lang, 'menu'), icon: UtensilsCrossed },
               { id: 'ORDERS', label: `${t(lang, 'orders')}${orders.length ? ` (${orders.length})` : ''}`, icon: ChefHat },
-              { id: 'PLAY', label: t(lang, 'waitAndPlay'), icon: Gamepad2 },
+              ...(restaurant?.gamesEnabled === true ? [{ id: 'PLAY', label: t(lang, 'waitAndPlay'), icon: Gamepad2 }] : []),
               { id: 'SERVICES', label: t(lang, 'services'), icon: Bell },
               { id: 'BILL', label: t(lang, 'bill'), icon: Receipt },
             ].map((item) => {
@@ -1445,7 +1448,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         {[
           { id: 'MENU', label: t(lang, 'menu'), icon: UtensilsCrossed },
           { id: 'ORDERS', label: t(lang, 'orders'), icon: Clock, badge: orders.length },
-          { id: 'PLAY', label: 'Games', icon: Gamepad2 },
+          ...(restaurant?.gamesEnabled === true ? [{ id: 'PLAY', label: 'Games', icon: Gamepad2 }] : []),
           { id: 'SERVICES', label: t(lang, 'help'), icon: Bell },
           { id: 'BILL', label: 'Bill', icon: Receipt },
         ].map((item) => {

@@ -21,7 +21,7 @@ import { getSecurityConfig } from '../config/security.ts';
 import { hashTablePin, randomToken, secureHexEqual, sha256 } from '../lib/secure-tokens.ts';
 import { dispatchNotification } from '../services/notification.ts';
 import { getIO, publishTableChange } from '../services/socket.ts';
-import { publicMenuCache, publicMenuCacheKey } from '../services/redis.ts';
+import { publicMenuCache, publicMenuCacheKey, subscriptionConfigCache, getRedisNamespace } from '../services/redis.ts';
 import { getOrCreateCustomerSession, resolveCustomerSession } from '../services/customer-session.ts';
 import { recordSecurityEvent } from '../middleware/auth.ts';
 import {
@@ -32,6 +32,15 @@ import {
 } from '../db/tenant-context.ts';
 
 const router = Router();
+
+// Read-only catalog for the Nirvaan Tech site. Administrative fields and inactive plans stay private.
+router.get('/plan-catalog', async (_req, res) => {
+  const plans = await subscriptionConfigCache.getOrLoad(`${getRedisNamespace()}:subscription:public-catalog`, 60, async () => { const rows = await getDb().prepare(`SELECT id, code, name, description, monthly_price, annual_price, currency,
+    max_tables, max_staff, max_menu_items, features_json, is_recommended, display_order
+    FROM plans WHERE is_active = 1 AND is_public = 1 ORDER BY display_order, monthly_price`).all() as any[]; return rows.map((plan) => { const features = JSON.parse(plan.features_json || '[]').filter((feature: string) => !/tables|staff|menu items/i.test(feature)); const limit = (value: number, label: string) => value === -1 ? `Unlimited ${label}, subject to applicable conditions` : `Up to ${Number(value).toLocaleString()} ${label}`; return { ...plan, features_json: JSON.stringify([...features, limit(Number(plan.max_tables), 'Tables'), limit(Number(plan.max_staff), 'Staff Accounts')]) }; }); });
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+  res.json({ plans });
+});
 
 async function customerOwnsSoleTableSessionOrders(
   db: ReturnType<typeof getDb>,
@@ -388,12 +397,14 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
            r.show_food_images, r.wifi_ssid, r.wifi_visible, r.wifi_password, r.rating,
            r.onboarding_completed, r.operational_status, r.operational_timezone,
            r.operational_hours, r.is_active, r.vegetarian_confirmed,
+           COALESCE(p.games_enabled, 0) AS games_enabled,
            CASE WHEN t.id IS NOT NULL THEN json_build_object(
              'id', t.id, 'table_number', t.table_number, 'label', t.label,
              'capacity', t.capacity, 'status', t.status, 'qr_token', t.qr_token,
              'floor_name', f.name
            ) END AS qr_table
     FROM restaurants r
+    LEFT JOIN plans p ON p.id = r.subscription_plan_id
     LEFT JOIN tables t ON t.restaurant_id = r.id AND upper(t.table_number) = upper(?)
     LEFT JOIN floors f ON f.id = t.floor_id AND f.restaurant_id = r.id
     WHERE r.slug = ? AND r.is_active = 1
@@ -479,6 +490,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
       secondaryColor: restaurant.secondary_color || '#f59e0b',
       themeMode: restaurant.theme_mode || 'dark',
       menuAppearance: restaurant.menu_appearance || 'cards',
+      gamesEnabled: Number(restaurant.games_enabled) === 1,
       showFoodImages: restaurant.show_food_images !== 0,
       wifiSsid: restaurant.wifi_ssid,
       wifiPassword: restaurant.wifi_visible !== 0 ? restaurant.wifi_password : '',

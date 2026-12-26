@@ -220,6 +220,7 @@ export function createDistributedRateLimitStore(prefix: string): RedisStore | un
 }
 
 export const publicMenuCache = createJsonCache(getRedisClient);
+export const subscriptionConfigCache = createJsonCache(getRedisClient);
 
 export function getPublicMenuCacheMetrics(): CacheMetrics {
   return { ...publicMenuCache.metrics };

@@ -30,7 +30,7 @@ export function MenuImageUpload({ kind, file, url, onFile, onRemove }: {
   const image = preview || url;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-[#FC8019]/50 bg-[#FFF9F3] p-3"
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#E5E7EB] ed-surface-subtle bg-[#F9FAFB] p-3"
         onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); select(e.dataTransfer.files[0]); }}>
         {image && <img src={image} alt={kind + ' image preview'} className="w-20 h-20 rounded-lg object-cover" />}
         {image && kind === 'Category' && <img src={image} alt="Circular customer preview" className="w-16 h-16 rounded-full object-cover" />}
@@ -38,7 +38,7 @@ export function MenuImageUpload({ kind, file, url, onFile, onRemove }: {
           <EdButton type="button" size="sm" variant="outline" onClick={() => input.current?.click()}>
             <Upload className="w-4 h-4" /> {image ? 'Replace Image' : 'Upload ' + kind + ' Image'}
           </EdButton>
-          <p className="text-xs text-[#686B78]">Drop an image here or select one. JPEG, PNG, WebP · 5 MB max.</p>
+          <p className="text-xs text-[#686B78] ed-muted">Drop an image here or select one. JPEG, PNG, WebP · 5 MB max.</p>
         </div>
         {image && <EdButton type="button" size="sm" variant="ghost" onClick={() => { setError(''); onRemove(); }}>
           <X className="w-4 h-4" /> Remove Image

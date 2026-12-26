@@ -9,6 +9,7 @@ import {
   type UserPreferences,
 } from '../components/PersonalSettingsModal';
 import { apiFetch } from '../lib/api';
+import { formAction as globalFormAction } from '../lib/async-action';
 
 interface SuperAdminProps {
   user: { id?: string; name: string; email: string; phone?: string; role: string; preferences?: UserPreferences };
@@ -20,7 +21,7 @@ interface SuperAdminProps {
 export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateHome }: SuperAdminProps) {
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState<'RESTAURANTS' | 'PLANS' | 'USERS' | 'LOGS'>('RESTAURANTS');
-  const [planPrices, setPlanPrices] = useState<Record<string, number>>({});
+  const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
   const { guard, actionFailure } = useDashboardActions();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -51,7 +52,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
       const result = await apiFetch('/api/admin/overview?view=' + view.toLowerCase());
       setData((current: any) => ({ ...current, ...result }));
       if (view === 'PLANS') {
-        setPlanPrices(Object.fromEntries(result.plans.map((plan: any) => [plan.id, plan.monthly_price])));
+        setPlanDrafts(Object.fromEntries(result.plans.map((plan: any) => [plan.id, { ...plan, max_tables: plan.max_tables === -1 ? 'UNLIMITED' : plan.max_tables, max_staff: plan.max_staff === -1 ? 'UNLIMITED' : plan.max_staff, features: JSON.parse(plan.features_json || '[]') }])));
       }
     } catch {
       setToast('Unable to load this section. Please retry.');
@@ -225,36 +226,23 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
         )}
 
         {tab === 'PLANS' && (
-          <div className="grid sm:grid-cols-3 gap-4">
+          <div className="grid lg:grid-cols-3 gap-4">
             {(data.plans ?? []).map((p: any) => (
-              <div key={p.id} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3 shadow-xs">
-                <div className="text-base font-bold text-[#202124] ed-ink">{p.name}</div>
-                <p className="text-xs text-[#686B78] ed-muted">{p.description}</p>
-                <div className="text-xs text-[#202124] ed-ink font-mono font-medium">
-                  Max Tables: {p.max_tables} · Max Items: {p.max_menu_items}
-                </div>
+              <form key={p.id} className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-3" onSubmit={globalFormAction(guard(async () => { const d = planDrafts[p.id] ?? p; await apiFetch(`/api/admin/plans/${p.id}`, { method: 'PATCH', body: JSON.stringify({ name: d.name, description: d.description, monthlyPrice: Number(d.monthly_price), annualPrice: Number(d.annual_price), maxTables: d.max_tables, maxStaff: d.max_staff, maxMenuItems: Number(d.max_menu_items), recommended: !!d.is_recommended, isPublic: !!d.is_public, isActive: !!d.is_active, displayOrder: Number(d.display_order), features: d.features, gamesEnabled: Number(d.games_enabled) === 1, analyticsEnabled: Number(d.analytics_enabled) === 1, inventoryEnabled: Number(d.inventory_enabled) === 1, reason: 'Super Admin plan configuration update' }) }); setToast(`Saved ${d.name}`); void loadTab('PLANS'); }))}>
+                <div className="flex items-center justify-between"><span className="text-base font-bold text-[#202124] ed-ink">Edit Plan</span><span className="text-[11px] text-[#686B78]">{p.subscriber_count ?? 0} subscribers</span></div>
+                {(['name','description','monthly_price','annual_price','max_tables','max_staff','max_menu_items','display_order'] as const).map((key) => <label key={key} className="block text-[11px] text-[#686B78]">{key.replaceAll('_',' ')}<input type={key.includes('price') || key.includes('items') || key.includes('order') ? 'number' : 'text'} value={(planDrafts[p.id] ?? p)[key] ?? ''} onChange={(e) => setPlanDrafts({ ...planDrafts, [p.id]: { ...(planDrafts[p.id] ?? p), [key]: e.target.value } })} className="w-full mt-1 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs text-[#202124]" /></label>)}
+                <div className="flex flex-wrap gap-3 text-xs"><label><input type="checkbox" checked={!!(planDrafts[p.id] ?? p).is_recommended} onChange={(e) => setPlanDrafts({ ...planDrafts, [p.id]: { ...(planDrafts[p.id] ?? p), is_recommended: e.target.checked ? 1 : 0 } })} /> Recommended</label><label><input type="checkbox" checked={(planDrafts[p.id] ?? p).is_public !== 0} onChange={(e) => setPlanDrafts({ ...planDrafts, [p.id]: { ...(planDrafts[p.id] ?? p), is_public: e.target.checked ? 1 : 0 } })} /> Public</label><label><input type="checkbox" checked={(planDrafts[p.id] ?? p).is_active !== 0} onChange={(e) => setPlanDrafts({ ...planDrafts, [p.id]: { ...(planDrafts[p.id] ?? p), is_active: e.target.checked ? 1 : 0 } })} /> Active</label></div>
+                <fieldset className="space-y-2"><legend className="text-[11px] font-semibold text-[#686B78]">Feature permissions</legend>{([['games_enabled','Customer games'],['analytics_enabled','Advanced analytics'],['inventory_enabled','Inventory management']] as const).map(([key,label]) => <label key={key} className="block text-xs"><input type="checkbox" checked={Number((planDrafts[p.id] ?? p)[key]) === 1} onChange={(e) => setPlanDrafts({ ...planDrafts, [p.id]: { ...(planDrafts[p.id] ?? p), [key]: e.target.checked ? 1 : 0 } })} /> {label}</label>)}</fieldset>
+                <div className="text-[11px] text-[#686B78]">Supported entitlements: games, analytics and inventory. Essential ordering and billing remain enabled.</div>
                 <div className="flex items-center gap-2 pt-2">
-                  <input
-                    type="number"
-                    value={planPrices[p.id] ?? p.monthly_price}
-                    onChange={(e) => setPlanPrices({ ...planPrices, [p.id]: Number(e.target.value) })}
-                    className="w-28 px-3 py-2 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] text-xs font-mono text-[#202124]"
-                  />
                   <GlobalButton unstyled
-                    onClick={guard(async () => {
-                      await apiFetch(`/api/admin/plans/${p.id}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ monthlyPrice: planPrices[p.id] }),
-                      });
-                      setToast(`Updated ${p.name} monthly pricing`);
-                      void loadTab('PLANS');
-                    })}
                     className="px-3.5 py-2 rounded-xl bg-[#FC8019] hover:bg-[#E86D0C] text-white text-xs font-bold transition-colors cursor-pointer"
+                    type="submit"
                   >
-                    Save Price
+                    Save Plan
                   </GlobalButton>
                 </div>
-              </div>
+              </form>
             ))}
           </div>
         )}

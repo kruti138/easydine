@@ -35,6 +35,10 @@ export function publishMenuChange(restaurantId: string) {
   getIO()?.to('restaurant:' + restaurantId + ':customer-menu').emit('menu:changed');
 }
 
+export function publishPlanCatalogChange() {
+  getIO()?.emit('plan_catalog:updated');
+}
+
 let ioInstance: SocketIOServer | null = null;
 let socketRedisClients: Redis[] = [];
 
@@ -342,6 +346,14 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
       const requestedTableSessionId = typeof socket.handshake.auth?.tableSessionId === 'string'
         ? socket.handshake.auth.tableSessionId
         : '';
+      // Anonymous sockets are limited to public catalog broadcasts. A normal
+      // browser may carry CSRF or preference cookies, so cookie presence alone
+      // must not force customer authentication.
+      if (!requestedTableSessionId) {
+        socket.data.publicCatalog = true;
+        next();
+        return;
+      }
       const customerCookie = cookieHeader?.split(';')
         .map((part) => part.trim())
         .find((part) => part.startsWith(`easydine_customer_${requestedTableSessionId}=`));

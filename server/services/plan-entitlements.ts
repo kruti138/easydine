@@ -51,7 +51,7 @@ export async function lockPlanCapacity(
     WHERE r.id = ?
   `).get(...(capacity === 'staff' ? [acceptingInvitationId, acceptingInvitationId, restaurantId] : [restaurantId])) as { maximum: number; current: number } | undefined;
   if (!row) return { configured: false, available: false };
-  return { configured: true, available: hasPlanCapacity(Number(row.current), Number(row.maximum)) };
+  return { configured: true, available: Number(row.maximum) === -1 || hasPlanCapacity(Number(row.current), Number(row.maximum)) };
 }
 
 export function requirePlanFeature(feature: PlanFeature): RequestHandler {
@@ -65,7 +65,12 @@ export function requirePlanFeature(feature: PlanFeature): RequestHandler {
       WHERE r.id = ?
     `).get(restaurantId) as { enabled: number | null } | undefined;
     if (row?.enabled !== 1) {
-      res.status(403).json({ error: 'This restaurant plan does not include the requested feature.' });
+      const labels: Record<PlanFeature, string> = {
+        games_enabled: 'Customer games',
+        analytics_enabled: 'Advanced analytics and reports',
+        inventory_enabled: 'Inventory management',
+      };
+      res.status(403).json({ error: `Your current plan does not include ${labels[feature]}. Upgrade your plan or contact the EasyDine admin if you have any issue.` });
       return;
     }
     next();
