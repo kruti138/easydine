@@ -28,7 +28,7 @@ export async function sendContactEmail(input: z.infer<typeof contactSubmission>)
     from,
     to: receiver.data,
     replyTo: input.email,
-    subject: 'EasyDine enquiry: ' + input.subject,
+    subject: 'SoftDine enquiry: ' + input.subject,
     text: [
       'Name: ' + input.name, 'Restaurant / Business: ' + input.restaurant,
       'Email: ' + input.email, 'Mobile: ' + input.mobile, 'Subject: ' + input.subject,

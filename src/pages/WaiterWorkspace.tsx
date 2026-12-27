@@ -186,8 +186,8 @@ export function WaiterWorkspace({ user, onUserUpdated, onLogout, onNavigateHome 
       <header className="ed-surface sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-[#E5E7EB] px-4 py-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           <img
-            src="/ED_logo_mark.png"
-            alt="EasyDine"
+            src="/SD_logo_mark.png"
+            alt="SoftDine"
             width={256}
             height={256}
             decoding="async"

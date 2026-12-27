@@ -1658,7 +1658,7 @@ router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
       referenceId: invId,
       actionUrl: inviteUrl,
       to: email.trim().toLowerCase(),
-      subject: `Your EasyDine staff invitation for ${restaurant.name}`,
+      subject: `Your SoftDine staff invitation for ${restaurant.name}`,
       text: `Hello ${fullName.trim()},\n\nYou have been invited to join ${restaurant.name} as ${role}. Accept your invitation within 7 days: ${inviteUrl}\n\nIf you were not expecting this invitation, you can ignore this email.`,
     }, txDb);
     if (!invitation) throw new Error('Invitation was not created');
@@ -1739,7 +1739,7 @@ router.post('/staff/invitations/:inviteId/resend', ownerOnly, async (req: Authed
       dedupKey: 'invite-resend:' + invite.id + ':' + Math.floor(Date.now() / 900000),
       restaurantId, referenceId: invite.id, category: 'invitation', actionUrl: url, to: invite.email,
       expiresInMinutes: Math.max(1, Math.min(720, Math.floor((new Date(invite.expires_at).getTime() - Date.now()) / 60000))),
-      subject: `Your EasyDine staff invitation for ${invite.restaurant_name}`,
+      subject: `Your SoftDine staff invitation for ${invite.restaurant_name}`,
       text: `Hello ${invite.full_name},\n\nAccept your ${invite.role} invitation to ${invite.restaurant_name} before ${invite.expires_at}: ${url}`,
     }, tx);
     return 'queued';
@@ -2182,7 +2182,7 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
         category: 'onboarding',
         restaurantId,
         to: req.user.email,
-        subject: 'Your EasyDine setup is complete',
+        subject: 'Your SoftDine setup is complete',
         text: `${b.name ?? existing.name} has completed setup. Open your dashboard to manage menus, table QR codes, staff, orders, and billing.`,
         actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
       }, txDb);

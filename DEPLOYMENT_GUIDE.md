@@ -1,4 +1,4 @@
-# EasyDine deployment guide
+# SoftDine deployment guide
 
 This is a preparation guide only. No hosting provider, domain, DNS, secret store or production database was configured in this workspace, and no deployment was performed.
 

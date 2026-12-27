@@ -54,20 +54,20 @@
 .ed-confirm p { margin-bottom: 20px; }
 
 @theme {
-  --color-easydine-orange: #FC8019;
-  --color-easydine-orange-dark: #C45100;
-  --color-easydine-orange-hover: #E86D0C;
-  --color-easydine-soft-orange: #FFF3E8;
-  --color-easydine-cream: #FFF9F3;
-  --color-easydine-bg: #F7F8FA;
-  --color-easydine-surface: #FFFFFF;
-  --color-easydine-ink: #202124;
-  --color-easydine-muted: #686B78;
-  --color-easydine-border: #E5E7EB;
-  --color-easydine-green: #16803C;
-  --color-easydine-success: #15803D;
-  --color-easydine-warning: #B45309;
-  --color-easydine-error: #D92D20;
+  --color-softdine-orange: #FC8019;
+  --color-softdine-orange-dark: #C45100;
+  --color-softdine-orange-hover: #E86D0C;
+  --color-softdine-soft-orange: #FFF3E8;
+  --color-softdine-cream: #FFF9F3;
+  --color-softdine-bg: #F7F8FA;
+  --color-softdine-surface: #FFFFFF;
+  --color-softdine-ink: #202124;
+  --color-softdine-muted: #686B78;
+  --color-softdine-border: #E5E7EB;
+  --color-softdine-green: #16803C;
+  --color-softdine-success: #15803D;
+  --color-softdine-warning: #B45309;
+  --color-softdine-error: #D92D20;
 }
 
 :root {

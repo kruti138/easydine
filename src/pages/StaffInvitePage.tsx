@@ -99,7 +99,7 @@ export function StaffInvitePage({ token, onAuthSuccess, onNavigateHome }: StaffI
         </div>
         <h1 className="text-xl font-extrabold text-[#202124]">Invitation Unavailable</h1>
         <p className="text-sm text-[#686B78] max-w-md">{error}</p>
-        <EdButton onClick={onNavigateHome}>Back to EasyDine Home</EdButton>
+        <EdButton onClick={onNavigateHome}>Back to SoftDine Home</EdButton>
       </div>
     );
   }

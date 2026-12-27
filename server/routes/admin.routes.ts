@@ -146,8 +146,8 @@ router.patch('/restaurants/:id/status', async (req: AuthedRequest, res) => {
     if (owner) await enqueueSecurityEmail({
       dedupKey: 'restaurant-status:' + crypto.randomUUID(),
       restaurantId: req.params.id, to: owner.email, category: 'account',
-      subject: 'EasyDine restaurant account status changed',
-      text: `${updated.name} is now ${isActive ? 'active' : 'suspended'} in EasyDine.`,
+      subject: 'SoftDine restaurant account status changed',
+      text: `${updated.name} is now ${isActive ? 'active' : 'suspended'} in SoftDine.`,
     }, tx);
     return updated;
   });

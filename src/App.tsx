@@ -360,7 +360,7 @@ function AppContent() {
     );
   }
 
-  // 5. Public EasyDine Homepage (Default Entry Route)
+  // 5. Public SoftDine Homepage (Default Entry Route)
   return (
     <LandingHub
       authUser={authUser}

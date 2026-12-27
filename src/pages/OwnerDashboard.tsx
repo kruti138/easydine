@@ -215,7 +215,7 @@ export function OwnerDashboard({
       }
     } catch (error: any) {
       if ((target === 'INVENTORY' || target === 'GAMES') && error?.status === 403) {
-        await confirmAction({ title: 'Feature unavailable on your plan', description: `${error.message || 'This feature is not included in your current plan.'} If you have any issue, please contact the EasyDine admin.`, confirmLabel: 'OK', okOnly: true });
+        await confirmAction({ title: 'Feature unavailable on your plan', description: `${error.message || 'This feature is not included in your current plan.'} If you have any issue, please contact the SoftDine admin.`, confirmLabel: 'OK', okOnly: true });
       }
       // Keep the current section data if a refresh fails.
     }
@@ -387,8 +387,8 @@ export function OwnerDashboard({
         <header className="ed-dashboard-header ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/ED_logo_mark.png"
-              alt="EasyDine"
+              src="/SD_logo_mark.png"
+              alt="SoftDine"
               width={256}
               height={256}
               decoding="async"

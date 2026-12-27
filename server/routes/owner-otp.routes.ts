@@ -165,8 +165,8 @@ router.post('/verify', async (req, res) => {
           outcome: 'SUCCESS', requestId: String(res.locals.requestId || ''), ipAddress: req.ip }, db);
         await enqueueSecurityEmail({
           dedupKey: 'owner-welcome:' + user.id, restaurantId: user.restaurant_id, to: user.email,
-          subject: 'Welcome to EasyDine', category: 'onboarding',
-          text: 'Your EasyDine email is verified. Sign in to your owner dashboard to set up your restaurant, menu, tables and staff.',
+          subject: 'Welcome to SoftDine', category: 'onboarding',
+          text: 'Your SoftDine email is verified. Sign in to your owner dashboard to set up your restaurant, menu, tables and staff.',
           actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
         }, db);
       }

@@ -56,22 +56,22 @@ export function makeOtp(): string {
   return crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 function emailContent(purpose: OtpPurpose, code: string) {
-  const subject = purpose === 'REGISTER' ? 'Verify your EasyDine account'
-    : purpose === 'RESET' ? 'Your EasyDine password reset code' : 'Your EasyDine login verification code';
-  const intro = purpose === 'REGISTER' ? 'Welcome to EasyDine! Your email verification code is:'
-    : purpose === 'RESET' ? 'Your password reset code is:' : 'Your EasyDine login verification code is:';
+  const subject = purpose === 'REGISTER' ? 'Verify your SoftDine account'
+    : purpose === 'RESET' ? 'Your SoftDine password reset code' : 'Your SoftDine login verification code';
+  const intro = purpose === 'REGISTER' ? 'Welcome to SoftDine! Your email verification code is:'
+    : purpose === 'RESET' ? 'Your password reset code is:' : 'Your SoftDine login verification code is:';
   const note = purpose === 'REGISTER' ? 'Please enter this code to verify your email address and complete your registration.'
     : 'This code can only be used once.';
   const text = 'Hello,\n\n' + intro + '\n\n' + code + '\n\nThis code is valid for 5 minutes.\n' + note +
-    '\nIf you did not request this code, ignore this email.\nNever share your verification code with anyone.\n\nEasyDine\nSmart Dining, Made Simple.\nPowered by Nirvaan Tech';
+    '\nIf you did not request this code, ignore this email.\nNever share your verification code with anyone.\n\nSoftDine\nSmart Dining, Made Simple.\nPowered by Nirvaan Tech';
   // All interpolated values are fixed strings or a server-generated six-digit code.
   const html = '<!doctype html><html><body style="font:16px/1.6 Arial,sans-serif;color:#202124;background:#fff9f3;padding:16px">' +
     '<main style="max-width:520px;margin:auto;background:white;padding:24px;border-radius:12px">' +
-    '<strong style="color:#c45100">EasyDine</strong><h1 style="font-size:24px">' + subject + '</h1><p>Hello,</p><p>' + intro +
+    '<strong style="color:#c45100">SoftDine</strong><h1 style="font-size:24px">' + subject + '</h1><p>Hello,</p><p>' + intro +
     '</p><p style="font-size:30px;font-weight:bold;letter-spacing:5px;color:#c45100">' + code +
     '</p><p>This code is valid for 5 minutes. ' + note +
     '</p><p>If you did not request this code, ignore this email. Never share your verification code with anyone.</p>' +
-    '<hr><p>EasyDine<br>Smart Dining, Made Simple.<br>Powered by Nirvaan Tech</p></main></body></html>';
+    '<hr><p>SoftDine<br>Smart Dining, Made Simple.<br>Powered by Nirvaan Tech</p></main></body></html>';
   return { subject, text, html };
 }
 async function deliver(email: string, purpose: OtpPurpose, code: string, id: string): Promise<void> {

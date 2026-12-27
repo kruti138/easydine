@@ -11,7 +11,7 @@ beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'development');
   vi.stubEnv('VITEST', 'false');
   vi.stubEnv('RESEND_API_KEY', 'mock-only');
-  vi.stubEnv('EMAIL_FROM', 'EasyDine <fixture@example.com>');
+  vi.stubEnv('EMAIL_FROM', 'SoftDine <fixture@example.com>');
 });
 afterEach(() => vi.unstubAllEnvs());
 

@@ -75,11 +75,13 @@ export function developmentRequestTiming(req: Request, res: Response, next: Next
 export function strictCors(req: Request, res: Response, next: NextFunction): void {
   const { allowedOrigins } = getSecurityConfig();
   const origin = req.headers.origin;
-  if (origin && !allowedOrigins.includes(origin)) {
+  const originAllowed = !origin || allowedOrigins.includes(origin);
+  const isStaticSafeRead = (req.method === 'GET' || req.method === 'HEAD') && !req.path.startsWith('/api');
+  if (!originAllowed && !isStaticSafeRead) {
     res.status(403).json({ error: 'Origin is not allowed' });
     return;
   }
-  if (origin) {
+  if (origin && originAllowed) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Vary', 'Origin');

@@ -601,7 +601,7 @@ export function LandingHub({
       {/* Sticky Light Navigation Bar */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <a href="#home" aria-label="EasyDine Home" className="shrink-0">
+          <a href="#home" aria-label="SoftDine Home" className="shrink-0">
             <BrandLogo />
           </a>
 
@@ -790,7 +790,7 @@ export function LandingHub({
                     Explore by Cuisine
                   </h2>
                   <p className="text-xs sm:text-sm text-[#686B78] mt-0.5">
-                    Tap a cuisine to filter restaurants on EasyDine.
+                    Tap a cuisine to filter restaurants on SoftDine.
                   </p>
                 </div>
                 {cuisineFilter !== 'ALL' && (
@@ -1046,13 +1046,13 @@ export function LandingHub({
           )}
         </section>
 
-        {/* How EasyDine Works */}
+        {/* How SoftDine Works */}
         <section id="how-it-works" className="bg-white border-y border-[#E5E7EB]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 sm:py-20 space-y-12">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
               <EdBadge tone="orange">For Restaurant Owners</EdBadge>
               <h2 className="text-2xl sm:text-4xl font-extrabold text-[#202124] tracking-tight">
-                How EasyDine Works
+                How SoftDine Works
               </h2>
               <p className="text-sm text-[#686B78]">
                 Everything you need to manage your restaurant, from setup to everyday operations, in one powerful platform.
@@ -1061,7 +1061,7 @@ export function LandingHub({
 
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
               {[
-                { step: '01', title: 'Create Your Account', desc: 'Sign up on EasyDine and register your restaurant to get started.', icon: UserPlus },
+                { step: '01', title: 'Create Your Account', desc: 'Sign up on SoftDine and register your restaurant to get started.', icon: UserPlus },
                 { step: '02', title: 'Set Up Your Restaurant', desc: 'Add your restaurant details, branding, digital menu, pricing, taxes, and dining preferences.', icon: Store },
                 { step: '03', title: 'Configure Tables & Team', desc: 'Set up restaurant tables, generate unique QR codes, and assign roles to your managers, waiters, kitchen staff, and cashiers.', icon: QrCode },
                 { step: '04', title: 'Start Accepting Orders', desc: 'Receive digital orders, manage kitchen operations, track order progress, and coordinate your restaurant staff in real time.', icon: ClipboardList },
@@ -1102,7 +1102,7 @@ export function LandingHub({
               <Store className="w-3.5 h-3.5" /> For Restaurants
             </EdBadge>
             <h2 className="text-3xl sm:text-4xl font-extrabold text-[#202124] tracking-tight">
-              Transform Your Restaurant with EasyDine.
+              Transform Your Restaurant with SoftDine.
             </h2>
             <p className="text-sm sm:text-base text-[#686B78] leading-relaxed">
               Run your restaurant with dedicated role-isolated terminals — zero clutter, clear operational accountability.
@@ -1161,7 +1161,7 @@ export function LandingHub({
               <div className="text-xs uppercase tracking-wider text-[#C45100] font-bold">Nirvaan Tech</div>
               <h3 className="text-xl font-bold text-[#202124] mt-1">Let's Connect</h3>
               <p className="text-xs text-[#686B78] mt-1">
-                Have questions about EasyDine? Our team is here to help you get started.
+                Have questions about SoftDine? Our team is here to help you get started.
               </p>
             </div>
 
@@ -1266,8 +1266,8 @@ export function LandingHub({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2.5 text-[#202124] font-bold">
               <img
-                src="/ED_logo.png"
-                alt="EasyDine"
+                src="/SD_logo.png"
+                alt="SoftDine"
                 width={1000}
                 height={370}
                 loading="lazy"
@@ -1478,7 +1478,7 @@ export function LandingHub({
                   {mfaQrCode && (
                     <div className="flex flex-col items-center gap-2 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] p-4 text-center">
                       <img src={mfaQrCode} alt="Authenticator setup QR code" className="h-52 w-52 rounded-lg bg-white p-2 border border-[#E5E7EB]" />
-                      <p className="text-xs text-[#686B78]">Scan with Google Authenticator. The account appears under EasyDine.</p>
+                      <p className="text-xs text-[#686B78]">Scan with Google Authenticator. The account appears under SoftDine.</p>
                     </div>
                   )}
                   <div className="p-3 rounded-xl bg-[#F7F8FA] border border-[#E5E7EB] text-xs text-[#686B78] break-all">
@@ -1836,7 +1836,7 @@ export function LandingHub({
 
               <label className="flex items-start gap-2 text-xs text-[#686B78]">
                 <input type="checkbox" required checked={regConsent} onChange={e => setRegConsent(e.target.checked)} />
-                I agree to the EasyDine terms and privacy policy.
+                I agree to the SoftDine terms and privacy policy.
               </label>
 
               <EdButton type="submit" disabled={regLoading || Boolean(regNotice) || publicPlansLoading || publicPlans.length === 0} className="w-full" size="lg">
@@ -1847,7 +1847,7 @@ export function LandingHub({
           </form>
 
           <div className="text-center text-xs text-[#686B78]">
-            Already have an EasyDine account?{' '}
+            Already have an SoftDine account?{' '}
             <GlobalButton unstyled
               type="button"
               onClick={() => setAuthModal('LOGIN')}
@@ -1859,7 +1859,7 @@ export function LandingHub({
         </div>
       </EdDialog>
       <EdDialog open={Boolean(emailOtpFlow)} onClose={() => setEmailOtpFlow(null)}
-        title="Verify your email" subtitle="EasyDine security verification" maxWidth="max-w-md">
+        title="Verify your email" subtitle="SoftDine security verification" maxWidth="max-w-md">
         {emailOtpFlow && <EmailOtpForm key={emailOtpFlow.challengeToken} flow={emailOtpFlow}
           onChange={setEmailOtpFlow}
           onBack={() => { setEmailOtpFlow(null); setAuthModal('LOGIN'); }}

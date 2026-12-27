@@ -5,7 +5,7 @@ import { BrandLogo } from '../src/components/ui/BrandLogo';
 import { t, type LanguageCode } from '../src/lib/i18n';
 import { formatRestaurantTypeLabel } from '../src/lib/vegetarian';
 
-describe('EasyDine branding', () => {
+describe('SoftDine branding', () => {
   it('renders the neutral English slogan in both logo variants', () => {
     for (const variant of ['full', 'mark'] as const) {
       const html = renderToStaticMarkup(createElement(BrandLogo, { variant }));

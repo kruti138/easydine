@@ -1,5 +1,5 @@
 
-name: EasyDine CI
+name: SoftDine CI
 
 on:
   push:

@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 const baseUrl = process.env.PHASE6_BASE_URL || 'http://127.0.0.1:3000';
 const parsedBaseUrl = new URL(baseUrl);
 if (!['localhost', '127.0.0.1', '::1'].includes(parsedBaseUrl.hostname)) {
-  throw new Error('This harness is restricted to a local EasyDine server. No remote or production load is allowed.');
+  throw new Error('This harness is restricted to a local SoftDine server. No remote or production load is allowed.');
 }
 
 const paths = (process.env.PHASE6_GET_PATHS || '/api/health,/api/public/restaurants')

@@ -29,7 +29,7 @@ async function main() {
   const http = createServer(createApp());
   const io = initSocketIO(http);
   await initializeSocketRedisAdapter(io);
-  http.listen(3100, '127.0.0.1', () => console.log('Isolated EasyDine load-test server listening on http://127.0.0.1:3100'));
+  http.listen(3100, '127.0.0.1', () => console.log('Isolated SoftDine load-test server listening on http://127.0.0.1:3100'));
   let stopping = false;
   const stop = () => {
     if (stopping) return;

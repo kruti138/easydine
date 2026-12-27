@@ -146,8 +146,8 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
       <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 no-print">
         <div className="flex items-center gap-3">
           <img
-            src="/ED_logo_mark.png"
-            alt="EasyDine"
+            src="/SD_logo_mark.png"
+            alt="SoftDine"
             width={256}
             height={256}
             decoding="async"
@@ -156,7 +156,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
           <div>
             <h1 className="text-base sm:text-lg font-extrabold text-[#202124] ed-ink">Cashier &amp; POS Billing</h1>
             <p className="text-xs text-[#686B78] ed-muted">
-              {restaurant?.name || 'EasyDine'} · {user.name}
+              {restaurant?.name || 'SoftDine'} · {user.name}
             </p>
           </div>
         </div>
@@ -308,7 +308,7 @@ export function CashierWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
                         try {
                           const { downloadPdfReceipt } = await import('../lib/receipt');
                           downloadPdfReceipt({
-                            restaurantName: restaurant?.name || 'EasyDine',
+                            restaurantName: restaurant?.name || 'SoftDine',
                             address: restaurant?.address,
                             gstNumber: restaurant?.gst_number,
                             billNumber: selectedBill.bill_number,

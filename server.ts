@@ -262,7 +262,7 @@ async function startServer() {
   const stopEmailWorker = startEmailWorker();
   const PORT = Number(process.env.PORT || 3000);
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log('EasyDine server listening', { port: PORT, production: isProd });
+    console.log('SoftDine server listening', { port: PORT, production: isProd });
   });
 
   let shuttingDown = false;
@@ -294,7 +294,7 @@ async function startServer() {
 const isTestEnv = process.env.VITEST === 'true' || process.env.NODE_ENV === 'test';
 if (!isTestEnv) {
   startServer().catch((err) => {
-    console.error('Failed to start EasyDine server', {
+    console.error('Failed to start SoftDine server', {
       errorType: err instanceof Error ? err.name : 'UnknownError',
       message: err instanceof Error ? err.message : String(err),
       stack: err instanceof Error ? err.stack : undefined,

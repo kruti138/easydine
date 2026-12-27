@@ -207,8 +207,8 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
         <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src="/ED_logo_mark.png"
-              alt="EasyDine"
+              src="/SD_logo_mark.png"
+              alt="SoftDine"
               width={256}
               height={256}
               decoding="async"

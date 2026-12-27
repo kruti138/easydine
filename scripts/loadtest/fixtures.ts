@@ -30,7 +30,7 @@ function scoped<T>(tenant: string, user: string, work: () => Promise<T>, auth = 
 }
 
 // Provision only inside the newly created disposable schema. Customer identities
-// in EasyDine are table sessions and cookies, not registered user accounts.
+// in SoftDine are table sessions and cookies, not registered user accounts.
 export async function provisionFixtures(db: Database): Promise<RestaurantFixture[]> {
   const plan = id('plan');
   await db.prepare(`INSERT INTO plans

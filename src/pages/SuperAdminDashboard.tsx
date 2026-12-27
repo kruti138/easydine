@@ -88,8 +88,8 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
       <header className="ed-surface sticky top-0 z-20 bg-white border-b border-[#E5E7EB] px-6 py-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <img
-            src="/ED_logo_mark.png"
-            alt="EasyDine"
+            src="/SD_logo_mark.png"
+            alt="SoftDine"
             width={256}
             height={256}
             decoding="async"

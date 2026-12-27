@@ -232,8 +232,8 @@ export function KitchenWorkspace({ user, onUserUpdated, onLogout, onNavigateHome
       <header className="ed-surface sticky top-0 z-20 border-b border-[#E5E7EB] bg-white px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <img
-            src="/ED_logo_mark.png"
-            alt="EasyDine"
+            src="/SD_logo_mark.png"
+            alt="SoftDine"
             width={256}
             height={256}
             decoding="async"

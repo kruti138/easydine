@@ -115,10 +115,10 @@ async function queueAccountLink(
       dedupKey: `${purpose}:${userId}:${Math.floor(Date.now() / (verification ? 60_000 : 900_000))}` + (lastReset ? ':' + lastReset.id : ''),
       restaurantId,
       to: email,
-      subject: verification ? 'Verify your EasyDine email' : 'Reset your EasyDine password',
+      subject: verification ? 'Verify your SoftDine email' : 'Reset your SoftDine password',
       text: verification
-        ? `Verify your EasyDine email by opening: ${url}\n\nThis link expires in 24 hours.`
-        : `Reset your EasyDine password by opening: ${url}\n\nThis link expires in 30 minutes.`,
+        ? `Verify your SoftDine email by opening: ${url}\n\nThis link expires in 24 hours.`
+        : `Reset your SoftDine password by opening: ${url}\n\nThis link expires in 30 minutes.`,
       actionUrl: url.toString(),
       expiresInMinutes: minutes,
     }, db);
@@ -388,7 +388,7 @@ router.post('/email/verify', async (req, res) => {
       dedupKey: 'owner-welcome:' + user.id,
       restaurantId: user.restaurant_id,
       to: user.email,
-      subject: 'Welcome to EasyDine',
+      subject: 'Welcome to SoftDine',
       category: 'onboarding',
       text: 'Your restaurant registration and email verification are confirmed. Sign in to your owner dashboard to set up your restaurant, create your menu and table QR codes, invite staff, and manage kitchen, waiter, and billing operations.',
       actionUrl: new URL('/dashboard', getSecurityConfig().appUrl).toString(),
@@ -490,8 +490,8 @@ router.post('/password/reset', async (req, res) => {
     dedupKey: `password-reset:${user.id}:${Math.floor(Date.now() / 900000)}`,
     restaurantId: user.restaurant_id,
     to: user.email,
-    subject: 'Your EasyDine password was reset',
-    text: 'For your security, your EasyDine password was reset and all active sessions were revoked. If you did not make this change, contact support immediately.',
+    subject: 'Your SoftDine password was reset',
+    text: 'For your security, your SoftDine password was reset and all active sessions were revoked. If you did not make this change, contact support immediately.',
   });
   res.json({ passwordReset: true });
 });
@@ -585,7 +585,7 @@ router.post('/mfa/confirm', async (req, res) => {
     restaurantId: user.restaurantId,
     to: user.email,
     subject: 'Multi-factor authentication enabled',
-    text: 'Multi-factor authentication was enabled for your EasyDine account. If you did not make this change, contact support immediately.',
+    text: 'Multi-factor authentication was enabled for your SoftDine account. If you did not make this change, contact support immediately.',
   });
   res.json({
     token: tokens.token,
@@ -700,8 +700,8 @@ router.post('/mfa/verify', async (req, res) => {
     await enqueueSecurityEmail({
       dedupKey: 'mfa-recovery:' + result.challenge_id,
       restaurantId: user.restaurantId, to: user.email,
-      subject: 'EasyDine recovery code used',
-      text: 'A recovery code was used to sign in to your EasyDine account. If you did not sign in, review your account security and revoke your active sessions.',
+      subject: 'SoftDine recovery code used',
+      text: 'A recovery code was used to sign in to your SoftDine account. If you did not sign in, review your account security and revoke your active sessions.',
     }).catch(() => console.error('Unable to enqueue MFA recovery notice'));
   }
   res.json({
@@ -803,8 +803,8 @@ router.post('/logout-all', authenticate, async (req: AuthedRequest, res) => {
     dedupKey: `logout-all:${req.user!.userId}:${Math.floor(Date.now() / 900000)}`,
     restaurantId: req.user!.restaurantId,
     to: req.user!.email,
-    subject: 'All EasyDine sessions were revoked',
-    text: 'For your security, all active EasyDine sessions for your account were revoked. If you did not initiate this action, contact support immediately.',
+    subject: 'All SoftDine sessions were revoked',
+    text: 'For your security, all active SoftDine sessions for your account were revoked. If you did not initiate this action, contact support immediately.',
   });
   clearRefreshCookies(res);
   res.json({ loggedOut: true });
@@ -842,8 +842,8 @@ router.delete('/sessions/:sessionId', authenticate, async (req: AuthedRequest, r
     dedupKey: 'session-revoked:' + req.params.sessionId,
     restaurantId: req.user!.restaurantId,
     to: req.user!.email,
-    subject: 'An EasyDine session was revoked',
-    text: 'A signed-in session was revoked from your EasyDine account. If you did not make this change, review your account security.',
+    subject: 'An SoftDine session was revoked',
+    text: 'A signed-in session was revoked from your SoftDine account. If you did not make this change, review your account security.',
   }).catch(() => console.error('Unable to enqueue session revocation notice'));
   res.json({ revoked: true });
 });
@@ -927,8 +927,8 @@ router.put('/password', authenticate, async (req: AuthedRequest, res) => {
     dedupKey: `password-changed:${req.user!.userId}:${Math.floor(Date.now() / 900000)}`,
     restaurantId: req.user!.restaurantId,
     to: row.email,
-    subject: 'Your EasyDine password changed',
-    text: 'Your EasyDine password was changed. If you did not make this change, contact support immediately.',
+    subject: 'Your SoftDine password changed',
+    text: 'Your SoftDine password was changed. If you did not make this change, contact support immediately.',
   });
   res.json({ updated: true });
 });

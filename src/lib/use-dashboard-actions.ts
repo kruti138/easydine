@@ -17,7 +17,7 @@ export function useDashboardActions() {
       catch (error:any) {
         const message = String(error?.message || '');
         if (error?.status === 403 && /plan|limit|capacity|feature/i.test(message)) {
-          await confirmAction({ title: 'Plan limit reached', description: `${message} If you have any issue, please contact the EasyDine admin.`, confirmLabel: 'OK', okOnly: true });
+          await confirmAction({ title: 'Plan limit reached', description: `${message} If you have any issue, please contact the SoftDine admin.`, confirmLabel: 'OK', okOnly: true });
           setActionFailure('');
         } else {
           setActionFailure(error.status===401 ? 'Sign in again to continue.'

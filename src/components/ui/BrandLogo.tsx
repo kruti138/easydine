@@ -23,8 +23,8 @@ export function BrandLogo({
     return (
       <div className="flex items-center gap-2.5 shrink-0 min-w-0">
         <img
-          src="/ED_logo_mark.png"
-          alt="EasyDine"
+          src="/SD_logo_mark.png"
+          alt="SoftDine"
           width={256}
           height={256}
           decoding="async"
@@ -54,8 +54,8 @@ export function BrandLogo({
       <div className="min-w-0 flex flex-col">
         <div className="flex items-center gap-2 min-w-0">
           <img
-            src="/ED_logo.png"
-            alt="EasyDine"
+            src="/SD_logo.png"
+            alt="SoftDine"
             width={1000}
             height={370}
             decoding="async"

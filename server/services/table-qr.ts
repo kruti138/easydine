@@ -77,7 +77,7 @@ export async function exportTableQrs(
       pdf.setFontSize(17); pdf.text('Scan to Order', 52.5, 112, { align: 'center' });
       pdf.setFontSize(8); pdf.text('Scan the QR code to explore our menu', 52.5, 120, { align: 'center' });
       pdf.text('and place your order.', 52.5, 124, { align: 'center' });
-      pdf.text('Powered by EasyDine', 52.5, 140, { align: 'center' });
+      pdf.text('Powered by SoftDine', 52.5, 140, { align: 'center' });
     }
   }
   return { filename: qrFilename(tables[0].name, 'All') + '.' + format,

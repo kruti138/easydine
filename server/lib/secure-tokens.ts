@@ -63,8 +63,8 @@ export function createTotpSecret(): string {
 }
 
 export function createTotpUri(secret: string, email: string): string {
-  const label = encodeURIComponent(`EasyDine:${email}`);
-  return `otpauth://totp/${label}?secret=${secret}&issuer=EasyDine&algorithm=SHA1&digits=6&period=30`;
+  const label = encodeURIComponent(`SoftDine:${email}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=SoftDine&algorithm=SHA1&digits=6&period=30`;
 }
 
 export function generateTotpCode(secret: string, now = Date.now()): string {

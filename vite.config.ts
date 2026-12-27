@@ -49,7 +49,7 @@ export default defineConfig(() => {
             }
           }
           // These PNGs are displayed at up to 40 CSS pixels high.
-          for (const [file, width] of [['ED_logo.png', 360], ['ED_logo_mark.png', 192]] as const) {
+          for (const [file, width] of [['SD_logo.png', 360], ['SD_logo_mark.png', 192]] as const) {
             await sharp(path.join(root, 'public', file)).resize({ width })
               .png({ palette: true, compressionLevel: 9 }).toFile(path.join(out, file));
           }

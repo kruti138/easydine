@@ -70,7 +70,7 @@ export function requirePlanFeature(feature: PlanFeature): RequestHandler {
         analytics_enabled: 'Advanced analytics and reports',
         inventory_enabled: 'Inventory management',
       };
-      res.status(403).json({ error: `Your current plan does not include ${labels[feature]}. Upgrade your plan or contact the EasyDine admin if you have any issue.` });
+      res.status(403).json({ error: `Your current plan does not include ${labels[feature]}. Upgrade your plan or contact the SoftDine admin if you have any issue.` });
       return;
     }
     next();

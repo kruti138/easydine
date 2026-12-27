@@ -561,7 +561,7 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
           <div className="relative h-32 bg-[#FFF3E8] overflow-hidden">
             <img
               src="/src/assets/images/customer-cover-640.webp"
-              alt="EasyDine Restaurant Dining"
+              alt="SoftDine Restaurant Dining"
               width={640}
               height={360}
               className="w-full h-full object-cover"
@@ -1408,8 +1408,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
         <div className="pt-6 pb-2 flex items-center justify-center gap-2 text-[11px] text-[#686B78]">
           <span>Powered by</span>
           <img
-            src="/ED_logo.png"
-            alt="EasyDine"
+            src="/SD_logo.png"
+            alt="SoftDine"
             width={1000}
             height={370}
             loading="lazy"
