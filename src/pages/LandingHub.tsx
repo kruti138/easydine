@@ -211,6 +211,14 @@ export function LandingHub({
   };
 
   useEffect(() => {
+    if (window.location.hash !== '#contact') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     const currentUrl = new URL(window.location.href);
     if (currentUrl.pathname === '/reset-password') {
       const token = currentUrl.searchParams.get('token') || '';

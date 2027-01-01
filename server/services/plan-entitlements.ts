@@ -6,6 +6,12 @@ import { getRestaurantEntitlement } from './subscription-lifecycle.ts';
 export type PlanCapacity = 'tables' | 'menuItems' | 'staff';
 export type PlanFeature = 'games_enabled' | 'analytics_enabled' | 'inventory_enabled';
 
+const PLAN_FEATURE_METADATA: Record<PlanFeature, { key: string; name: string }> = {
+  games_enabled: { key: 'CUSTOMER_GAMES', name: 'Customer Games' },
+  analytics_enabled: { key: 'ADVANCED_ANALYTICS', name: 'Advanced Analytics & Reports' },
+  inventory_enabled: { key: 'INVENTORY_MANAGEMENT', name: 'Inventory & Recipe Management' },
+};
+
 const capacitySql: Record<PlanCapacity, { maximum: string; count: string }> = {
   tables: {
     maximum: 'max_tables',
@@ -74,12 +80,13 @@ export function requirePlanFeature(feature: PlanFeature): RequestHandler {
           ? ent.analyticsEnabled
           : ent.inventoryEnabled;
     if (!enabled) {
-      const labels: Record<PlanFeature, string> = {
-        games_enabled: 'Customer games',
-        analytics_enabled: 'Advanced analytics and reports',
-        inventory_enabled: 'Inventory management',
-      };
-      res.status(403).json({ error: `Your current plan does not include ${labels[feature]}. Upgrade your plan or contact the SoftDine admin if you have any issue.` });
+      const featureMeta = PLAN_FEATURE_METADATA[feature];
+      res.status(403).json({
+        error: `${featureMeta.name} is not included in your current subscription plan. Upgrade your plan to unlock this feature and enjoy more with SoftDine.`,
+        code: 'PLAN_FEATURE_LOCKED',
+        feature: featureMeta.key,
+        featureName: featureMeta.name,
+      });
       return;
     }
     next();

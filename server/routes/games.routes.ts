@@ -25,11 +25,17 @@ router.use('/:slug', async (req, res, next) => {
   if (restaurant) {
     const ent = await getRestaurantEntitlement(restaurant.id);
     if (!ent || !ent.isOperational) {
-      res.status(403).json({ error: 'Digital ordering and games are temporarily unavailable.' });
+      res.status(403).json({
+        error: 'This feature is currently unavailable at this restaurant.',
+        code: 'FEATURE_UNAVAILABLE',
+      });
       return;
     }
     if (!ent.gamesEnabled) {
-      res.status(403).json({ error: 'This restaurant plan does not include games.' });
+      res.status(403).json({
+        error: 'This feature is currently unavailable at this restaurant.',
+        code: 'FEATURE_UNAVAILABLE',
+      });
       return;
     }
   }

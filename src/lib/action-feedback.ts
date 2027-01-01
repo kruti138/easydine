@@ -1,3 +1,4 @@
+import { classifySubscriptionError } from './subscription-restrictions';
 export type NoticeType = 'success' | 'error' | 'warning' | 'info' | 'processing';
 export interface ActionNotice { id: number; type: NoticeType; message: string; key?: string; persistent?: boolean }
 let notices: ActionNotice[] = [];
@@ -27,9 +28,15 @@ export function notifyMessage(message: string) {
   notifyAction({ type, message, persistent: type === 'error' });
 }
 export function actionErrorMessage(error: unknown): string {
-  const e = error as { status?: number; name?: string; message?: string } | null;
-  if (e?.status === 401) return 'Your session has expired. Please sign in again.';
-  if (e?.status === 403) return 'You do not have permission for this action.';
+  const classified = classifySubscriptionError(error);
+  if (classified.kind === 'UNAUTHENTICATED') return 'Your session has expired. Please sign in again.';
+  if (classified.kind === 'PERMISSION_DENIED') return 'You do not have permission for this action.';
+  if (classified.kind === 'FEATURE_LOCKED' || classified.kind === 'LIMIT_REACHED' ||
+      classified.kind === 'SUBSCRIPTION_EXPIRED' || classified.kind === 'SUBSCRIPTION_SUSPENDED' ||
+      classified.kind === 'CUSTOMER_FEATURE_UNAVAILABLE') {
+    return classified.message;
+  }
+  const e = error as { status?: number; message?: string } | null;
   if (e?.status === 429) return 'Too many requests. Please wait and try again.';
   if (e?.status && e.status >= 400 && e.status < 500 && e.message && !/^Request failed/.test(e.message)) return e.message;
   return 'Could not confirm the change. Refresh and check the result before retrying.';

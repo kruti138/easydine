@@ -9,6 +9,7 @@ import {
   CreditCard,
   HandPlatter,
   LayoutDashboard,
+  LockKeyhole,
   LogOut,
   Package,
   QrCode,
@@ -23,8 +24,10 @@ import {
   type UserPreferences,
 } from '../components/PersonalSettingsModal';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { FeatureLocked } from '../components/ui/FeatureLocked';
 import { EdBadge, EdButton, EdCard, EdEmptyState, EdSkeleton } from '../components/ui/Primitives';
 import { apiFetch, getSocket } from '../lib/api';
+import { classifySubscriptionError } from '../lib/subscription-restrictions';
 
 interface ManagerDashboardProps {
   user: { id?: string; name: string; role: string; email: string; phone?: string; preferences?: UserPreferences };
@@ -43,6 +46,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
   const [waiterData, setWaiterData] = useState<any>(null);
   const [kitchenData, setKitchenData] = useState<any>(null);
   const [invData, setInvData] = useState<any>(null);
+  const [lockedInventory, setLockedInventory] = useState<string | null>(null);
   const [staffData, setStaffData] = useState<any[]>([]);
   const { guard, actionFailure } = useDashboardActions();
 
@@ -72,6 +76,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           break;
         case 'INVENTORY':
           setInvData(await apiFetch('/api/owner/inventory'));
+          setLockedInventory(null);
           break;
         case 'STAFF': {
           const staff = await apiFetch('/api/owner/staff');
@@ -79,10 +84,16 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
           break;
         }
       }
-    } catch {
+    } catch (error) {
+      if (target === 'INVENTORY') {
+        const classified = classifySubscriptionError(error, 'inventory_enabled', user.preferences?.language);
+        if (classified.kind === 'FEATURE_LOCKED') {
+          setLockedInventory(classified.featureKey || classified.featureName);
+        }
+      }
       // Keep the current section visible if a refresh fails.
     }
-  }, [loadKitchen, loadOverview, loadWaiter]);
+  }, [loadKitchen, loadOverview, loadWaiter, user.preferences?.language]);
 
   useEffect(() => {
     void loadSection(section);
@@ -171,6 +182,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
             {navItems.map((n) => {
               const Icon = n.icon;
               const active = section === n.id;
+              const isLocked = n.id === 'INVENTORY' && (overview.entitlement?.inventoryEnabled === false || Boolean(lockedInventory));
               return (
                 <GlobalButton unstyled
                   key={n.id}
@@ -182,6 +194,7 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span>{n.label}</span>
+                  {isLocked && <LockKeyhole className="w-3.5 h-3.5 ml-auto opacity-65 shrink-0" aria-hidden="true" />}
                 </GlobalButton>
               );
             })}
@@ -420,7 +433,15 @@ export function ManagerDashboard({ user, onUserUpdated, onLogout, onNavigateHome
             </div>
           )}
 
-          {section === 'INVENTORY' && invData && (
+          {section === 'INVENTORY' && (overview.entitlement?.inventoryEnabled === false || lockedInventory) && (
+            <FeatureLocked
+              feature={lockedInventory || 'inventory_enabled'}
+              role="MANAGER"
+              lang={user.preferences?.language}
+            />
+          )}
+
+          {section === 'INVENTORY' && overview.entitlement?.inventoryEnabled !== false && !lockedInventory && invData && (
             <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
               {invData.ingredients.map((ing: any) => {
                 const isLow = ing.stock_qty <= ing.min_threshold;

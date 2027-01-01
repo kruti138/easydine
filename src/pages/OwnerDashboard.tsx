@@ -12,7 +12,9 @@ import { OwnerMenuPreview } from '../components/owner/OwnerMenuPreview';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import { MySubscriptionPanel } from '../components/subscription/MySubscriptionPanel';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { FeatureLocked } from '../components/ui/FeatureLocked';
 import { RestaurantLogo } from '../components/ui/RestaurantLogo';
+import { classifySubscriptionError, navigateToSoftDineSupport } from '../lib/subscription-restrictions';
 import {
   BarChart3,
   ClipboardList,
@@ -21,6 +23,7 @@ import {
   Edit2,
   Gamepad2,
   LayoutDashboard,
+  LockKeyhole,
   LogOut,
   Package,
   Plus,
@@ -94,6 +97,8 @@ export function OwnerDashboard({
   const [crmData, setCrmData] = useState<any>(null);
   const [gamesData, setGamesData] = useState<any>(null);
   const [subData, setSubData] = useState<any>(null);
+  const [lockedSections, setLockedSections] = useState<Partial<Record<Section, string>>>({});
+  const [analyticsExportLocked, setAnalyticsExportLocked] = useState(false);
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [personalSettingsOpen, setPersonalSettingsOpen] = useState(false);
   const [pendingNewMenuFile, setPendingNewMenuFile] = useState<File | null>(null);
@@ -197,6 +202,7 @@ export function OwnerDashboard({
         }
         case 'INVENTORY':
           setInvData(await apiFetch('/api/owner/inventory'));
+          setLockedSections((prev) => ({ ...prev, INVENTORY: undefined }));
           break;
         case 'STAFF': {
           const staff = await apiFetch<any>('/api/owner/staff');
@@ -210,6 +216,7 @@ export function OwnerDashboard({
           break;
         case 'GAMES':
           setGamesData(await apiFetch('/api/owner/games'));
+          setLockedSections((prev) => ({ ...prev, GAMES: undefined }));
           break;
         case 'SETTINGS':
           await Promise.all([
@@ -219,8 +226,12 @@ export function OwnerDashboard({
           break;
       }
     } catch (error: any) {
-      if ((target === 'INVENTORY' || target === 'GAMES') && error?.status === 403) {
-        await confirmAction({ title: 'Feature unavailable on your plan', description: `${error.message || 'This feature is not included in your current plan.'} If you have any issue, please contact the SoftDine admin.`, confirmLabel: 'OK', okOnly: true });
+      const classified = classifySubscriptionError(
+        error,
+        target === 'INVENTORY' ? 'inventory_enabled' : target === 'GAMES' ? 'games_enabled' : undefined
+      );
+      if (classified.kind === 'FEATURE_LOCKED' && (target === 'INVENTORY' || target === 'GAMES')) {
+        setLockedSections((prev) => ({ ...prev, [target]: classified.featureKey || classified.featureName }));
       }
       // Keep the current section data if a refresh fails.
     }
@@ -295,18 +306,49 @@ export function OwnerDashboard({
   }
 
   const sym = overview.restaurant?.currency_symbol || '₹';
+  const userLang = user.preferences?.language;
+  const inventoryIncluded = overview.plan ? Number(overview.plan.inventory_enabled) === 1 : true;
+  const gamesIncluded = overview.plan ? Number(overview.plan.games_enabled) === 1 : true;
+  const analyticsIncluded = overview.plan ? Number(overview.plan.analytics_enabled) === 1 : true;
+
+  const goToPlans = () => {
+    setSection('SETTINGS');
+    window.setTimeout(() => {
+      document.getElementById('subscription-plans')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const goToSupport = () => {
+    navigateToSoftDineSupport();
+  };
 
   const openQrForTable = async (tableId: string) => { setQrTools(tableId); };
 
   const downloadCsv = async () => {
-    const csv = await apiFetch<string>('/api/owner/reports/csv');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${overview.restaurant.slug}-orders-report.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (!analyticsIncluded) {
+      setAnalyticsExportLocked(true);
+      setSection('OVERVIEW');
+      return;
+    }
+    try {
+      const csv = await apiFetch<string>('/api/owner/reports/csv');
+      setAnalyticsExportLocked(false);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${overview.restaurant.slug}-orders-report.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      const classified = classifySubscriptionError(error, 'analytics_enabled', userLang);
+      if (classified.kind === 'FEATURE_LOCKED') {
+        setAnalyticsExportLocked(true);
+        setSection('OVERVIEW');
+        return;
+      }
+      throw error;
+    }
   };
 
   const navItems: Array<{ id: Section; label: string; icon: any }> = [
@@ -334,6 +376,9 @@ export function OwnerDashboard({
           <nav className="space-y-1">
             {navItems.map((n) => {
               const Icon = n.icon;
+              const isLocked =
+                (n.id === 'INVENTORY' && (!inventoryIncluded || Boolean(lockedSections.INVENTORY))) ||
+                (n.id === 'GAMES' && (!gamesIncluded || Boolean(lockedSections.GAMES)));
               return (
                 <GlobalButton unstyled
                   key={n.id}
@@ -346,6 +391,7 @@ export function OwnerDashboard({
                 >
                   <Icon className="w-4 h-4 shrink-0" />
                   <span className="truncate">{n.label}</span>
+                  {isLocked && <LockKeyhole className="w-3.5 h-3.5 ml-auto opacity-65 shrink-0" aria-hidden="true" />}
                 </GlobalButton>
               );
             })}
@@ -513,6 +559,17 @@ export function OwnerDashboard({
                   </div>
                 </div>
               </div>
+
+              {(!analyticsIncluded || analyticsExportLocked) && (
+                <FeatureLocked
+                  compact
+                  feature="analytics_enabled"
+                  role="OWNER"
+                  lang={userLang}
+                  onUpgrade={goToPlans}
+                  onContactSupport={goToSupport}
+                />
+              )}
 
               <div className="grid lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-7 ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">
@@ -1063,7 +1120,17 @@ export function OwnerDashboard({
             </div>
           )}
 
-          {section === 'INVENTORY' && invData && (
+          {section === 'INVENTORY' && (!inventoryIncluded || lockedSections.INVENTORY) && (
+            <FeatureLocked
+              feature={lockedSections.INVENTORY || 'inventory_enabled'}
+              role="OWNER"
+              lang={userLang}
+              onUpgrade={goToPlans}
+              onContactSupport={goToSupport}
+            />
+          )}
+
+          {section === 'INVENTORY' && inventoryIncluded && !lockedSections.INVENTORY && invData && (
             <div className="space-y-6">
               <form
                 onSubmit={globalFormAction(guard(async (e) => {
@@ -1334,7 +1401,17 @@ export function OwnerDashboard({
             </div>
           )}
 
-          {section === 'GAMES' && gamesData && (
+          {section === 'GAMES' && (!gamesIncluded || lockedSections.GAMES) && (
+            <FeatureLocked
+              feature={lockedSections.GAMES || 'games_enabled'}
+              role="OWNER"
+              lang={userLang}
+              onUpgrade={goToPlans}
+              onContactSupport={goToSupport}
+            />
+          )}
+
+          {section === 'GAMES' && gamesIncluded && !lockedSections.GAMES && gamesData && (
             <div className="space-y-6">
               {/* Game Availability & Points Config */}
               <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5">

@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { EdButton } from './Primitives';
 import { localizeActionText } from '../../lib/action-language';
 
-type Confirmation = { title: string; description: string; confirmLabel?: string; okOnly?: boolean };
+type Confirmation = {
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  okOnly?: boolean;
+  tone?: 'danger' | 'primary';
+};
 let presenter: ((request: Confirmation) => Promise<boolean>) | undefined;
 export function confirmAction(request: Confirmation): Promise<boolean> {
   return presenter ? presenter(request) : Promise.resolve(false);
@@ -35,7 +41,7 @@ export function ConfirmationHost() {
       <p id="ed-confirm-description">{request.description}</p>
       <div className="flex justify-end gap-2">
         {!request.okOnly && <EdButton type="button" variant="outline" onClick={() => finish(false)}>{localizeActionText('Cancel')}</EdButton>}
-        <EdButton type="button" variant="danger" onClick={() => finish(true)}>{localizeActionText(request.confirmLabel || 'Confirm')}</EdButton>
+        <EdButton type="button" variant={request.tone || 'danger'} onClick={() => finish(true)}>{localizeActionText(request.confirmLabel || 'Confirm')}</EdButton>
       </div>
     </>}
   </dialog>;

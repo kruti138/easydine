@@ -1,4 +1,7 @@
 import { EdButton as GlobalButton } from '../ui/Primitives';
+import { FeatureLocked } from '../ui/FeatureLocked';
+import type { LanguageCode } from '../../lib/i18n';
+import { classifySubscriptionError } from '../../lib/subscription-restrictions';
 import {
   Award,
   Flame,
@@ -78,6 +81,8 @@ interface WaitAndPlayHubProps {
   slug: string;
   tableNumber: string;
   tableSessionId: string;
+  lang?: LanguageCode;
+  onBackToMenu?: () => void;
   onApplyCoupon?: (code: string) => void;
 }
 
@@ -85,11 +90,14 @@ export function WaitAndPlayHub({
   slug,
   tableNumber,
   tableSessionId,
+  lang,
+  onBackToMenu,
   onApplyCoupon,
 }: WaitAndPlayHubProps) {
   const [guestKey] = useState(() => `table_${tableSessionId.slice(0, 12)}`);
   const [playerName, setPlayerName] = useState(`Table ${tableNumber} Guest`);
   const [hub, setHub] = useState<HubData | null>(null);
+  const [hubUnavailable, setHubUnavailable] = useState(false);
   const [activeGame, setActiveGame] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<'GAMES' | 'WALLET' | 'LEADERBOARD'>('GAMES');
   const [lbPeriod, setLbPeriod] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY'>('ALL');
@@ -103,9 +111,19 @@ export function WaitAndPlayHub({
           playerName
         )}&period=${period}`
       );
+      setHubUnavailable(false);
       setHub(data);
-    } catch {
-      // handled gracefully
+    } catch (error) {
+      const classified = classifySubscriptionError(error, 'CUSTOMER_GAMES', lang);
+      if (
+        classified.kind === 'CUSTOMER_FEATURE_UNAVAILABLE' ||
+        classified.kind === 'FEATURE_LOCKED' ||
+        classified.kind === 'SUBSCRIPTION_EXPIRED' ||
+        classified.kind === 'SUBSCRIPTION_SUSPENDED' ||
+        classified.kind === 'PERMISSION_DENIED'
+      ) {
+        setHubUnavailable(true);
+      }
     }
   };
 
@@ -132,6 +150,17 @@ export function WaitAndPlayHub({
       setRedeemMsg(err instanceof Error ? err.message : 'Unable to redeem reward');
     }
   };
+
+  if (hubUnavailable) {
+    return (
+      <FeatureLocked
+        feature="CUSTOMER_GAMES"
+        role="CUSTOMER"
+        lang={lang}
+        onBackToMenu={onBackToMenu}
+      />
+    );
+  }
 
   if (!hub) {
     return (

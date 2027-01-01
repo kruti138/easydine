@@ -140,6 +140,12 @@ function AppContent() {
   const route = parseRoute(locationState.pathname, locationState.search);
   const shouldRestoreStaffSession = route.view !== 'CUSTOMER' && route.view !== 'INVITE';
 
+  useEffect(() => {
+    if (route.view === 'CUSTOMER') return;
+    const lang = authUser?.preferences?.language;
+    document.documentElement.lang = lang === 'gu' || lang === 'hi' ? lang : 'en';
+  }, [authUser?.preferences?.language, route.view]);
+
   // Restore the short-lived access token from the HttpOnly refresh session.
   useEffect(() => {
     if (!shouldRestoreStaffSession || authChecked) return;

@@ -34,6 +34,7 @@ import {
   cancelOwnerSubscriptionRequest,
   submitSubscriptionRequest,
 } from '../services/subscription-requests.ts';
+import { getRestaurantEntitlement } from '../services/subscription-lifecycle.ts';
 import { lockPlanCapacity, requirePlanFeature } from '../services/plan-entitlements.ts';
 import { idempotentAction, IdempotencyConflict } from '../services/action-idempotency.ts';
 import {
@@ -497,7 +498,7 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     return;
   }
   if (view === 'manager') {
-    const [restaurant, kpis, activeOrders, paymentBreakdown] = await Promise.all([
+    const [restaurant, kpis, activeOrders, paymentBreakdown, ent] = await Promise.all([
       db.prepare('SELECT name, currency_symbol, operational_status, operational_timezone, operational_hours FROM restaurants WHERE id = ?').get(restaurantId),
       db.prepare(`
         SELECT
@@ -521,8 +522,22 @@ router.get('/overview', async (req: AuthedRequest, res) => {
         ORDER BY o.created_at DESC LIMIT 8
       `).all(restaurantId),
       loadPaymentBreakdown(db, restaurantId),
+      getRestaurantEntitlement(restaurantId),
     ]);
-    res.json({ restaurant, kpis, activeOrders, paymentBreakdown });
+    res.json({
+      restaurant,
+      kpis,
+      activeOrders,
+      paymentBreakdown,
+      entitlement: ent
+        ? {
+            isOperational: ent.isOperational,
+            gamesEnabled: ent.gamesEnabled,
+            analyticsEnabled: ent.analyticsEnabled,
+            inventoryEnabled: ent.inventoryEnabled,
+          }
+        : undefined,
+    });
     return;
   }
   const summary = view === 'summary';
@@ -938,11 +953,15 @@ router.post('/menu-items', requireActiveSubscription, async (req: AuthedRequest,
     return { kind: 'created' as const, saved };
   }, result => result.kind === 'created'));
   if (created.kind === 'plan') {
-    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding menu items.' });
+    res.status(409).json({ error: 'Your restaurant subscription plan is not configured. Contact SoftDine Support before adding menu items.' });
     return;
   }
   if (created.kind === 'limit') {
-    res.status(403).json({ error: 'Menu item limit reached for the current plan.' });
+    res.status(403).json({
+      error: 'Menu item limit reached for your current subscription plan. Upgrade your plan to add more menu items.',
+      code: 'PLAN_LIMIT_REACHED',
+      limitType: 'menuItems',
+    });
     return;
   }
 
@@ -1152,11 +1171,15 @@ router.post('/tables', requireActiveSubscription, async (req: AuthedRequest, res
     return table ? { kind: 'created' as const, table } : { kind: 'duplicate' as const };
   });
   if (created.kind === 'plan') {
-    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding tables.' });
+    res.status(409).json({ error: 'Your restaurant subscription plan is not configured. Contact SoftDine Support before adding tables.' });
     return;
   }
   if (created.kind === 'limit') {
-    res.status(403).json({ error: 'Restaurant table limit reached for the current plan.' });
+    res.status(403).json({
+      error: 'Table limit reached for your current subscription plan. Upgrade your plan to add more tables.',
+      code: 'PLAN_LIMIT_REACHED',
+      limitType: 'tables',
+    });
     return;
   }
   if (created.kind === 'floor') {
@@ -1499,11 +1522,15 @@ router.post('/staff', ownerOnly, requireActiveSubscription, async (req: AuthedRe
     return { kind: 'created' as const, staffMember };
   });
   if (created.kind === 'plan') {
-    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before adding staff.' });
+    res.status(409).json({ error: 'Your restaurant subscription plan is not configured. Contact SoftDine Support before adding staff.' });
     return;
   }
   if (created.kind === 'limit') {
-    res.status(403).json({ error: 'Staff limit reached for the current plan.' });
+    res.status(403).json({
+      error: 'Staff account limit reached for your current subscription plan. Upgrade your plan to add more team members.',
+      code: 'PLAN_LIMIT_REACHED',
+      limitType: 'staff',
+    });
     return;
   }
   const staffMember = created.staffMember;
@@ -1564,7 +1591,11 @@ router.patch('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
     );
   });
   if (!updated) {
-    res.status(403).json({ error: 'Staff limit reached or restaurant plan is not configured.' });
+    res.status(403).json({
+      error: 'Staff account limit reached for your current subscription plan. Upgrade your plan to add more team members.',
+      code: 'PLAN_LIMIT_REACHED',
+      limitType: 'staff',
+    });
     return;
   }
   const staffMember = updated;
@@ -1706,11 +1737,15 @@ router.post('/staff/invite', ownerOnly, requireActiveSubscription, async (req: A
     return;
   }
   if (created.kind === 'plan') {
-    res.status(409).json({ error: 'Restaurant plan is not configured. Contact support before inviting staff.' });
+    res.status(409).json({ error: 'Your restaurant subscription plan is not configured. Contact SoftDine Support before inviting staff.' });
     return;
   }
   if (created.kind === 'limit') {
-    res.status(403).json({ error: 'Staff limit reached for the current plan.' });
+    res.status(403).json({
+      error: 'Staff account limit reached for your current subscription plan. Upgrade your plan to invite more team members.',
+      code: 'PLAN_LIMIT_REACHED',
+      limitType: 'staff',
+    });
     return;
   }
   const invitation = created.invitation;

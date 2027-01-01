@@ -255,9 +255,18 @@ async function throwApiError(res: Response): Promise<never> {
     const wait = seconds > 60 ? Math.ceil(seconds / 60) + ' minutes' : seconds + ' seconds';
     message = seconds > 0 ? `Too many attempts. Try again in ${wait}.` : 'Too many attempts. Please try again later.';
   }
-  const err = new Error(message) as Error & { status?: number; requiresPin?: boolean; code?: string; details?: Record<string, number> };
+  const err = new Error(message) as Error & {
+    status?: number;
+    requiresPin?: boolean;
+    code?: string;
+    feature?: string;
+    featureName?: string;
+    details?: Record<string, number>;
+  };
   err.status = res.status;
   if (typeof errJson?.code === 'string') err.code = errJson.code;
+  if (typeof errJson?.feature === 'string') err.feature = errJson.feature;
+  if (typeof errJson?.featureName === 'string') err.featureName = errJson.featureName;
   if (errJson?.details && res.status === 409) err.details = errJson.details;
   if (errJson?.requiresPin) err.requiresPin = true;
   throw err;

@@ -1244,17 +1244,19 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
             )}
 
             {/* While Waiting Prompt */}
-            <div className="p-5 rounded-2xl bg-gradient-to-r from-[#FFF3E8] to-[#ECFDF5] border border-[#FC8019]/25 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <div className="text-sm font-extrabold text-[#202124]">{t(lang, 'taglinePlay')}</div>
-                <div className="text-xs text-[#686B78] mt-0.5">
-                  Play Spice Quiz, Spin &amp; Win, or Table Challenge while our kitchen prepares your dishes.
+            {restaurant?.gamesEnabled === true && (
+              <div className="p-5 rounded-2xl bg-gradient-to-r from-[#FFF3E8] to-[#ECFDF5] border border-[#FC8019]/25 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-extrabold text-[#202124]">{t(lang, 'taglinePlay')}</div>
+                  <div className="text-xs text-[#686B78] mt-0.5">
+                    Play Spice Quiz, Spin &amp; Win, or Table Challenge while our kitchen prepares your dishes.
+                  </div>
                 </div>
+                <EdButton onClick={() => setTab('PLAY')}>
+                  <Gamepad2 className="w-4 h-4" /> Play Games
+                </EdButton>
               </div>
-              <EdButton onClick={() => setTab('PLAY')}>
-                <Gamepad2 className="w-4 h-4" /> Play Games
-              </EdButton>
-            </div>
+            )}
           </div>
         )}
 
@@ -1277,6 +1279,8 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
                 slug={slug}
                 tableNumber={table.tableNumber}
                 tableSessionId={tableSession!.id}
+                lang={lang}
+                onBackToMenu={() => setTab('MENU')}
                 onApplyCoupon={(code) => {
                   setCouponInput(code);
                   setTab('MENU');

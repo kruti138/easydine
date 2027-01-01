@@ -282,6 +282,7 @@ export function MySubscriptionPanel({ subData, currencySymbol = '₹', onUpdated
       </EdCard>
 
       {/* Plan Catalog */}
+      <div id="subscription-plans" className="scroll-mt-20">
       <EdCard className="p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -376,6 +377,7 @@ export function MySubscriptionPanel({ subData, currencySymbol = '₹', onUpdated
           })}
         </div>
       </EdCard>
+      </div>
 
       {/* Subscription Requests History */}
       <EdCard className="p-5 sm:p-6 space-y-3">
