@@ -35,6 +35,7 @@ import { RestaurantSearch, type RestaurantSuggestion } from '../components/Resta
 import { EmailOtpForm, type EmailOtpFlow } from '../components/EmailOtpForm';
 import { DishVisual } from '../components/DishVisual';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { RestaurantLogo } from '../components/ui/RestaurantLogo';
 import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
 import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
 import { roleDefaultPath, type AuthUser } from '../lib/auth-user';
@@ -972,15 +973,13 @@ export function LandingHub({
 
                       <div className="p-5 space-y-3">
                         <div className="flex items-start gap-3">
-                          {rest.logo_url && (
-                            <img
-                              src={rest.logo_url}
-                              alt={`${rest.name} logo`}
-                              width={40}
-                              height={40}
-                              className="w-10 h-10 rounded-xl object-cover border border-[#E5E7EB] shrink-0"
-                            />
-                          )}
+                          <RestaurantLogo
+                            src={rest.logo_url}
+                            name={rest.name}
+                            size={40}
+                            hideOnError
+                            className="w-10 h-10 rounded-xl object-cover border border-[#E5E7EB] bg-white shrink-0"
+                          />
                           <div className="min-w-0 flex-1">
                             <h3 className="text-base sm:text-lg font-bold text-[#202124] leading-snug truncate">{rest.name}</h3>
                             <div className="text-xs font-semibold text-[#C45100] mt-0.5 truncate">

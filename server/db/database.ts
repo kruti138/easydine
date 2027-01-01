@@ -1,6 +1,9 @@
 import { recordDatabaseOperation, recordPoolState, timed } from '../lib/timing.ts';
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
+import dns from 'node:dns';
+import { Resolver } from 'node:dns/promises';
+import net from 'node:net';
 import path from 'node:path';
 import pg, { type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 import { getSecurityConfig, getTablePinPepper } from '../config/security.ts';
@@ -258,20 +261,136 @@ export function getDatabasePoolState(): { total: number; idle: number; waiting: 
   return dbInstance?.getPoolState() ?? { total: 0, idle: 0, waiting: 0 };
 }
 
+const DNS_FALLBACK_TTL_MS = 60_000;
+const dnsFallbackCache = new Map<string, { addresses: dns.LookupAddress[]; expiresAt: number }>();
+let fallbackResolver: Resolver | null = null;
+
+function getFallbackResolver(): Resolver {
+  if (!fallbackResolver) {
+    fallbackResolver = new Resolver();
+    fallbackResolver.setServers(['1.1.1.1', '8.8.8.8']);
+  }
+  return fallbackResolver;
+}
+
+async function resolveWithFallback(hostname: string, family?: number | string): Promise<dns.LookupAddress[]> {
+  const cacheKey = `${hostname}:${family ?? 0}`;
+  const cached = dnsFallbackCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.addresses;
+  }
+
+  const resolver = getFallbackResolver();
+  const want4 = family !== 6;
+  const want6 = family !== 4;
+  const [v4, v6] = await Promise.all([
+    want4 ? resolver.resolve4(hostname).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+    want6 ? resolver.resolve6(hostname).catch(() => [] as string[]) : Promise.resolve([] as string[]),
+  ]);
+  const addresses: dns.LookupAddress[] = [
+    ...v4.map((address) => ({ address, family: 4 })),
+    ...v6.map((address) => ({ address, family: 6 })),
+  ];
+  if (addresses.length > 0) {
+    dnsFallbackCache.set(cacheKey, { addresses, expiresAt: Date.now() + DNS_FALLBACK_TTL_MS });
+  }
+  return addresses;
+}
+
+const fallbackDnsLookup: net.LookupFunction = (hostname, options, callback) => {
+  dns.lookup(hostname, options, (err, address, family) => {
+    if (!err) {
+      if (options.all) {
+        (callback as unknown as (err: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[]) => void)(
+          null,
+          address as unknown as dns.LookupAddress[]
+        );
+      } else {
+        callback(null, address as unknown as string, family);
+      }
+      return;
+    }
+
+    const code = (err as NodeJS.ErrnoException).code;
+    if (
+      !['ENOTFOUND', 'EAI_AGAIN'].includes(code ?? '') ||
+      net.isIP(hostname) !== 0 ||
+      hostname.toLowerCase() === 'localhost'
+    ) {
+      callback(err, '', 4);
+      return;
+    }
+
+    resolveWithFallback(hostname, options.family)
+      .then((addresses) => {
+        if (addresses.length === 0) {
+          callback(err, '', 4);
+          return;
+        }
+        if (options.all) {
+          (callback as unknown as (err: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[]) => void)(
+            null,
+            addresses
+          );
+        } else {
+          callback(null, addresses[0].address, addresses[0].family);
+        }
+      })
+      .catch(() => {
+        callback(err, '', 4);
+      });
+  });
+};
+
+function createPostgresSocketStream(): net.Socket {
+  const socket = new net.Socket();
+  const originalConnect = socket.connect.bind(socket);
+  socket.connect = ((portOrOptions: unknown, hostOrListener?: unknown, listener?: unknown) => {
+    if (typeof portOrOptions === 'number' && typeof hostOrListener === 'string') {
+      return originalConnect(
+        {
+          port: portOrOptions,
+          host: hostOrListener,
+          lookup: fallbackDnsLookup,
+        },
+        typeof listener === 'function' ? (listener as () => void) : undefined
+      );
+    }
+    return originalConnect(
+      portOrOptions as net.SocketConnectOpts,
+      hostOrListener as (() => void) | undefined
+    );
+  }) as typeof socket.connect;
+  return socket;
+}
+
 function verifiedTlsConnectionString(connectionString: string): string {
-  if (process.env.NODE_ENV !== 'production') return connectionString;
-  const parsed = new URL(connectionString);
+  const isProd = process.env.NODE_ENV === 'production';
+  let parsed: URL;
+  try {
+    parsed = new URL(connectionString);
+  } catch {
+    if (!isProd) return connectionString;
+    throw new Error('DATABASE_URL must use a PostgreSQL URL');
+  }
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
     throw new Error('DATABASE_URL must use a PostgreSQL URL');
   }
   const mode = parsed.searchParams.get('sslmode');
   if (mode === 'disable' || mode === 'no-verify') {
-    throw new Error('Production PostgreSQL connections must verify the server certificate');
+    if (isProd) {
+      throw new Error('Production PostgreSQL connections must verify the server certificate');
+    }
+    return connectionString;
   }
-  // pg-connection-string warns that `require` is ambiguous/deprecated. Explicitly
-  // request hostname and certificate verification for Neon and migration URLs.
-  parsed.searchParams.set('sslmode', 'verify-full');
-  return parsed.toString();
+  // pg-connection-string warns that `require`, `prefer`, and `verify-ca` are
+  // ambiguous/deprecated aliases. Normalize them to `verify-full` everywhere
+  // (and always enforce `verify-full` in production).
+  if (isProd || mode === 'require' || mode === 'prefer' || mode === 'verify-ca') {
+    parsed.searchParams.set('sslmode', 'verify-full');
+    return parsed.toString();
+  }
+  return connectionString;
 }
 
 export function getDatabaseUrl(): string {
@@ -307,6 +426,7 @@ export function createDatabase(connectionString: string): Database {
 
   const pool = new Pool({
     connectionString,
+    stream: createPostgresSocketStream,
     max: maxConnections,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis,

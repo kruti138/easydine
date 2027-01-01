@@ -17,6 +17,7 @@ import {
   getImageFolder,
   getTransformation,
   isCloudinaryConfigured,
+  resolveImageAssetTarget,
   validateCloudinaryFolderSegment,
 } from '../server/services/cloudinary.ts';
 
@@ -69,6 +70,20 @@ describe('Cloudinary integration foundations', () => {
     process.env.CLOUDINARY_API_KEY = 'test-key';
     process.env.CLOUDINARY_API_SECRET = 'test-secret';
     expect(isCloudinaryConfigured()).toBe(true);
+  });
+
+  it('assigns distinct image_assets targets so logo and cover never overwrite or delete each other', () => {
+    const logo = resolveImageAssetTarget('logo', 'rest_1', 'user_1');
+    const cover = resolveImageAssetTarget('cover', 'rest_1', 'user_1');
+    const branding = resolveImageAssetTarget('branding', 'rest_1', 'user_1');
+    const profile = resolveImageAssetTarget('profile', 'rest_1', 'user_1');
+    const menu = resolveImageAssetTarget('menu', 'rest_1', 'user_1', 'item_1');
+    const category = resolveImageAssetTarget('category', 'rest_1', 'user_1', 'cat_1');
+
+    const keys = [logo, cover, branding, profile, menu, category].map((t) => `${t.ownerType}:${t.ownerId}`);
+    expect(new Set(keys).size).toBe(6);
+    expect(logo).toEqual({ ownerType: 'RESTAURANT_LOGO', ownerId: 'rest_1' });
+    expect(cover).toEqual({ ownerType: 'RESTAURANT_COVER', ownerId: 'rest_1' });
   });
 
   it('supports controlled replacement and deletion public-ID safety', () => {

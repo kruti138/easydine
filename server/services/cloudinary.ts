@@ -27,6 +27,34 @@ export function validateCloudinaryFolderSegment(value: string): boolean {
   return /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 }
 
+/**
+ * Maps each uploaded image kind to a unique `(ownerType, ownerId)` slot in
+ * `image_assets` so restaurant logo, cover, branding, and user profile images
+ * never collide on `(restaurant_id, owner_type, owner_id)` and overwrite/delete
+ * one another.
+ */
+export function resolveImageAssetTarget(
+  kind: ImageKind,
+  restaurantId: string,
+  userId?: string,
+  requestedOwnerId?: unknown
+): { ownerType: string; ownerId: string } {
+  switch (kind) {
+    case 'logo':
+      return { ownerType: 'RESTAURANT_LOGO', ownerId: restaurantId };
+    case 'cover':
+      return { ownerType: 'RESTAURANT_COVER', ownerId: restaurantId };
+    case 'branding':
+      return { ownerType: 'RESTAURANT_BRANDING', ownerId: restaurantId };
+    case 'profile':
+      return { ownerType: 'USER_PROFILE', ownerId: String(userId || restaurantId) };
+    case 'menu':
+      return { ownerType: 'MENU_ITEM', ownerId: String(requestedOwnerId || '') };
+    case 'category':
+      return { ownerType: 'CATEGORY', ownerId: String(requestedOwnerId || '') };
+  }
+}
+
 export function getImageFolder(restaurantId: string, kind: ImageKind): string {
   if (!validateCloudinaryFolderSegment(restaurantId)) throw new Error('Invalid restaurant identifier');
   const environment = process.env.NODE_ENV === 'production' ? 'production' : 'test';

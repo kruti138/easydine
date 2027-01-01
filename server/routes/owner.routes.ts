@@ -21,7 +21,7 @@ import { z } from 'zod';
 import multer from 'multer';
 import sharp from 'sharp';
 import rateLimit from 'express-rate-limit';
-import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
+import { deleteImage, getDeliveryUrl, resolveImageAssetTarget, uploadImage, type ImageKind } from '../services/cloudinary.ts';
 import {
   applyVerifiedSubscriptionTransaction,
   buildPlanChangeQuote,
@@ -124,19 +124,19 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
       return;
     }
 
-    let ownerType = 'RESTAURANT';
-    let ownerId = restaurantId;
+    const { ownerType, ownerId } = resolveImageAssetTarget(
+      kind,
+      restaurantId,
+      req.user?.userId,
+      req.body.ownerId
+    );
     if (kind === 'menu') {
-      ownerType = 'MENU_ITEM';
-      ownerId = String(req.body.ownerId || '');
       const item = await db.prepare('SELECT id FROM menu_items WHERE id = ? AND restaurant_id = ?').get(ownerId, restaurantId);
       if (!item) {
         res.status(404).json({ error: 'Menu item not found' });
         return;
       }
     } else if (kind === 'category') {
-      ownerType = 'CATEGORY';
-      ownerId = String(req.body.ownerId || '');
       const category = await db.prepare('SELECT id FROM categories WHERE id = ? AND restaurant_id = ?').get(ownerId, restaurantId);
       if (!category) {
         res.status(404).json({ error: 'Category not found' });
@@ -144,9 +144,16 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
       }
     }
 
-    const previous = await db.prepare(
+    let previous = await db.prepare(
       'SELECT * FROM image_assets WHERE restaurant_id = ? AND owner_type = ? AND owner_id = ?'
     ).get(restaurantId, ownerType, ownerId) as Record<string, any> | undefined;
+    // Preserve cleanup for rows created before logo/cover/branding used distinct owner_type values,
+    // without touching a sibling slot's asset.
+    if (!previous && (kind === 'logo' || kind === 'cover' || kind === 'branding')) {
+      previous = await db.prepare(
+        "SELECT * FROM image_assets WHERE restaurant_id = ? AND owner_type = 'RESTAURANT' AND owner_id = ? AND public_id LIKE ?"
+      ).get(restaurantId, restaurantId, `%/${kind}/%`) as Record<string, any> | undefined;
+    }
 
     const uploaded = await uploadImage({
       restaurantId,
@@ -195,6 +202,9 @@ router.post('/images/upload', limitImageUploads, imageUpload.single('image'), as
     }
 
     if (previous?.public_id && previous.public_id !== publicId) {
+      if (previous.owner_type === 'RESTAURANT') {
+        await db.prepare('DELETE FROM image_assets WHERE id = ?').run(previous.id).catch(() => undefined);
+      }
       await deleteImage(String(previous.public_id)).catch(() => undefined);
     }
 
@@ -225,12 +235,27 @@ router.delete('/images/:kind/:ownerId', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const kind = String(req.params.kind) as ImageKind;
-  const ownerType = kind === 'menu' ? 'MENU_ITEM' : kind === 'category' ? 'CATEGORY' : 'RESTAURANT';
-  const ownerId = kind === 'logo' || kind === 'cover' ? restaurantId : req.params.ownerId;
+  if (!['logo', 'cover', 'menu', 'category', 'branding', 'profile'].includes(kind)) {
+    res.status(400).json({ error: 'Unsupported image type' });
+    return;
+  }
+  const { ownerType, ownerId } = resolveImageAssetTarget(
+    kind,
+    restaurantId,
+    req.user?.userId,
+    req.params.ownerId
+  );
   const db = getDb();
-  const asset = await db.prepare(
+  let asset = await db.prepare(
     'SELECT * FROM image_assets WHERE restaurant_id = ? AND owner_type = ? AND owner_id = ?'
   ).get(restaurantId, ownerType, ownerId) as Record<string, any> | undefined;
+  let effectiveOwnerType = ownerType;
+  if (!asset && (kind === 'logo' || kind === 'cover' || kind === 'branding')) {
+    asset = await db.prepare(
+      "SELECT * FROM image_assets WHERE restaurant_id = ? AND owner_type = 'RESTAURANT' AND owner_id = ? AND public_id LIKE ?"
+    ).get(restaurantId, restaurantId, `%/${kind}/%`) as Record<string, any> | undefined;
+    if (asset) effectiveOwnerType = 'RESTAURANT';
+  }
   if (!asset) {
     res.status(404).json({ error: 'Managed image not found' });
     return;
@@ -249,7 +274,7 @@ router.delete('/images/:kind/:ownerId', async (req: AuthedRequest, res) => {
     return;
   }
   await db.prepare('DELETE FROM image_assets WHERE restaurant_id = ? AND owner_type = ? AND owner_id = ?')
-    .run(restaurantId, ownerType, ownerId);
+    .run(restaurantId, effectiveOwnerType, ownerId);
   await deleteImage(String(asset.public_id)).catch(() => undefined);
   res.json({ removed: true });
 });

@@ -1,7 +1,8 @@
 import { formAction as globalFormAction } from '../lib/async-action';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { LoaderCircle, Search, Store } from 'lucide-react';
+import { LoaderCircle, Search } from 'lucide-react';
 import { EdButton } from './ui/Primitives';
+import { RestaurantLogo } from './ui/RestaurantLogo';
 import { apiFetch } from '../lib/api';
 
 export interface RestaurantSuggestion {
@@ -104,8 +105,14 @@ export function RestaurantSearch({ onSearch, onSelect }: {
                   <li key={item.slug} id={id + '-option-' + index} role="option" aria-selected={active === index}
                     onPointerDown={event => event.preventDefault()} onClick={() => select(item)}
                     className={`flex items-center gap-3 p-2.5 cursor-pointer ${active === index ? 'bg-[#FFF3E8]' : 'hover:bg-[#FFF9F3]'}`}>
-                    {image ? <img src={image} alt="" className="w-10 h-10 rounded-lg object-cover shrink-0" /> :
-                      <span className="w-10 h-10 rounded-lg bg-[#FFF3E8] flex items-center justify-center text-[#C45100] shrink-0"><Store className="w-5 h-5" /></span>}
+                    <RestaurantLogo
+                      src={image}
+                      name={item.name}
+                      alt=""
+                      size={40}
+                      className="w-10 h-10 rounded-lg object-cover bg-white shrink-0"
+                      fallbackClassName="w-10 h-10 rounded-lg bg-[#FFF3E8] text-[#C45100] font-bold text-sm flex items-center justify-center shrink-0"
+                    />
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-[#202124] truncate">
                         {start < 0 ? item.name : <>{item.name.slice(0, start)}<mark className="bg-transparent text-[#C45100] font-bold">{item.name.slice(start, start + query.length)}</mark>{item.name.slice(start + query.length)}</>}

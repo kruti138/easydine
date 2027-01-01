@@ -28,6 +28,7 @@ import {
 import { useEffect, useState } from 'react';
 import { StaffManagementPanel, type StaffInvitation, type StaffMember, type StaffSection } from '../components/owner/StaffManagementPanel';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { RestaurantLogo } from '../components/ui/RestaurantLogo';
 import { EdBadge, EdButton, EdCard, EdSkeleton } from '../components/ui/Primitives';
 import { apiFetch, uploadManagedImage } from '../lib/api';
 import { RESTAURANT_TYPE_OPTIONS, VEGETARIAN_CUISINES, VEGETARIAN_DIETARY_TAGS, isVegetarianOnlyRestaurant } from '../lib/vegetarian';
@@ -436,7 +437,14 @@ export function OwnerOnboardingWizard({ user, onComplete, onLogout }: OwnerOnboa
                   </label>
                 </div>
                 {form.logoUrl && (
-                  <img src={form.logoUrl} alt="Logo preview" className="w-16 h-16 rounded-xl object-cover border border-[#E5E7EB] bg-white" />
+                  <RestaurantLogo
+                    src={form.logoUrl}
+                    name={form.name || 'Restaurant'}
+                    alt="Logo preview"
+                    size={64}
+                    className="w-16 h-16 rounded-xl object-cover border border-[#E5E7EB] bg-white"
+                    fallbackClassName="w-16 h-16 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 text-[#C45100] font-extrabold text-xl flex items-center justify-center"
+                  />
                 )}
                 <input value={form.logoUrl} onChange={(e) => setForm({ ...form, logoUrl: e.target.value })} placeholder="Or paste logo URL..." className={inputCls} />
               </div>

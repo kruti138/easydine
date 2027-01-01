@@ -12,6 +12,7 @@ import { OwnerMenuPreview } from '../components/owner/OwnerMenuPreview';
 import { OperatingControls } from '../components/owner/OperatingControls';
 import { MySubscriptionPanel } from '../components/subscription/MySubscriptionPanel';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { RestaurantLogo } from '../components/ui/RestaurantLogo';
 import {
   BarChart3,
   ClipboardList,
@@ -28,6 +29,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Upload,
   UserCog,
   Users,
   UtensilsCrossed,
@@ -150,6 +152,8 @@ export function OwnerDashboard({
         setSettingsForm({
           name: ov.restaurant.name,
           tagline: ov.restaurant.tagline,
+          logoUrl: ov.restaurant.logo_url || '',
+          coverImageUrl: ov.restaurant.cover_image_url || '',
           address: ov.restaurant.address,
           phone: ov.restaurant.phone,
           openingHours: ov.restaurant.opening_hours,
@@ -1587,6 +1591,75 @@ export function OwnerDashboard({
                         </option>
                       ))}
                     </select>
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#202124] ed-ink">Restaurant Logo</span>
+                      <label className="px-2.5 py-1 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer inline-flex items-center gap-1 hover:border-[#FC8019]">
+                        <Upload className="w-3 h-3" /> Upload
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={guard(async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            const uploaded = await uploadManagedImage('logo', file);
+                            setSettingsForm((prev: any) => ({ ...prev, logoUrl: uploaded.imageUrl }));
+                            notify('Restaurant logo uploaded');
+                            void loadOverview(false);
+                          })}
+                        />
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <RestaurantLogo
+                        src={settingsForm.logoUrl}
+                        name={settingsForm.name || overview?.restaurant?.name || 'R'}
+                        size={48}
+                        className="w-12 h-12 rounded-xl object-cover border border-[#E5E7EB] bg-white shrink-0"
+                        fallbackClassName="w-12 h-12 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 text-[#C45100] font-extrabold text-base flex items-center justify-center shrink-0"
+                      />
+                      <span className="text-[11px] text-[#686B78] ed-muted truncate">
+                        {settingsForm.logoUrl ? 'Shown on customer menu & directory' : 'Upload square PNG/JPG/WebP logo'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl ed-surface-subtle bg-[#F9FAFB] border border-[#E5E7EB] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#202124] ed-ink">Cover Image</span>
+                      <label className="px-2.5 py-1 rounded-lg bg-white border border-[#E5E7EB] text-[11px] font-bold text-[#C45100] cursor-pointer inline-flex items-center gap-1 hover:border-[#FC8019]">
+                        <Upload className="w-3 h-3" /> Upload
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={guard(async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            const uploaded = await uploadManagedImage('cover', file);
+                            setSettingsForm((prev: any) => ({ ...prev, coverImageUrl: uploaded.imageUrl }));
+                            notify('Restaurant cover image uploaded');
+                            void loadOverview(false);
+                          })}
+                        />
+                      </label>
+                    </div>
+                    {settingsForm.coverImageUrl ? (
+                      <img
+                        src={settingsForm.coverImageUrl}
+                        alt="Restaurant cover preview"
+                        className="w-full h-12 rounded-xl object-cover border border-[#E5E7EB]"
+                      />
+                    ) : (
+                      <div className="w-full h-12 rounded-xl border border-dashed border-[#D1D5DB] flex items-center justify-center text-[11px] text-[#686B78] ed-muted">
+                        Upload 16:9 banner image
+                      </div>
+                    )}
                   </div>
                 </div>
                 {[

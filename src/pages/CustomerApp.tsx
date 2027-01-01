@@ -28,6 +28,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { DishVisual } from '../components/DishVisual';
 import { CategoryImage } from '../components/CategoryImage';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { RestaurantLogo } from '../components/ui/RestaurantLogo';
 import { EdBadge, EdButton, EdCard, EdDialog, EdEmptyState, EdSearchBar, EdSkeleton } from '../components/ui/Primitives';
 import { DietaryBadges, VegIndicator } from '../components/ui/VegIndicator';
 import { apiFetch, getSocket, setCustomerSocketSession } from '../lib/api';
@@ -659,19 +660,14 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
       <header className="sm:sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E5E7EB]">
         <div className="max-w-5xl mx-auto px-3.5 sm:px-6 min-h-14 py-1.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-1 basis-44 items-center gap-2 min-w-0">
-            {restaurant.logoUrl ? (
-              <img
-                src={restaurant.logoUrl}
-                width={34}
-                height={34}
-                alt={restaurant.name}
-                className="w-8.5 h-8.5 rounded-xl object-cover border border-[#E5E7EB] shrink-0"
-              />
-            ) : (
-              <div className="w-8.5 h-8.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 flex items-center justify-center shrink-0">
-                <UtensilsCrossed className="w-5 h-5 text-[#FC8019]" />
-              </div>
-            )}
+            <RestaurantLogo
+              src={restaurant.logoUrl}
+              name={restaurant.name}
+              alt={restaurant.name}
+              size={34}
+              className="w-8.5 h-8.5 rounded-xl object-cover border border-[#E5E7EB] bg-white shrink-0"
+              fallbackClassName="w-8.5 h-8.5 rounded-xl bg-[#FFF3E8] border border-[#FC8019]/25 text-[#C45100] font-extrabold text-sm flex items-center justify-center shrink-0"
+            />
             <div className="min-w-0">
               <div className="text-sm font-extrabold text-[#202124] [overflow-wrap:anywhere] leading-tight">{restaurant.name}</div>
               <div className="text-[11px] text-[#686B78] flex-wrap flex items-center gap-1.5">
@@ -844,15 +840,13 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
               <div className="relative flex flex-wrap items-end justify-between gap-3">
                 <div className="flex items-end gap-3 min-w-0">
-                  {restaurant.logoUrl && (
-                    <img
-                      src={restaurant.logoUrl}
-                      width={52}
-                      height={52}
-                      alt={`${restaurant.name} logo`}
-                      className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-white bg-white shrink-0 shadow-md"
-                    />
-                  )}
+                  <RestaurantLogo
+                    src={restaurant.logoUrl}
+                    name={restaurant.name}
+                    size={52}
+                    className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border-2 border-white bg-white shrink-0 shadow-md"
+                    fallbackClassName="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#FFF3E8] border-2 border-white text-[#C45100] font-extrabold text-xl flex items-center justify-center shrink-0 shadow-md"
+                  />
                   <div className="min-w-0">
                     <h1 className="text-xl sm:text-3xl font-extrabold text-white tracking-tight [overflow-wrap:anywhere] leading-tight">
                       {restaurant.name}
