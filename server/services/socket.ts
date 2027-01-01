@@ -4,6 +4,7 @@ import { Server as SocketIOServer, type Socket } from 'socket.io';
 import type Redis from 'ioredis';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { getSecurityConfig } from '../config/security.ts';
+import { getRestaurantEntitlement } from './subscription-lifecycle.ts';
 import { getDb } from '../db/database.ts';
 import {
   runWithDatabaseTenantContext,
@@ -400,11 +401,9 @@ export function initSocketIO(httpServer: HttpServer): SocketIOServer {
     const runWithContext = (event: string, work: () => Promise<void>): void => {
       void withSocketDatabaseContext(socket, async () => {
         if (event.startsWith('gameroom:')) {
-          const enabled = await getDb().prepare(`
-            SELECT p.games_enabled FROM restaurants r JOIN plans p ON p.id = r.subscription_plan_id
-            WHERE r.id = ? AND r.is_active = 1
-          `).get(socket.data.restaurantId ?? null);
-          if (enabled?.games_enabled !== 1) {
+          const restId = socket.data.restaurantId as string | undefined;
+          const ent = restId ? await getRestaurantEntitlement(restId) : null;
+          if (!ent || !ent.isOperational || !ent.gamesEnabled) {
             socket.emit('gameroom:error', { error: 'Games are unavailable for this restaurant plan' });
             return;
           }

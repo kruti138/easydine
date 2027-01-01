@@ -1,6 +1,7 @@
 import type { RequestHandler } from 'express';
-import { getDb, type Database } from '../db/database.ts';
+import { type Database } from '../db/database.ts';
 import { resolveTenantRestaurantId, type AuthedRequest } from '../middleware/auth.ts';
+import { getRestaurantEntitlement } from './subscription-lifecycle.ts';
 
 export type PlanCapacity = 'tables' | 'menuItems' | 'staff';
 export type PlanFeature = 'games_enabled' | 'analytics_enabled' | 'inventory_enabled';
@@ -22,12 +23,6 @@ const capacitySql: Record<PlanCapacity, { maximum: string; count: string }> = {
                 WHERE i.restaurant_id = r.id AND i.status = 'PENDING' AND i.expires_at::timestamptz > CURRENT_TIMESTAMP
                   AND (?::text IS NULL OR i.id <> ?::text)))`,
   },
-};
-
-const featureColumn: Record<PlanFeature, string> = {
-  games_enabled: 'games_enabled',
-  analytics_enabled: 'analytics_enabled',
-  inventory_enabled: 'inventory_enabled',
 };
 
 export function hasPlanCapacity(current: number, maximum: number): boolean {
@@ -58,13 +53,27 @@ export function requirePlanFeature(feature: PlanFeature): RequestHandler {
   return async (req, res, next) => {
     const restaurantId = resolveTenantRestaurantId(req as AuthedRequest, res);
     if (!restaurantId) return;
-    const column = featureColumn[feature];
-    const row = await getDb().prepare(`
-      SELECT p.${column} AS enabled
-      FROM restaurants r LEFT JOIN plans p ON p.id = r.subscription_plan_id
-      WHERE r.id = ?
-    `).get(restaurantId) as { enabled: number | null } | undefined;
-    if (row?.enabled !== 1) {
+    const ent = await getRestaurantEntitlement(restaurantId);
+    if (!ent) {
+      res.status(404).json({ error: 'Restaurant not found' });
+      return;
+    }
+    if (!ent.isOperational) {
+      res.status(403).json({
+        error: ent.isSuspended
+          ? 'Your SoftDine subscription is currently suspended. Contact SoftDine support for assistance.'
+          : 'Your SoftDine subscription has expired. Renew your subscription to resume restaurant operations.',
+        code: ent.isSuspended ? 'SUBSCRIPTION_SUSPENDED' : 'SUBSCRIPTION_EXPIRED',
+      });
+      return;
+    }
+    const enabled =
+      feature === 'games_enabled'
+        ? ent.gamesEnabled
+        : feature === 'analytics_enabled'
+          ? ent.analyticsEnabled
+          : ent.inventoryEnabled;
+    if (!enabled) {
       const labels: Record<PlanFeature, string> = {
         games_enabled: 'Customer games',
         analytics_enabled: 'Advanced analytics and reports',

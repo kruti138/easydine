@@ -22,6 +22,18 @@ import multer from 'multer';
 import sharp from 'sharp';
 import rateLimit from 'express-rate-limit';
 import { deleteImage, getDeliveryUrl, uploadImage, type ImageKind } from '../services/cloudinary.ts';
+import {
+  applyVerifiedSubscriptionTransaction,
+  buildPlanChangeQuote,
+  createSubscriptionOrder,
+  getSubscriptionOverview,
+  requireActiveSubscription,
+  verifyRazorpaySignature,
+} from '../services/subscription-lifecycle.ts';
+import {
+  cancelOwnerSubscriptionRequest,
+  submitSubscriptionRequest,
+} from '../services/subscription-requests.ts';
 import { lockPlanCapacity, requirePlanFeature } from '../services/plan-entitlements.ts';
 import { idempotentAction, IdempotencyConflict } from '../services/action-idempotency.ts';
 import {
@@ -618,7 +630,7 @@ router.get('/menu', async (req: AuthedRequest, res) => {
   res.json({ categories, stations, items });
 });
 
-router.post('/categories', async (req: AuthedRequest, res) => {
+router.post('/categories', requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { name, description, sortOrder, dietaryType } = req.body as {
@@ -770,7 +782,7 @@ router.delete('/categories/:categoryId', async (req: AuthedRequest, res) => {
   res.json({ deleted: true });
 });
 
-router.post('/menu-items', async (req: AuthedRequest, res) => {
+router.post('/menu-items', requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const {
@@ -912,7 +924,7 @@ router.post('/menu-items', async (req: AuthedRequest, res) => {
   res.status(201).json({ item: { ...created.saved, dietaryTags: normalizedTags } });
 });
 
-router.patch('/menu-items/:itemId', async (req: AuthedRequest, res) => {
+router.patch('/menu-items/:itemId', requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const db = getDb();
@@ -1073,7 +1085,7 @@ router.get('/tables', async (req: AuthedRequest, res) => {
   });
 });
 
-router.post('/tables', async (req: AuthedRequest, res) => {
+router.post('/tables', requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { tableNumber, label, capacity, floorId, assignedWaiterId } = req.body as Record<string, any>;
@@ -1402,7 +1414,7 @@ router.delete('/staff-sections/:sectionId', ownerOnly, async (req: AuthedRequest
   res.status(400).json({ error: 'Default staff sections cannot be deleted' });
 });
 
-router.post('/staff', ownerOnly, async (req: AuthedRequest, res) => {
+router.post('/staff', ownerOnly, requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { name, email, phone, password, role, sectionId, departmentName, permissions } = req.body as Record<string, any>;
@@ -1580,7 +1592,7 @@ router.delete('/staff/:staffId', ownerOnly, async (req: AuthedRequest, res) => {
   res.json({ deleted: true });
 });
 
-router.post('/staff/invite', ownerOnly, async (req: AuthedRequest, res) => {
+router.post('/staff/invite', ownerOnly, requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { fullName, email, phone, role, sectionId, departmentName, permissions } = req.body as Record<string, any>;
@@ -1894,7 +1906,7 @@ router.get('/crm', async (req: AuthedRequest, res) => {
   res.json({ customers, coupons, reviews });
 });
 
-router.post('/coupons', ownerOnly, async (req: AuthedRequest, res) => {
+router.post('/coupons', ownerOnly, requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { code, title, rewardType, value, minOrderAmount, expiryDays } = req.body as Record<string, any>;
@@ -2039,7 +2051,7 @@ router.patch('/games/spin-slices/:sliceId', ownerOnly, async (req: AuthedRequest
   res.json({ slice: updated });
 });
 
-router.post('/games/campaigns', ownerOnly, async (req: AuthedRequest, res) => {
+router.post('/games/campaigns', ownerOnly, requireActiveSubscription, async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
   const { title, description, targetGameCode, rewardText, promoCode } = req.body as Record<string, string>;
@@ -2208,13 +2220,188 @@ router.put('/settings', ownerOnly, async (req: AuthedRequest, res) => {
 router.get('/subscription', async (req: AuthedRequest, res) => {
   const restaurantId = resolveTenantRestaurantId(req, res);
   if (!restaurantId) return;
-  const db = getDb();
-  const [plans, restaurant, history] = await Promise.all([
-    db.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC').all(),
-    db.prepare('SELECT subscription_plan_id, subscription_status, billing_cycle, subscription_ends_at FROM restaurants WHERE id = ?').get(restaurantId),
-    db.prepare('SELECT s.*, p.name as plan_name FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.restaurant_id = ? ORDER BY s.created_at DESC').all(restaurantId),
-  ]);
-  res.json({ plans, restaurant, history });
+  const overview = await getSubscriptionOverview(restaurantId);
+  if (!overview) {
+    res.status(404).json({ error: 'Restaurant not found' });
+    return;
+  }
+  res.json(overview);
+});
+
+router.post('/subscription/quote', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const parsed = z.object({
+    targetPlanId: z.string().trim().min(1),
+    actionType: z.enum(['NEW_SUBSCRIPTION', 'TRIAL_CONVERSION', 'RENEWAL', 'UPGRADE', 'DOWNGRADE', 'REACTIVATION', 'BILLING_CYCLE_CHANGE']),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid subscription quote request' });
+    return;
+  }
+  try {
+    const quote = await buildPlanChangeQuote({
+      restaurantId,
+      targetPlanIdOrCode: parsed.data.targetPlanId,
+      actionType: parsed.data.actionType,
+      billingCycle: parsed.data.billingCycle,
+    });
+    res.json(quote);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to generate quote' });
+  }
+});
+
+router.post('/subscription/requests', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId || !req.user) return;
+  const parsed = z.object({
+    targetPlanId: z.string().trim().min(1),
+    actionType: z.enum(['NEW_SUBSCRIPTION', 'TRIAL_CONVERSION', 'RENEWAL', 'UPGRADE', 'DOWNGRADE', 'REACTIVATION', 'BILLING_CYCLE_CHANGE']),
+    billingCycle: z.enum(['MONTHLY', 'YEARLY']).optional(),
+    ownerNote: z.string().trim().max(500).optional(),
+    keepTableIds: z.array(z.string()).optional(),
+    keepStaffIds: z.array(z.string()).optional(),
+    idempotencyKey: z.string().trim().min(8).max(128),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid subscription request payload' });
+    return;
+  }
+  try {
+    const result = await submitSubscriptionRequest({
+      restaurantId,
+      userId: req.user.userId,
+      targetPlanId: parsed.data.targetPlanId,
+      actionType: parsed.data.actionType,
+      billingCycle: parsed.data.billingCycle,
+      ownerNote: parsed.data.ownerNote,
+      keepTableIds: parsed.data.keepTableIds,
+      keepStaffIds: parsed.data.keepStaffIds,
+      idempotencyKey: parsed.data.idempotencyKey,
+    });
+    const overview = await getSubscriptionOverview(restaurantId);
+    res.status(result.deduplicated ? 200 : 201).json({
+      ...result,
+      overview,
+      message: 'Your subscription request has been submitted successfully. Our team will contact you shortly.',
+    });
+  } catch (error) {
+    res.status(409).json({ error: error instanceof Error ? error.message : 'Unable to submit subscription request' });
+  }
+});
+
+router.post('/subscription/requests/:requestId/cancel', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId || !req.user) return;
+  try {
+    const cancelled = await cancelOwnerSubscriptionRequest({
+      restaurantId,
+      userId: req.user.userId,
+      requestId: req.params.requestId,
+    });
+    const overview = await getSubscriptionOverview(restaurantId);
+    res.json({ cancelled, overview });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to cancel request' });
+  }
+});
+
+router.post('/subscription/order', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId || !req.user) return;
+  const parsed = z.object({
+    quotePayload: z.object({
+      restaurantId: z.string(),
+      actionType: z.enum(['NEW_SUBSCRIPTION', 'TRIAL_CONVERSION', 'RENEWAL', 'UPGRADE', 'DOWNGRADE']),
+      currentPlanId: z.string().nullable(),
+      targetPlanId: z.string(),
+      billingCycle: z.enum(['MONTHLY', 'YEARLY']),
+      amountPaise: z.number().int().nonnegative(),
+      taxPaise: z.number().int().nonnegative(),
+      totalPaise: z.number().int().positive(),
+      effectiveAt: z.string(),
+      expiresAt: z.string(),
+      quoteExpiresAtMs: z.number().int(),
+    }),
+    quoteSignature: z.string().min(64),
+    idempotencyKey: z.string().trim().min(8).max(128),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid subscription order request' });
+    return;
+  }
+  try {
+    const order = await createSubscriptionOrder({
+      restaurantId,
+      userId: req.user.userId,
+      quotePayload: parsed.data.quotePayload,
+      quoteSignature: parsed.data.quoteSignature,
+      idempotencyKey: parsed.data.idempotencyKey,
+    });
+    res.json(order);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to create subscription order' });
+  }
+});
+
+router.post('/subscription/verify', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const parsed = z.object({
+    razorpayOrderId: z.string().trim().min(1),
+    razorpayPaymentId: z.string().trim().min(1),
+    razorpaySignature: z.string().trim().min(64),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid payment verification payload' });
+    return;
+  }
+  if (!verifyRazorpaySignature(parsed.data.razorpayOrderId, parsed.data.razorpayPaymentId, parsed.data.razorpaySignature)) {
+    res.status(400).json({ error: 'Payment signature verification failed' });
+    return;
+  }
+  try {
+    const result = await applyVerifiedSubscriptionTransaction({
+      restaurantId,
+      razorpayOrderId: parsed.data.razorpayOrderId,
+      razorpayPaymentId: parsed.data.razorpayPaymentId,
+      razorpaySignature: parsed.data.razorpaySignature,
+      source: 'CALLBACK',
+    });
+    const overview = await getSubscriptionOverview(restaurantId);
+    res.json({ verified: true, alreadyProcessed: result.alreadyProcessed, transaction: result.transaction, overview });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to verify subscription payment' });
+  }
+});
+
+router.post('/subscription/downgrade/schedule', ownerOnly, async (_req: AuthedRequest, res) => {
+  res.status(403).json({ error: 'Plan downgrades must be submitted as a subscription request for Super Admin approval.' });
+});
+
+router.post('/subscription/downgrade/cancel', ownerOnly, async (_req: AuthedRequest, res) => {
+  res.status(403).json({ error: 'Scheduled plan changes are managed by Nirvaan Tech Super Admin. Submit or cancel a subscription request instead.' });
+});
+
+router.get('/subscription/transactions/:txId/invoice', ownerOnly, async (req: AuthedRequest, res) => {
+  const restaurantId = resolveTenantRestaurantId(req, res);
+  if (!restaurantId) return;
+  const row = await getDb()
+    .prepare(
+      `SELECT st.*, p.name AS plan_name, r.name AS restaurant_name, r.gst_number, r.address, r.email AS restaurant_email, r.timezone
+       FROM subscription_transactions st
+       JOIN plans p ON p.id = st.plan_id
+       JOIN restaurants r ON r.id = st.restaurant_id
+       WHERE st.id = ? AND st.restaurant_id = ?`
+    )
+    .get(req.params.txId, restaurantId) as Record<string, any> | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Subscription invoice not found' });
+    return;
+  }
+  res.json({ invoice: row });
 });
 
 router.get('/reports/csv', async (req: AuthedRequest, res) => {

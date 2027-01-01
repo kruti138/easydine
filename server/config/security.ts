@@ -147,7 +147,11 @@ export function validateEnvironment(): void {
       throw new Error('PAYMENT_MODE=disabled is required in production while online payments are paused');
     }
     if (process.env.SUBSCRIPTION_PAYMENT_ENABLED === 'true') {
-      throw new Error('Subscription checkout cannot be enabled while production payments are disabled');
+      const rzpKey = process.env.RAZORPAY_KEY_ID?.trim();
+      const rzpSecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+      if (!rzpKey || !rzpSecret || /^(your_|change[-_]?me|example)/i.test(rzpKey) || /^(your_|change[-_]?me|example)/i.test(rzpSecret)) {
+        throw new Error('Valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required when SUBSCRIPTION_PAYMENT_ENABLED=true');
+      }
     }
   }
 

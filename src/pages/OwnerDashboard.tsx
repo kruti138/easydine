@@ -10,6 +10,7 @@ import { QrPreview, TableQrTools } from '../components/owner/TableQrTools';
 import { TableEditor } from '../components/owner/TableEditor';
 import { OwnerMenuPreview } from '../components/owner/OwnerMenuPreview';
 import { OperatingControls } from '../components/owner/OperatingControls';
+import { MySubscriptionPanel } from '../components/subscription/MySubscriptionPanel';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import {
   BarChart3,
@@ -249,6 +250,7 @@ export function OwnerDashboard({
 
   useEffect(() => {
     void loadOverview();
+    void apiFetch('/api/owner/subscription').then(setSubData).catch(() => {});
   }, [loadOverview]);
 
   useEffect(() => {
@@ -447,6 +449,32 @@ export function OwnerDashboard({
         {actionFailure && <div role="alert" className="p-3 text-sm text-red-600">{actionFailure}</div>}
 
         <main className="p-4 sm:p-6 space-y-6">
+          {subData?.subscription && (() => {
+            const s = subData.subscription;
+            const showBanner = s.isExpired || s.isSuspended || s.isTrial || (s.status === 'ACTIVE' && s.remainingDays <= 7);
+            if (!showBanner) return null;
+            const bannerTone =
+              s.isExpired || s.isSuspended
+                ? 'bg-[#FEF2F2] border-[#D92D20]/30 text-[#991B1B]'
+                : s.isTrial
+                  ? 'bg-[#EFF6FF] border-[#2563EB]/30 text-[#1E40AF]'
+                  : 'bg-[#FFF3E8] border-[#FC8019]/40 text-[#9A3412]';
+            const message = s.isSuspended
+              ? 'Your SoftDine subscription is currently suspended. Contact SoftDine support for assistance.'
+              : s.isExpired
+                ? 'Your SoftDine subscription has expired. Renew your subscription to resume restaurant operations.'
+                : s.isTrial
+                  ? `Your ${s.planName || 'SoftDine'} free trial expires in ${s.remainingDays} day${s.remainingDays === 1 ? '' : 's'}.`
+                  : `Your ${s.planName || 'SoftDine'} subscription expires in ${s.remainingDays} day${s.remainingDays === 1 ? '' : 's'}. Renew now to avoid interruption.`;
+            return (
+              <div role="status" className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${bannerTone}`}>
+                <div className="text-xs sm:text-sm font-semibold">{message}</div>
+                <GlobalButton size="sm" onClick={() => setSection('SETTINGS')}>
+                  {s.isExpired ? 'Renew Now' : s.isTrial ? 'Activate Plan' : 'Renew Now'}
+                </GlobalButton>
+              </div>
+            );
+          })()}
           {section === 'OVERVIEW' && <OperatingControls restaurant={overview.restaurant} />}
           {section === 'OVERVIEW' && (
             <>
@@ -1591,34 +1619,13 @@ export function OwnerDashboard({
                 </GlobalButton>
               </form>
 
-              <div className="ed-surface bg-white border border-[#E5E7EB] rounded-2xl p-5 space-y-4">
-                <h3 className="text-sm font-bold text-[#202124] ed-ink">SaaS Subscription Plans</h3>
-                <div className="space-y-3">
-                  {subData.plans.map((p: any) => {
-                    const isCurrent = subData.restaurant?.subscription_plan_id === p.id;
-                    return (
-                      <div
-                        key={p.id}
-                        className={`p-4 rounded-xl border ${
-                          isCurrent ? 'bg-orange-500/10 border-orange-500' : 'ed-surface-subtle bg-[#F9FAFB] border-[#E5E7EB]'
-                        }`}
-                      >
-                        <div className="flex justify-between items-center">
-                          <div className="font-bold text-[#202124] ed-ink text-sm">{p.name}</div>
-                          <div className="font-mono text-sm font-bold text-[#FC8019]">
-                            {sym}
-                            {p.monthly_price}/mo
-                          </div>
-                        </div>
-                        <p className="text-xs text-[#686B78] ed-muted mt-1">{p.description}</p>
-                        {!isCurrent && (
-                          <p className="mt-3 text-xs ed-muted">Online plan changes are paused.</p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <MySubscriptionPanel
+                subData={subData}
+                currencySymbol={sym}
+                onUpdated={() => {
+                  void loadSection('SETTINGS');
+                }}
+              />
             </div>
           )}
         </main>

@@ -391,11 +391,14 @@ export function CustomerApp({ slug, tableNumber, qrToken, initialTab = 'MENU' }:
 
   const orderInFlight = useRef(false);
   const orderAttempt = useRef<{ scope: string; key: string } | null>(null);
-  const operatingMessage = {
+  const defaultOperatingMessage = {
     en: 'The restaurant is not accepting new orders. You can still view your orders or settle your bill.',
     gu: 'રેસ્ટોરન્ટ નવા ઓર્ડર સ્વીકારતું નથી. તમે તમારા ઓર્ડર જોઈ શકો છો અથવા બિલ ચૂકવી શકો છો.',
     hi: 'रेस्टोरेंट नए ऑर्डर नहीं ले रहा है। आप अपने ऑर्डर देख सकते हैं या बिल चुका सकते हैं।',
   }[lang];
+  const operatingMessage = restaurant?.orderingUnavailable
+    ? (restaurant.orderingUnavailableMessage || 'Digital ordering is temporarily unavailable. Please contact the restaurant staff for assistance.')
+    : defaultOperatingMessage;
 
   const placeOrder = async () => {
     if (cart.length === 0 || orderInFlight.current) return;

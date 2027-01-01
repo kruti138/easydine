@@ -5,6 +5,7 @@ import { getDb, withTransaction } from '../db/database.ts';
 import { dispatchNotification } from '../services/notification.ts';
 import { resolveCustomerSession } from '../services/customer-session.ts';
 import { setDatabasePublicLookup, setDatabaseTenantId } from '../db/tenant-context.ts';
+import { getRestaurantEntitlement } from '../services/subscription-lifecycle.ts';
 
 const router = Router();
 type GameRestaurant = { id: string; name?: string; slug?: string; is_active: number };
@@ -21,9 +22,16 @@ router.use('/:slug', async (req, res, next) => {
     FROM restaurants r LEFT JOIN plans p ON p.id = r.subscription_plan_id WHERE r.slug = ?
   `)
     .get(req.params.slug) as GameRestaurant | undefined;
-  if (restaurant && (restaurant as GameRestaurant & { games_enabled?: number }).games_enabled !== 1) {
-    res.status(403).json({ error: 'This restaurant plan does not include games.' });
-    return;
+  if (restaurant) {
+    const ent = await getRestaurantEntitlement(restaurant.id);
+    if (!ent || !ent.isOperational) {
+      res.status(403).json({ error: 'Digital ordering and games are temporarily unavailable.' });
+      return;
+    }
+    if (!ent.gamesEnabled) {
+      res.status(403).json({ error: 'This restaurant plan does not include games.' });
+      return;
+    }
   }
   res.locals.gameRestaurant = restaurant;
   if (restaurant) {

@@ -33,6 +33,7 @@ import { getSecurityConfig, validateEnvironment } from './server/config/security
 import { requestId, safeErrorHandler, strictCors, createSecurityHeaders, developmentRequestTiming } from './server/middleware/security.ts';
 import { startEmailWorker } from './server/services/email.ts';
 import { resendWebhook } from './server/routes/resend-webhook.ts';
+import { handleRazorpaySubscriptionWebhook, runSubscriptionLifecycleSweep } from './server/services/subscription-lifecycle.ts';
 import {
   closeRedis,
   createDistributedRateLimitStore,
@@ -51,6 +52,7 @@ export function createApp() {
   app.use(createSecurityHeaders());
 
   app.use('/api/webhooks/resend', express.raw({ type: 'application/json', limit: '256kb' }));
+  app.use('/api/webhooks/razorpay-subscription', express.raw({ type: 'application/json', limit: '256kb' }));
   app.use(express.json({ limit: '5mb' }));
 
   const apiLimiter = rateLimit({
@@ -181,6 +183,16 @@ export function createApp() {
 
 
   app.post('/api/webhooks/resend', resendWebhook);
+  app.post('/api/webhooks/razorpay-subscription', async (req, res) => {
+    try {
+      const signature = String(req.headers['x-razorpay-signature'] || '');
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+      const result = await handleRazorpaySubscriptionWebhook(rawBody, signature);
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid webhook' });
+    }
+  });
   app.use('/api/auth', authRoutes);
   app.use('/api/public', publicRoutes);
   app.use('/api/contact', contactRoutes);
@@ -260,6 +272,14 @@ async function startServer() {
   app.use(safeErrorHandler);
 
   const stopEmailWorker = startEmailWorker();
+  const subscriptionSweepTimer = setInterval(() => {
+    void runSubscriptionLifecycleSweep().catch((error) => {
+      console.error('Subscription lifecycle sweep failed', {
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
+  }, 5 * 60_000);
+  subscriptionSweepTimer.unref();
   const PORT = Number(process.env.PORT || 3000);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log('SoftDine server listening', { port: PORT, production: isProd });
@@ -270,6 +290,7 @@ async function startServer() {
     if (shuttingDown) return;
     shuttingDown = true;
     if (performanceMetricsInterval) clearInterval(performanceMetricsInterval);
+    clearInterval(subscriptionSweepTimer);
     eventLoopDelay?.disable();
     console.log(`Received ${signal}; shutting down RestaurantOS`);
     io.close(async () => {

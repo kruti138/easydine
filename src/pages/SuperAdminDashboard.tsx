@@ -1,5 +1,6 @@
 import { notifyMessage as setToast } from '../lib/action-feedback';
-import { EdButton as GlobalButton } from '../components/ui/Primitives';
+import { EdButton, EdButton as GlobalButton } from '../components/ui/Primitives';
+import { AdminSubscriptionsPanel } from '../components/admin/AdminSubscriptionsPanel';
 import { useDashboardActions } from '../lib/use-dashboard-actions';
 import { Building2, LogOut, Settings, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -20,7 +21,8 @@ interface SuperAdminProps {
 
 export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateHome }: SuperAdminProps) {
   const [data, setData] = useState<any>(null);
-  const [tab, setTab] = useState<'RESTAURANTS' | 'PLANS' | 'USERS' | 'LOGS'>('RESTAURANTS');
+  const [tab, setTab] = useState<'RESTAURANTS' | 'SUBSCRIPTIONS' | 'PLANS' | 'USERS' | 'LOGS'>('RESTAURANTS');
+  const [subAdminData, setSubAdminData] = useState<any>(null);
   const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
   const { guard, actionFailure } = useDashboardActions();
 
@@ -61,10 +63,11 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
 
   useEffect(() => {
     void loadRestaurants();
+    void apiFetch('/api/admin/subscriptions').then(setSubAdminData).catch(() => {});
   }, [loadRestaurants]);
 
   useEffect(() => {
-    if (tab !== 'RESTAURANTS') void loadTab(tab);
+    if (tab !== 'RESTAURANTS' && tab !== 'SUBSCRIPTIONS') void loadTab(tab);
   }, [tab, loadTab]);
 
   if (!data?.metrics) {
@@ -145,15 +148,25 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
         </div>
 
         <div className="ed-surface flex gap-1.5 bg-white p-1.5 rounded-xl border border-[#E5E7EB] w-fit shadow-xs">
-          {(['RESTAURANTS', 'PLANS', 'USERS', 'LOGS'] as const).map((t) => (
+          {(['RESTAURANTS', 'SUBSCRIPTIONS', 'PLANS', 'USERS', 'LOGS'] as const).map((t) => (
             <GlobalButton unstyled
               key={t}
-              onClick={() => setTab(t)}
+              onClick={() => {
+                setTab(t);
+                if (t === 'SUBSCRIPTIONS') {
+                  void apiFetch('/api/admin/subscriptions').then(setSubAdminData).catch(() => {});
+                }
+              }}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                 tab === t ? 'bg-[#FC8019] text-white' : 'text-[#686B78] hover:text-[#202124] hover:bg-[#F7F8FA]'
               }`}
             >
               {t}
+              {t === 'SUBSCRIPTIONS' && Number(subAdminData?.metrics?.pendingRequests ?? 0) > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#202124] text-white text-[10px]">
+                  {subAdminData.metrics.pendingRequests}
+                </span>
+              )}
             </GlobalButton>
           ))}
         </div>
@@ -171,7 +184,18 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                     /r/{r.slug} · Plan: {r.plan_name} · Orders: {r.order_count} · GMV: ₹{Number(r.gmv).toFixed(0)}
                   </div>
                 </div>
-                <GlobalButton unstyled
+                <div className="flex items-center gap-2 shrink-0">
+                  <EdButton
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setTab('SUBSCRIPTIONS');
+                      void apiFetch('/api/admin/subscriptions').then(setSubAdminData);
+                    }}
+                  >
+                    Manage Subscription
+                  </EdButton>
+                  <GlobalButton unstyled
                   onClick={guard(async () => {
                     await apiFetch(`/api/admin/restaurants/${r.id}/status`, {
                       method: 'PATCH',
@@ -201,6 +225,7 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
                 >
                   {r.is_active === 1 ? 'Active' : 'Suspended'}
                 </GlobalButton>
+                </div>
               </div>
             ))}
           </div>
@@ -279,6 +304,15 @@ export function SuperAdminDashboard({ user, onUserUpdated, onLogout, onNavigateH
               </tbody>
             </table>
           </div>
+        )}
+
+        {tab === 'SUBSCRIPTIONS' && (
+          <AdminSubscriptionsPanel
+            data={subAdminData}
+            onRefresh={() => {
+              void apiFetch('/api/admin/subscriptions').then(setSubAdminData);
+            }}
+          />
         )}
 
         {tab === 'LOGS' && (

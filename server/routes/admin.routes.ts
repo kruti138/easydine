@@ -5,6 +5,21 @@ import { getDb, withTransaction } from '../db/database.ts';
 import { authenticate, recordAuditLog, requireRole, type AuthedRequest } from '../middleware/auth.ts';
 import { subscriptionConfigCache, getRedisNamespace } from '../services/redis.ts';
 import { publishPlanCatalogChange } from '../services/socket.ts';
+import { addCalendarMonths, computeSubscriptionState, generateSubscriptionInvoiceNumber, rupeesToPaise } from '../services/subscription-billing.ts';
+import {
+  cancelScheduledDowngrade,
+  invalidateSubscriptionCache,
+  notifySubscriptionEvent,
+  scheduleDowngrade,
+} from '../services/subscription-lifecycle.ts';
+import {
+  approveAndActivateSubscriptionRequest,
+  calculateAdminApprovalQuote,
+  getAdminSubscriptionDashboard,
+  recordAdminManualPayment,
+  updateAdminRequestStatus,
+} from '../services/subscription-requests.ts';
+import { setDatabaseSystemAccess, withDatabaseTenant } from '../db/tenant-context.ts';
 
 const router = Router();
 router.use(authenticate, requireRole('SUPER_ADMIN'));
@@ -32,8 +47,14 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     return;
   }
   if (view === 'logs') {
-    const [auditLogs, securityEvents, failedEmails] = await Promise.all([
+    const [auditLogs, subAuditLogs, securityEvents, failedEmails] = await Promise.all([
       listAuditLogs(db),
+      db.prepare(`
+        SELECT sal.id, sal.action, 'SUBSCRIPTION' AS resource, sal.admin_email AS actor_email,
+               sal.request_ref, sal.reason, sal.created_at
+        FROM subscription_audit_logs sal
+        ORDER BY sal.created_at DESC LIMIT 50
+      `).all(),
       db.prepare(`
         SELECT id, event_type AS action, 'SECURITY' AS resource, created_at
         FROM security_events WHERE event_type IN ('REGISTRATION', 'REFRESH_TOKEN_REUSE', 'SESSION_REVOKED')
@@ -46,8 +67,8 @@ router.get('/overview', async (req: AuthedRequest, res) => {
         ORDER BY updated_at DESC LIMIT 25
       `).all(),
     ]);
-    res.json({ auditLogs: [...auditLogs, ...securityEvents, ...failedEmails]
-      .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)).slice(0, 50) });
+    res.json({ auditLogs: [...auditLogs, ...subAuditLogs, ...securityEvents, ...failedEmails]
+      .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at)).slice(0, 75) });
     return;
   }
 
@@ -299,6 +320,366 @@ router.patch('/users/:userId/status', async (req: AuthedRequest, res) => {
     return;
   }
   res.json({ updated: true, id: crypto.randomBytes(2).toString('hex') });
+});
+
+router.get('/subscriptions', async (req: AuthedRequest, res) => {
+  const statusFilter = typeof req.query.status === 'string' ? req.query.status : '';
+  const planFilter = typeof req.query.planId === 'string' ? req.query.planId : '';
+  const expiringWithinDays = req.query.expiringWithinDays ? Number(req.query.expiringWithinDays) : null;
+  const search = typeof req.query.search === 'string' ? req.query.search : '';
+
+  const dashboard = await getAdminSubscriptionDashboard({
+    status: statusFilter,
+    planId: planFilter,
+    expiringWithinDays,
+    search,
+  });
+  res.json(dashboard);
+});
+
+router.get('/subscriptions/requests/:requestId', async (req: AuthedRequest, res) => {
+  const db = getDb();
+  const request = await db.prepare(`
+    SELECT sr.*, r.name AS restaurant_name, r.slug AS restaurant_slug, r.email AS restaurant_email, r.phone AS restaurant_phone,
+           r.billing_cycle AS live_billing_cycle, r.subscription_ends_at AS live_expires_at, r.subscription_status AS live_status,
+           u.name AS owner_name, u.email AS owner_email, u.phone AS owner_phone,
+           cp.name AS current_plan_name, cp.monthly_price AS current_monthly_price, cp.annual_price AS current_annual_price,
+           rp.name AS requested_plan_name, rp.monthly_price AS requested_monthly_price, rp.annual_price AS requested_annual_price
+    FROM subscription_requests sr
+    JOIN restaurants r ON r.id = sr.restaurant_id
+    LEFT JOIN users u ON u.id = sr.owner_user_id
+    LEFT JOIN plans cp ON cp.id = sr.current_plan_id
+    JOIN plans rp ON rp.id = sr.requested_plan_id
+    WHERE sr.id = ?
+  `).get(req.params.requestId) as Record<string, any> | undefined;
+  if (!request) { res.status(404).json({ error: 'Subscription request not found' }); return; }
+
+  const [history, payments] = await Promise.all([
+    db.prepare('SELECT * FROM subscription_request_history WHERE request_id = ? ORDER BY created_at ASC').all(req.params.requestId),
+    db.prepare('SELECT * FROM subscription_transactions WHERE request_id = ? ORDER BY created_at DESC').all(req.params.requestId),
+  ]);
+  res.json({ request, history, payments });
+});
+
+router.post('/subscriptions/requests/:requestId/recalculate', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  try {
+    const quote = await calculateAdminApprovalQuote({
+      requestId: req.params.requestId,
+      planId: typeof b.planId === 'string' && b.planId ? b.planId : undefined,
+      billingCycle: b.billingCycle === 'YEARLY' ? 'YEARLY' : b.billingCycle === 'MONTHLY' ? 'MONTHLY' : undefined,
+      months: b.months ? Number(b.months) : undefined,
+      activationDate: typeof b.activationDate === 'string' && b.activationDate ? b.activationDate : undefined,
+      discountPaise: b.discountRupees !== undefined ? rupeesToPaise(Number(b.discountRupees)) : undefined,
+      taxPaise: b.taxRupees !== undefined ? rupeesToPaise(Number(b.taxRupees)) : undefined,
+      isComplimentary: Boolean(b.isComplimentary),
+      scheduleAtPeriodEnd: b.scheduleAtPeriodEnd === undefined ? undefined : Boolean(b.scheduleAtPeriodEnd),
+    });
+    res.json({ quote });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to recalculate quote' });
+  }
+});
+
+router.post('/subscriptions/requests/:requestId/status', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!['UNDER_REVIEW', 'AWAITING_PAYMENT', 'REJECTED', 'CANCELLED'].includes(b.status)) {
+    res.status(400).json({ error: 'Invalid target request status' });
+    return;
+  }
+  try {
+    const updated = await updateAdminRequestStatus({
+      adminUserId: req.user?.userId || '',
+      adminEmail: req.user?.email || '',
+      requestId: req.params.requestId,
+      nextStatus: b.status,
+      adminResponse: typeof b.adminResponse === 'string' ? b.adminResponse : undefined,
+      internalNotes: typeof b.internalNotes === 'string' ? b.internalNotes : undefined,
+      rejectionReason: typeof b.rejectionReason === 'string' ? b.rejectionReason : undefined,
+      approvedAmountPaise: b.approvedAmountRupees !== undefined ? rupeesToPaise(Number(b.approvedAmountRupees)) : undefined,
+    });
+    res.json({ request: updated });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to update request status' });
+  }
+});
+
+router.post('/subscriptions/requests/:requestId/approve', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  try {
+    const result = await approveAndActivateSubscriptionRequest({
+      adminUserId: req.user?.userId || '',
+      adminEmail: req.user?.email || '',
+      requestId: req.params.requestId,
+      planId: typeof b.planId === 'string' && b.planId ? b.planId : undefined,
+      billingCycle: b.billingCycle === 'YEARLY' ? 'YEARLY' : b.billingCycle === 'MONTHLY' ? 'MONTHLY' : undefined,
+      months: b.months ? Number(b.months) : undefined,
+      activationDate: typeof b.activationDate === 'string' && b.activationDate ? b.activationDate : undefined,
+      expiryDate: typeof b.expiryDate === 'string' && b.expiryDate ? b.expiryDate : undefined,
+      finalAmountPaise: b.finalAmountRupees !== undefined ? rupeesToPaise(Number(b.finalAmountRupees)) : undefined,
+      discountPaise: b.discountRupees !== undefined ? rupeesToPaise(Number(b.discountRupees)) : undefined,
+      taxPaise: b.taxRupees !== undefined ? rupeesToPaise(Number(b.taxRupees)) : undefined,
+      isComplimentary: Boolean(b.isComplimentary),
+      scheduleAtPeriodEnd: b.scheduleAtPeriodEnd === undefined ? undefined : Boolean(b.scheduleAtPeriodEnd),
+      reason: String(b.reason || ''),
+      adminResponse: typeof b.adminResponse === 'string' ? b.adminResponse : undefined,
+      internalNotes: typeof b.internalNotes === 'string' ? b.internalNotes : undefined,
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to approve subscription request' });
+  }
+});
+
+router.post('/subscriptions/payments', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.restaurantId || !b.amountRupees) {
+    res.status(400).json({ error: 'Restaurant and payment amount are required' });
+    return;
+  }
+  try {
+    const result = await recordAdminManualPayment({
+      adminUserId: req.user?.userId || '',
+      adminEmail: req.user?.email || '',
+      requestId: typeof b.requestId === 'string' && b.requestId ? b.requestId : null,
+      restaurantId: String(b.restaurantId),
+      planId: typeof b.planId === 'string' && b.planId ? b.planId : undefined,
+      amountPaise: rupeesToPaise(Number(b.amountRupees)),
+      paymentMethod: ['UPI', 'BANK_TRANSFER', 'CASH', 'CHEQUE', 'OTHER'].includes(b.paymentMethod) ? b.paymentMethod : 'OTHER',
+      transactionReference: String(b.transactionReference || ''),
+      paymentDate: typeof b.paymentDate === 'string' && b.paymentDate ? b.paymentDate : undefined,
+      verifyImmediately: Boolean(b.verifyImmediately),
+      internalNotes: typeof b.internalNotes === 'string' ? b.internalNotes : undefined,
+      paymentProofUrl: typeof b.paymentProofUrl === 'string' ? b.paymentProofUrl : undefined,
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to record manual payment' });
+  }
+});
+
+router.post('/subscriptions/:restaurantId/schedule-downgrade', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.targetPlanId || !b.reason || String(b.reason).trim().length < 3) {
+    res.status(400).json({ error: 'Target plan and administrative reason are required' });
+    return;
+  }
+  try {
+    const result = await scheduleDowngrade({
+      restaurantId: req.params.restaurantId,
+      userId: req.user?.userId || '',
+      targetPlanId: String(b.targetPlanId),
+      reason: String(b.reason).trim(),
+    });
+    res.json(result);
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to schedule downgrade' });
+  }
+});
+
+router.post('/subscriptions/:restaurantId/cancel-scheduled-change', async (req: AuthedRequest, res) => {
+  const cancelled = await cancelScheduledDowngrade(req.params.restaurantId, req.user?.userId || '');
+  res.json({ cancelled: Boolean(cancelled) });
+});
+
+router.get('/subscriptions/:restaurantId/audit', async (req: AuthedRequest, res) => {
+  const db = getDb();
+  const [auditLogs, transactions, events] = await Promise.all([
+    db.prepare('SELECT * FROM subscription_audit_logs WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 50').all(req.params.restaurantId),
+    db.prepare('SELECT st.*, p.name AS plan_name FROM subscription_transactions st JOIN plans p ON p.id = st.plan_id WHERE st.restaurant_id = ? ORDER BY st.created_at DESC LIMIT 50').all(req.params.restaurantId),
+    db.prepare('SELECT * FROM subscription_events WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 50').all(req.params.restaurantId),
+  ]);
+  res.json({ auditLogs, transactions, events });
+});
+
+router.post('/subscriptions/:restaurantId/manual-activate', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.reason || typeof b.reason !== 'string' || b.reason.trim().length < 3) {
+    res.status(400).json({ error: 'An administrative reason is required' });
+    return;
+  }
+  const db = getDb();
+  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(req.params.restaurantId) as Record<string, any> | undefined;
+  if (!restaurant) { res.status(404).json({ error: 'Restaurant not found' }); return; }
+  const planId = String(b.planId || restaurant.subscription_plan_id || '');
+  const plan = await db.prepare('SELECT * FROM plans WHERE id = ?').get(planId) as Record<string, any> | undefined;
+  if (!plan) { res.status(400).json({ error: 'Plan not found' }); return; }
+
+  const billingCycle = b.billingCycle === 'YEARLY' ? 'YEARLY' : 'MONTHLY';
+  const months = Number(b.months) > 0 ? Math.min(36, Math.floor(Number(b.months))) : (billingCycle === 'YEARLY' ? 12 : 1);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAtIso = typeof b.expiresAt === 'string' && !Number.isNaN(Date.parse(b.expiresAt))
+    ? new Date(b.expiresAt).toISOString()
+    : addCalendarMonths(now, months).toISOString();
+  const amountPaise = rupeesToPaise(billingCycle === 'YEARLY' ? Number(plan.annual_price) : Number(plan.monthly_price));
+  const invoiceNumber = generateSubscriptionInvoiceNumber(now);
+  const txId = `stx_${crypto.randomBytes(12).toString('hex')}`;
+
+  await withTransaction(async (tx) => {
+    await withDatabaseTenant(req.params.restaurantId, async () => {
+      setDatabaseSystemAccess(true);
+      await tx.prepare(`
+        UPDATE restaurants
+        SET subscription_plan_id = ?, subscription_status = 'ACTIVE', billing_cycle = ?,
+            is_active = 1, subscription_activated_at = COALESCE(subscription_activated_at, ?),
+            current_period_start = ?, subscription_ends_at = ?
+        WHERE id = ?
+      `).run(plan.id, billingCycle, nowIso, nowIso, expiresAtIso, req.params.restaurantId);
+
+      await tx.prepare(`
+        INSERT INTO subscription_transactions
+        (id, restaurant_id, plan_id, previous_plan_id, payment_type, billing_cycle,
+         amount_paise, tax_paise, total_paise, currency, payment_method, payment_status,
+         invoice_number, validity_start, validity_end, notes, created_by_user_id, verified_at)
+        VALUES (?, ?, ?, ?, 'MANUAL_ACTIVATION', ?, ?, 0, ?, 'INR', ?, 'PAID', ?, ?, ?, ?, ?, ?)
+      `).run(
+        txId, req.params.restaurantId, plan.id, restaurant.subscription_plan_id ?? null, billingCycle,
+        amountPaise, amountPaise, String(b.paymentMethod || 'OFFLINE'), invoiceNumber,
+        nowIso, expiresAtIso, b.reason.trim(), req.user?.userId ?? null, nowIso
+      );
+
+      await tx.prepare(`
+        INSERT INTO subscription_audit_logs
+        (id, restaurant_id, admin_user_id, admin_email, action, previous_values_json, new_values_json, reason)
+        VALUES (?, ?, ?, ?, 'MANUAL_ACTIVATION', ?, ?, ?)
+      `).run(
+        `sal_${crypto.randomBytes(12).toString('hex')}`, req.params.restaurantId, req.user?.userId ?? null, req.user?.email ?? '',
+        JSON.stringify({ planId: restaurant.subscription_plan_id, status: restaurant.subscription_status, expiresAt: restaurant.subscription_ends_at }),
+        JSON.stringify({ planId: plan.id, status: 'ACTIVE', expiresAt: expiresAtIso, invoiceNumber }),
+        b.reason.trim()
+      );
+    });
+  });
+
+  await invalidateSubscriptionCache(req.params.restaurantId);
+  await notifySubscriptionEvent(req.params.restaurantId, `MANUAL_${txId}`, txId, {
+    title: 'SoftDine subscription activated',
+    message: `Your ${plan.name} subscription is now active until ${expiresAtIso.slice(0, 10)} (Invoice ${invoiceNumber}).`,
+  });
+
+  res.json({ activated: true, invoiceNumber, expiresAt: expiresAtIso });
+});
+
+router.post('/subscriptions/:restaurantId/extend', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.reason || typeof b.reason !== 'string' || b.reason.trim().length < 3) {
+    res.status(400).json({ error: 'An administrative reason is required' });
+    return;
+  }
+  const days = Number(b.days ?? 0);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 365) {
+    res.status(400).json({ error: 'Extension days must be between 1 and 365' });
+    return;
+  }
+  const db = getDb();
+  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(req.params.restaurantId) as Record<string, any> | undefined;
+  if (!restaurant) { res.status(404).json({ error: 'Restaurant not found' }); return; }
+
+  const computed = computeSubscriptionState(restaurant);
+  const baseMs = computed.expiresAtMs && computed.expiresAtMs > Date.now() ? computed.expiresAtMs : Date.now();
+  const newExpiresAt = new Date(baseMs + days * 86_400_000).toISOString();
+  const nextStatus = restaurant.subscription_status === 'TRIAL' ? 'TRIAL' : 'ACTIVE';
+
+  await withTransaction(async (tx) => {
+    await withDatabaseTenant(req.params.restaurantId, async () => {
+      setDatabaseSystemAccess(true);
+      await tx.prepare(`
+        UPDATE restaurants
+        SET subscription_status = ?,
+            subscription_ends_at = ?,
+            trial_ends_at = CASE WHEN ? = 'TRIAL' THEN ? ELSE trial_ends_at END
+        WHERE id = ?
+      `).run(nextStatus, newExpiresAt, nextStatus, newExpiresAt, req.params.restaurantId);
+
+      await tx.prepare(`
+        INSERT INTO subscription_audit_logs
+        (id, restaurant_id, admin_user_id, admin_email, action, previous_values_json, new_values_json, reason)
+        VALUES (?, ?, ?, ?, 'EXTEND_VALIDITY', ?, ?, ?)
+      `).run(
+        `sal_${crypto.randomBytes(12).toString('hex')}`, req.params.restaurantId, req.user?.userId ?? null, req.user?.email ?? '',
+        JSON.stringify({ status: restaurant.subscription_status, expiresAt: restaurant.subscription_ends_at }),
+        JSON.stringify({ status: nextStatus, expiresAt: newExpiresAt, daysAdded: days }),
+        b.reason.trim()
+      );
+    });
+  });
+
+  await invalidateSubscriptionCache(req.params.restaurantId);
+  res.json({ extended: true, expiresAt: newExpiresAt });
+});
+
+router.post('/subscriptions/:restaurantId/suspend', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.reason || typeof b.reason !== 'string' || b.reason.trim().length < 3) {
+    res.status(400).json({ error: 'An administrative reason is required' });
+    return;
+  }
+  const db = getDb();
+  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(req.params.restaurantId) as Record<string, any> | undefined;
+  if (!restaurant) { res.status(404).json({ error: 'Restaurant not found' }); return; }
+
+  await withTransaction(async (tx) => {
+    await withDatabaseTenant(req.params.restaurantId, async () => {
+      setDatabaseSystemAccess(true);
+      await tx.prepare(`UPDATE restaurants SET subscription_status = 'SUSPENDED' WHERE id = ?`).run(req.params.restaurantId);
+      await tx.prepare(`
+        INSERT INTO subscription_audit_logs
+        (id, restaurant_id, admin_user_id, admin_email, action, previous_values_json, new_values_json, reason)
+        VALUES (?, ?, ?, ?, 'SUSPEND_SUBSCRIPTION', ?, ?, ?)
+      `).run(
+        `sal_${crypto.randomBytes(12).toString('hex')}`, req.params.restaurantId, req.user?.userId ?? null, req.user?.email ?? '',
+        JSON.stringify({ status: restaurant.subscription_status }),
+        JSON.stringify({ status: 'SUSPENDED' }),
+        b.reason.trim()
+      );
+    });
+  });
+
+  await invalidateSubscriptionCache(req.params.restaurantId);
+  await notifySubscriptionEvent(req.params.restaurantId, `SUSPENDED_${Date.now()}`, new Date().toISOString().slice(0, 10), {
+    title: 'SoftDine subscription suspended',
+    message: `Your SoftDine subscription has been suspended. Reason: ${b.reason.trim()}`,
+  });
+  res.json({ suspended: true });
+});
+
+router.post('/subscriptions/:restaurantId/reactivate', async (req: AuthedRequest, res) => {
+  const b = req.body as Record<string, any>;
+  if (!b.reason || typeof b.reason !== 'string' || b.reason.trim().length < 3) {
+    res.status(400).json({ error: 'An administrative reason is required' });
+    return;
+  }
+  const db = getDb();
+  const restaurant = await db.prepare('SELECT * FROM restaurants WHERE id = ?').get(req.params.restaurantId) as Record<string, any> | undefined;
+  if (!restaurant) { res.status(404).json({ error: 'Restaurant not found' }); return; }
+
+  const computed = computeSubscriptionState({ ...restaurant, subscription_status: 'ACTIVE' });
+  const nextStatus = computed.isExpired ? 'EXPIRED' : 'ACTIVE';
+
+  await withTransaction(async (tx) => {
+    await withDatabaseTenant(req.params.restaurantId, async () => {
+      setDatabaseSystemAccess(true);
+      await tx.prepare(`UPDATE restaurants SET subscription_status = ?, is_active = 1 WHERE id = ?`).run(nextStatus, req.params.restaurantId);
+      await tx.prepare(`
+        INSERT INTO subscription_audit_logs
+        (id, restaurant_id, admin_user_id, admin_email, action, previous_values_json, new_values_json, reason)
+        VALUES (?, ?, ?, ?, 'REACTIVATE_SUBSCRIPTION', ?, ?, ?)
+      `).run(
+        `sal_${crypto.randomBytes(12).toString('hex')}`, req.params.restaurantId, req.user?.userId ?? null, req.user?.email ?? '',
+        JSON.stringify({ status: restaurant.subscription_status, is_active: restaurant.is_active }),
+        JSON.stringify({ status: nextStatus, is_active: 1 }),
+        b.reason.trim()
+      );
+    });
+  });
+
+  await invalidateSubscriptionCache(req.params.restaurantId);
+  await notifySubscriptionEvent(req.params.restaurantId, `REACTIVATED_${Date.now()}`, new Date().toISOString().slice(0, 10), {
+    title: 'SoftDine subscription reactivated',
+    message: 'Your SoftDine subscription has been reactivated.',
+  });
+  res.json({ reactivated: true, status: nextStatus });
 });
 
 export default router;

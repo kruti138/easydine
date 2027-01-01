@@ -22,6 +22,7 @@ import { hashTablePin, randomToken, secureHexEqual, sha256 } from '../lib/secure
 import { dispatchNotification } from '../services/notification.ts';
 import { getIO, publishTableChange } from '../services/socket.ts';
 import { publicMenuCache, publicMenuCacheKey, subscriptionConfigCache, getRedisNamespace } from '../services/redis.ts';
+import { getRestaurantEntitlement } from '../services/subscription-lifecycle.ts';
 import { getOrCreateCustomerSession, resolveCustomerSession } from '../services/customer-session.ts';
 import { recordSecurityEvent } from '../middleware/auth.ts';
 import {
@@ -260,6 +261,14 @@ router.get('/r/:slug/menu', async (req, res) => {
     res.status(404).json({ error: 'Restaurant not found or unavailable' });
     return;
   }
+  const ent = await getRestaurantEntitlement(restaurant.id);
+  if (!ent || !ent.isOperational) {
+    res.status(403).json({
+      error: 'Digital ordering is temporarily unavailable. Please contact the restaurant staff for assistance.',
+      code: 'ORDERING_UNAVAILABLE',
+    });
+    return;
+  }
 
   const restaurantId = restaurant.id as string;
   const { categories, menuItems } = await getPublicMenuData(
@@ -303,6 +312,14 @@ router.post('/r/:slug/verify-table', async (req, res) => {
   const restaurant = getPublicRestaurant(res);
   if (!restaurant || !isRestaurantPubliclyEligible(restaurant)) {
     res.status(404).json({ error: 'Restaurant not found or unavailable' });
+    return;
+  }
+  const ent = await getRestaurantEntitlement(restaurant.id);
+  if (!ent || !ent.isOperational) {
+    res.status(403).json({
+      error: 'Digital ordering is temporarily unavailable. Please contact the restaurant staff for assistance.',
+      code: 'ORDERING_UNAVAILABLE',
+    });
     return;
   }
   const table = await db
@@ -452,6 +469,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
   const session = activeSession && customerSession
     ? activeSession : undefined;
 
+  const ent = await getRestaurantEntitlement(restaurantId);
   const [settings, { categories, menuItems }, campaigns, reviews, tablesList] = await Promise.all([
     db
       .prepare('SELECT enabled_languages_json, payment_methods_json, notification_prefs_json FROM restaurant_settings WHERE restaurant_id = ?')
@@ -490,7 +508,7 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
       secondaryColor: restaurant.secondary_color || '#f59e0b',
       themeMode: restaurant.theme_mode || 'dark',
       menuAppearance: restaurant.menu_appearance || 'cards',
-      gamesEnabled: Number(restaurant.games_enabled) === 1,
+      gamesEnabled: Boolean(ent?.isOperational) && Number(restaurant.games_enabled) === 1,
       showFoodImages: restaurant.show_food_images !== 0,
       wifiSsid: restaurant.wifi_ssid,
       wifiPassword: restaurant.wifi_visible !== 0 ? restaurant.wifi_password : '',
@@ -498,9 +516,13 @@ router.get('/r/:slug/table/:tableNumber', async (req, res) => {
       rating: restaurant.rating,
       languages: settings ? JSON.parse(settings.enabled_languages_json) : ['en', 'gu', 'hi'],
       receiptEmailEnabled: receiptsEnabled(settings?.notification_prefs_json),
-      acceptingOrders: restaurant.onboarding_completed === 1 && isRestaurantTakingOrders(
+      acceptingOrders: Boolean(ent?.isOperational) && restaurant.onboarding_completed === 1 && isRestaurantTakingOrders(
         restaurant.operational_status, restaurant.operational_timezone, restaurant.operational_hours,
       ),
+      orderingUnavailable: !ent?.isOperational,
+      orderingUnavailableMessage: !ent?.isOperational
+        ? 'Digital ordering is temporarily unavailable. Please contact the restaurant staff for assistance.'
+        : undefined,
       paymentMethods: settings ? JSON.parse(settings.payment_methods_json).filter((m: string) => ['CASH','UPI','CARD'].includes(m)) : ['CASH','UPI','CARD'],
     },
     table: {
@@ -617,6 +639,14 @@ router.post('/r/:slug/orders', async (req, res) => {
 
   if (!rest || !isRestaurantPubliclyEligible(rest)) {
     res.status(404).json({ error: 'Restaurant not found or unavailable' });
+    return;
+  }
+  const ent = await getRestaurantEntitlement(rest.id);
+  if (!ent || !ent.isOperational) {
+    res.status(403).json({
+      error: 'Digital ordering is temporarily unavailable. Please contact the restaurant staff for assistance.',
+      code: 'ORDERING_UNAVAILABLE',
+    });
     return;
   }
 

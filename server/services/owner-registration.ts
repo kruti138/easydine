@@ -4,6 +4,7 @@ import { setDatabaseSystemAccess, withDatabaseTenant } from '../db/tenant-contex
 import { generateTablePin } from '../lib/vegetarian.ts';
 import { hashTablePin, randomToken } from '../lib/secure-tokens.ts';
 import { OtpError } from './owner-email-otp.ts';
+import { getConfiguredTrialDays } from './subscription-billing.ts';
 
 export interface PendingOwnerRegistration {
   restaurantName: string; slug: string; ownerName: string; email: string; passwordHash: string;
@@ -22,20 +23,30 @@ export async function completeOwnerRegistration(db: Database, data: PendingOwner
   const plan = await db.prepare('SELECT id, trial_days FROM plans WHERE code = ? AND is_active = 1')
     .get<{ id: string; trial_days: number }>(data.planCode);
   if (!plan) throw new OtpError('Selected plan is unavailable.');
+  const trialDays = getConfiguredTrialDays(plan.trial_days);
   const restaurantId = id('rest'), userId = id('usr'), floorId = id('flr'), stationId = id('st');
   await withDatabaseTenant(restaurantId, async () => {
     setDatabaseSystemAccess(true);
     await db.prepare(`INSERT INTO restaurants
       (id, slug, name, email, phone, restaurant_type, food_category, vegetarian_confirmed, subscription_plan_id,
-       subscription_status, trial_ends_at, subscription_ends_at, onboarding_completed, onboarding_step)
+       subscription_status, trial_ends_at, subscription_ends_at, subscription_activated_at, current_period_start,
+       trial_used, onboarding_completed, onboarding_step)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'TRIAL', CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'),
-        CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'), 0, 1)`)
+        CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'), CURRENT_TIMESTAMP::text, CURRENT_TIMESTAMP::text, 1, 0, 1)`)
       .run(restaurantId, data.slug, data.restaurantName, data.email, data.phone, data.restaurantType,
-        data.foodCategory, data.vegetarianConfirmed ? 1 : 0, plan.id, plan.trial_days, plan.trial_days);
+        data.foodCategory, data.vegetarianConfirmed ? 1 : 0, plan.id, trialDays, trialDays);
     await db.prepare('INSERT INTO restaurant_settings (id, restaurant_id) VALUES (?, ?)').run(id('set'), restaurantId);
     await db.prepare(`INSERT INTO subscriptions (id, restaurant_id, plan_id, billing_cycle, status, amount, expires_at)
-      VALUES (?, ?, ?, 'MONTHLY', 'TRIAL', 0, CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))`)
-      .run(id('sub'), restaurantId, plan.id, plan.trial_days);
+      VALUES (?, ?, ?, 'MONTHLY', 'TRIAL', 0, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text)`)
+      .run(id('sub'), restaurantId, plan.id, trialDays);
+    await db.prepare(`INSERT INTO subscription_periods
+      (id, restaurant_id, plan_id, billing_cycle, status, started_at, ends_at, amount_paise, is_trial, source)
+      VALUES (?, ?, ?, 'MONTHLY', 'TRIAL', CURRENT_TIMESTAMP::text, (CURRENT_TIMESTAMP + (?::int * INTERVAL '1 day'))::text, 0, 1, 'REGISTRATION')`)
+      .run(id('sper'), restaurantId, plan.id, trialDays);
+    await db.prepare(`INSERT INTO subscription_events
+      (id, restaurant_id, event_type, previous_status, new_status, previous_plan_id, new_plan_id, actor_type, actor_id, metadata_json)
+      VALUES (?, ?, 'TRIAL_ACTIVATED', '', 'TRIAL', '', ?, 'SYSTEM', ?, ?)`)
+      .run(id('sev'), restaurantId, plan.id, userId, JSON.stringify({ trialDays }));
     await db.prepare(`INSERT INTO users
       (id, restaurant_id, name, email, phone, password_hash, role, email_verified, email_verified_at, email_otp_enabled_at, owner_consent_at)
       VALUES (?, ?, ?, ?, ?, ?, 'OWNER', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`)
